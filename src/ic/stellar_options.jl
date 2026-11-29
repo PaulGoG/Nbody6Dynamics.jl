@@ -388,7 +388,8 @@ end
     requested_stellar_parameters(input_path) -> NamedTuple
 
 What an engine input requests of `READSE`: `(; level, written, unknown, parameters)` with
-`level` the `Level` of the `&ININPUT` group (`""` when absent), `written` the assignments
+`level` the `Level` of the `&ININPUT` group (`""` when absent; in single or double
+quotes), `written` the assignments
 of the `&INSSE`, `&INBSE` and `&INCOLL` groups (flat, engine names), `unknown` the assigned
 names that are no member of their group or whose value is not a number (the engine's
 namelist read fails on them), and `parameters` the resulting full set
@@ -396,8 +397,8 @@ namelist read fails on them), and `parameters` the resulting full set
 """
 function requested_stellar_parameters(input_path::AbstractString)
     text = read(input_path, String)
-    ml = match(r"Level\s*=\s*'([^']*)'"i, text)
-    level = ml === nothing ? "" : String(something(ml.captures[1]))
+    ml = match(r"Level\s*=\s*(?:'([^']*)'|\"([^\"]*)\")"i, text)
+    level = ml === nothing ? "" : String(something(ml.captures[1], ml.captures[2]))
     written = Dict{String,_SEValue}()
     unknown = String[]
     for g in keys(_SE_GROUPS)

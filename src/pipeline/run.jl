@@ -112,7 +112,8 @@ end
 File name of the COMMON dump with the largest time suffix in `out_dir`
 (`comm.1_<t>` at the end of a run or at a stop request, `comm.2_<t>` at
 every adjustment in checkpoint mode), or `nothing` when none exists. The
-time in a name is rounded to the digits of `DTADJ`.
+time in a name is rounded to the digits of `DTADJ`; between two names of the
+same time the times the files hold decide ([`_dump_time_exact`](@ref)).
 """
 function _latest_dump(out_dir::AbstractString)::Union{Nothing,String}
     isdir(out_dir) || return nothing
@@ -121,7 +122,13 @@ function _latest_dump(out_dir::AbstractString)::Union{Nothing,String}
     for f in readdir(out_dir)
         t = _dump_time(f)
         isnan(t) && continue
-        if t > best_t
+        later =
+            t > best_t || (
+                t == best_t &&
+                best !== nothing &&
+                _dump_time_exact(out_dir, f) > _dump_time_exact(out_dir, best)
+            )
+        if later
             best_t = t
             best = f
         end
@@ -130,24 +137,566 @@ function _latest_dump(out_dir::AbstractString)::Union{Nothing,String}
 end
 
 """
-    _write_restart_inp(path, original_inp, tcrit_extra; tcrtp0 = nothing, kz = nothing)
+    _namelist_code(text) -> String
 
-Write the restart input for `KSTART = 2` from the original input file: the
-`&INNBODY6` block with `KSTART=2` (and `TCRTP0` replaced when given) and
-the original `&ININPUT` block with `TCRIT` set to `tcrit_extra`, which the
-engine adds to the saved time (`modify.F`: `TCRIT = TTOT + TCRIT`), then the
-`&INSSE`, `&INBSE` and `&INCOLL` blocks verbatim: `MODIFY` reads them again
+`text` of an engine input without its comments: each `!` and what follows it on its
+line, whatever quotes stand around it. For the search of a value by its name
+([`_input_entry`](@ref)); the restart input is not written from this text
+([`_namelist_block`](@ref)).
+"""
+_namelist_code(text::AbstractString)::String = replace(text, r"![^\n]*" => "")
+
+"""
+The namelist groups the engine reads at a restart, in the order of its READs
+(`nbody6.F`: `INNBODY6`; `modify.F`: `ININPUT`; `READSE` in `input.F`: `INSSE`,
+`INBSE`, `INCOLL`).
+"""
+const _RESTART_GROUPS = ("INNBODY6", "ININPUT", "INSSE", "INBSE", "INCOLL")
+
+"""Number of options `KZ`, the one array among the variables of [`_RESTART_GROUPS`](@ref)."""
+const _KZ_SIZE = 50
+
+"""Kinds of the variables of the `INNBODY6` namelist (`nbody6.F`), names in capitals."""
+const _INNBODY6_KINDS = Dict{String,Symbol}(
+    "KSTART" => :integer,
+    "TCOMP" => :real,
+    "TCRTP0" => :real,
+    "ISERNB" => :integer,
+    "ISERREG" => :integer,
+    "ISERKS" => :integer,
+    "ADTIME" => :real,
+    "DUMPTIME" => :real,
+    "DPRINTT" => :real,
+    "DTPRINT" => :real,
+    "NAMEP" => :integer,
+)
+
+"""Kinds of the variables of the `ININPUT` namelist (`input.F`, `modify.F`), names in capitals."""
+const _ININPUT_KINDS = Dict{String,Symbol}(
+    (
+        name => :integer for
+        name in ("N", "NFIX", "NCRIT", "NRAND", "NNBOPT", "NRUN", "NCOMM", "KZ")
+    )...,
+    (
+        name => :real for name in (
+            "ETAI",
+            "ETAR",
+            "RS0",
+            "DTADJ",
+            "DELTAT",
+            "TCRIT",
+            "QE",
+            "RBAR",
+            "ZMBAR",
+            "DTMIN",
+            "RMIN",
+            "ETAU",
+            "ECLOSE",
+            "GMIN",
+            "GMAX",
+            "SMAX",
+        )
+    )...,
+    "LEVEL" => :string,
+)
+
+"""The integer members of the `INSSE` and `INBSE` namelists (`input.F`); the others are reals."""
+const _SE_INTEGER_MEMBERS =
+    ("ecflag", "wdflag", "nsflag", "psflag", "mdflag", "bhflag", "kmech", "bhspinfl", "kicktype")
+
+"""
+    _namelist_kinds(group) -> Dict{String,Symbol}
+
+Kind (`:integer`, `:real`, `:string`) of each variable of the namelist `group`, one
+of [`_RESTART_GROUPS`](@ref), by its name in capitals: the NAMELIST statements of
+the engine, and for the stellar groups the members of [`_SE_GROUPS`](@ref).
+"""
+function _namelist_kinds(group::AbstractString)::Dict{String,Symbol}
+    group == "INNBODY6" && return _INNBODY6_KINDS
+    group == "ININPUT" && return _ININPUT_KINDS
+    members = getproperty(_SE_GROUPS, Symbol(group))
+    return Dict{String,Symbol}(
+        uppercase(m) => (m in _SE_INTEGER_MEMBERS ? :integer : :real) for m in members
+    )
+end
+
+"""
+    _NamelistEntry
+
+One entry of a namelist group as [`_namelist_block`](@ref) reads it: its `name` in
+capitals, the index `first` of the element its first value is assigned to (1 without
+a subscript), and the ranges of its value tokens in the text of the block (`values`),
+which are assigned to consecutive elements from `first` on.
+"""
+struct _NamelistEntry
+    name::String
+    first::Int
+    values::Vector{UnitRange{Int}}
+end
+
+const _NAMELIST_NAME = r"^([A-Za-z_][A-Za-z0-9_]*)(?:\(([0-9]+)(?::([0-9]+))?\))?(?:[ \t\n]|\r\n)*="
+const _NAMELIST_NUMBER = r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?"
+const _NAMELIST_STRING = r"^(?:'(?:[^'\r\n]|'')*'|\"(?:[^\"\r\n]|\"\")*\")"
+
+"""
+The white space of a namelist for gfortran: blank, tab, line feed, carriage return.
+A carriage return is read here only before a line feed: alone behind a value,
+gfortran stops at it or takes it for a value left out.
+"""
+const _NAMELIST_BLANKS = (' ', '\t', '\n', '\r')
+
+"""
+    _find_group(text, group, from) -> Union{Nothing,Tuple{Int,Int}}
+
+Where a namelist READ of gfortran that starts at index `from` of `text` finds the
+group `group` (in capitals): the index of its `&` or `\$` and the index behind its
+name; `nothing` when the READ runs to the end of `text`. The steps are those of the
+reader's own search (libgfortran, `find_nml_name`): a `!` skips the rest of its
+line; a `&` or `\$` is followed by an attempt to match the name letter by letter,
+in either case of the ASCII letters, in which the first character that does not
+match is used up with the others (so `&&INSSE` and `&IN&INSSE` hide the group,
+and the `!` of `&! …` starts no comment); a name that matches counts when a blank,
+tab, line end, comma, `/`, `;` or `!` follows, or the end of the text, and the
+search goes on from the character behind it otherwise.
+"""
+function _find_group(
+    text::AbstractString,
+    group::AbstractString,
+    from::Integer,
+)::Union{Nothing,Tuple{Int,Int}}
+    pos = Int(from)
+    stop = ncodeunits(text)
+    while pos <= stop
+        c = text[pos]
+        if c == '!'
+            line_end = findnext('\n', text, pos)
+            line_end === nothing && return nothing
+            pos = line_end + 1
+        elseif c == '&' || c == '\$'
+            start = pos
+            pos = nextind(text, pos)
+            matched = true
+            for letter in group
+                pos > stop && return nothing
+                d = text[pos]
+                pos = nextind(text, pos)
+                if !(isascii(d) && uppercase(d) == letter)
+                    matched = false
+                    break
+                end
+            end
+            matched || continue
+            (pos > stop || text[pos] in (_NAMELIST_BLANKS..., ',', '/', ';', '!')) &&
+                return (start, pos)
+        else
+            pos = nextind(text, pos)
+        end
+    end
+    return nothing
+end
+
+"""
+    _namelist_block(text, group, from, source) -> Union{Nothing,NamedTuple}
+
+The namelist group `group` of the engine input `text` as a namelist READ of
+gfortran that starts at index `from` finds it, or `nothing` when it finds none:
+`(text, entries, next)` with the text of the group from its `&` to its `/`, its
+entries with the positions of their values in that text, and the index `next` at
+which the following READ starts. `source` names the input in error messages.
+
+The search is gfortran's ([`_find_group`](@ref)), wherever the group stands; the
+READ that follows starts on the line below the closing `/`. A group is then read from its name
+to that `/` against a grammar and the variable list of the engine
+([`_namelist_kinds`](@ref)): entries `NAME=value` for the variables of the group,
+one value each, a number of the variable's kind (`1`, `-2.5`, `8.E-5`, `1.5D+02`;
+no real for an integer, integers within 32 bits) or a quoted string on one line; for
+`KZ` also `KZ(i)=` and `KZ(a:b)=` with one or more integers, assigned to the options
+from the first index on, within the $(_KZ_SIZE) options and the section; blanks,
+tabs, line ends (a line feed, with or without a carriage return before it) and
+single commas between them and behind the group name, a comma
+between two values of `KZ` on the line of the value before it (behind a line end
+gfortran takes it for a value left out). Anything else raises an error that
+names `source` and quotes the text: a comment inside the group, a name the group
+does not have, a repeat count, a value left out, another exponent letter or none, an
+unquoted word, an open or strided subscript, `&END` for `/`, a `\$` for the `&`.
+gfortran reads some of these, some not as they look (a comment behind a comma among
+the values of `KZ` leaves an option out when a blank line follows), and stops at
+others with an error the engine ignores, going on with what was read up to there; all are refused, because a
+value replaced in such a group may not be the one the engine reads.
+"""
+function _namelist_block(
+    text::AbstractString,
+    group::AbstractString,
+    from::Integer,
+    source::AbstractString,
+)::Union{Nothing,@NamedTuple{text::String,entries::Vector{_NamelistEntry},next::Int}}
+    header = _find_group(text, group, from)
+    header === nothing && return nothing
+    start, name_end = header
+    place = "the &$group block of $source"
+    text[start] == '\$' && error("restart: $place opens with \$ in place of &")
+    kinds = _namelist_kinds(group)
+    rest = SubString(text, start)
+    refuse(pos, why) = error(
+        "restart: $place holds $why: \"" *
+        replace(first(SubString(rest, pos), 40), r"\s+" => " ") *
+        "\"",
+    )
+    function check(name, first_index, last_index, tokens, at)
+        haskey(kinds, name) || refuse(at, "an entry that is no variable of the group")
+        isempty(tokens) && refuse(at, "an entry without a value")
+        if name == "KZ"
+            extent = something(last_index, _KZ_SIZE) - first_index + 1
+            (1 <= first_index && something(last_index, first_index) <= _KZ_SIZE && extent >= 1) ||
+                refuse(at, "a subscript outside the $(_KZ_SIZE) options")
+            length(tokens) <= extent || refuse(at, "more values than options")
+        else
+            (first_index == 1 && last_index === nothing && length(tokens) == 1) ||
+                refuse(at, "a variable that takes one value, without a subscript")
+        end
+        pattern =
+            kinds[name] === :integer ? r"^[+-]?[0-9]+$" :
+            kinds[name] === :real ? _NAMELIST_NUMBER : _NAMELIST_STRING
+        for token in tokens
+            word = SubString(rest, first(token), last(token))
+            m = match(pattern, word)
+            (m !== nothing && ncodeunits(m.match) == length(token)) ||
+                refuse(first(token), "a value that is no $(kinds[name]) of the variable")
+            if kinds[name] === :integer
+                number = tryparse(Int64, word)
+                (number !== nothing && typemin(Int32) <= number <= typemax(Int32)) ||
+                    refuse(first(token), "an integer outside the range of 32 bits")
+            end
+        end
+        return nothing
+    end
+    entries = _NamelistEntry[]
+    name = ""
+    name_at = 0
+    first_index = 1
+    last_index::Union{Nothing,Int} = nothing
+    tokens = UnitRange{Int}[]
+    commas = 0
+    # a line end since the last value, and a comma that came behind it
+    line_end_seen = false
+    late_comma = false
+    pos = name_end - start + 1
+    while true
+        pos > ncodeunits(rest) && error("restart: $place is not ended by /")
+        tail = SubString(rest, pos)
+        c = first(tail)
+        m = c == '/' ? nothing : match(_NAMELIST_NAME, tail)
+        if c == '/' || m !== nothing
+            # A single comma separates; more of them leave values out, also behind the
+            # group name, where gfortran takes no comment after the second one.
+            commas <= 1 || refuse(pos, "a value left out before")
+            if !isempty(name)
+                check(name, first_index, last_index, tokens, name_at)
+                push!(entries, _NamelistEntry(name, first_index, tokens))
+            end
+            m === nothing && break
+            name = uppercase(something(m.captures[1]))
+            name_at = pos
+            lower = m.captures[2] === nothing ? nothing : tryparse(Int, something(m.captures[2]))
+            upper = m.captures[3] === nothing ? nothing : tryparse(Int, something(m.captures[3]))
+            # digits that are no integer of the machine are no subscript either
+            ((m.captures[2] === nothing) == (lower === nothing)) &&
+            ((m.captures[3] === nothing) == (upper === nothing)) ||
+                refuse(pos, "a subscript outside the $(_KZ_SIZE) options")
+            first_index = something(lower, 1)
+            # NAME(i)= goes on to the elements behind i; NAME(a:b)= ends at b
+            last_index = upper
+            lower === nothing || name == "KZ" || refuse(pos, "a subscript on a scalar")
+            tokens = UnitRange{Int}[]
+            commas = 0
+            line_end_seen = late_comma = false
+            pos += ncodeunits(m.match)
+        elseif c in _NAMELIST_BLANKS
+            (c != '\r' || (pos < ncodeunits(rest) && rest[pos + 1] == '\n')) ||
+                refuse(pos, "a carriage return without a line feed")
+            (c == '\n' || c == '\r') && (line_end_seen = true)
+            pos += 1
+        elseif c == ','
+            commas += 1
+            line_end_seen && (late_comma = true)
+            pos += 1
+        else
+            c == '!' && refuse(pos, "a comment")
+            isempty(name) && refuse(pos, "text that is not read as a namelist entry")
+            value = match(_NAMELIST_NUMBER, tail)
+            value === nothing && (value = match(_NAMELIST_STRING, tail))
+            value === nothing && refuse(pos, "text that is not read as a namelist entry")
+            stop = pos + ncodeunits(value.match)
+            # a value ends at a separator; `1.5Q2`, `3*1` or `2.0DTADJ=` is not two tokens
+            (stop > ncodeunits(rest) || rest[stop] in (_NAMELIST_BLANKS..., ',', '/')) ||
+                refuse(pos, "text that is not read as a namelist entry")
+            # between two values gfortran takes a comma behind a line end for a value
+            # left out, as it takes a second comma or one before the first value
+            (isempty(tokens) ? commas >= 1 : (commas >= 2 || late_comma)) &&
+                refuse(pos, "a value left out before")
+            push!(tokens, pos:(stop - 1))
+            commas = 0
+            line_end_seen = late_comma = false
+            pos = stop
+        end
+    end
+    line_end = findnext('\n', text, start + pos - 1)
+    return (
+        text = String(SubString(rest, 1, pos)),
+        entries = entries,
+        next = line_end === nothing ? ncodeunits(text) + 1 : line_end + 1,
+    )
+end
+
+"""
+    _restart_blocks(text, source) -> Vector{NamedTuple}
+
+The groups of the engine input `text` that the engine reads at a restart, as its
+READs find them one behind the other ([`_namelist_block`](@ref)): `&INNBODY6` and
+`&ININPUT`, which must be there, and of `&INSSE`, `&INBSE`, `&INCOLL` those it
+reaches. A READ that finds no group runs to the end of the
+input, and the READs behind it find nothing either: a group that stands before
+the one read ahead of it, on the line of the `/` before it, or behind one that is
+missing is not read by the engine and is left out here.
+"""
+function _restart_blocks(
+    text::AbstractString,
+    source::AbstractString,
+)::Vector{@NamedTuple{text::String,entries::Vector{_NamelistEntry},next::Int}}
+    blocks = @NamedTuple{text::String, entries::Vector{_NamelistEntry}, next::Int}[]
+    from = 1
+    for (k, group) in enumerate(_RESTART_GROUPS)
+        block = _namelist_block(text, group, from, source)
+        if block === nothing
+            k == 1 && error("restart: no &INNBODY6 block in $source")
+            k == 2 && error("restart: no &ININPUT block below the &INNBODY6 block of $source")
+            break
+        end
+        push!(blocks, block)
+        from = block.next
+    end
+    return blocks
+end
+
+"""
+    _ininput_values(text, source) -> Union{Nothing,Dict{String,String}}
+
+The scalar entries of the `&ININPUT` group of the engine input `text` as the engine
+reads them, behind its `&INNBODY6` group ([`_namelist_block`](@ref)): the text of
+each value by the name of its variable in capitals, of the last entry where a name
+stands more than once (a namelist READ assigns in the order of the entries).
+`nothing` when one of the two groups is absent or outside the forms that reader
+takes; the groups behind them have no part in it. `source` names the input.
+"""
+function _ininput_values(
+    text::AbstractString,
+    source::AbstractString,
+)::Union{Nothing,Dict{String,String}}
+    block = try
+        opening = _namelist_block(text, "INNBODY6", 1, source)
+        opening === nothing ? nothing : _namelist_block(text, "ININPUT", opening.next, source)
+    catch e
+        e isa ErrorException || rethrow()
+        nothing
+    end
+    block === nothing && return nothing
+    values = Dict{String,String}()
+    for entry in block.entries
+        entry.name == "KZ" || (values[entry.name] = block.text[only(entry.values)])
+    end
+    return values
+end
+
+"""
+    _input_entry(text, source, name) -> Union{Nothing,String}
+
+Text of the value of the variable `name` (in capitals) in the engine input `text`,
+`nothing` when the input does not set it. A number of the `&ININPUT` group is the
+one the engine's READ assigns, when the input is of the forms the package reads
+([`_ininput_values`](@ref)). Otherwise, and for the variables of the groups that are
+read at the first start only (`NBIN0` of `&INDATA`), it is the first `name=` followed
+by a number outside comments ([`_namelist_code`](@ref)), in either case of the
+letters. For a number of `&ININPUT` that search covers the group, from its header
+to the first `/`, `&END` or `\$END` behind it; for another name it starts at the
+first group of the file, an `&` or `\$` at the start of a line or behind a blank
+that a letter follows. A note before the groups is not read, nor what stands
+behind the end of `&ININPUT`, which the engine does not assign either. The search
+knows no quotes: a `/` inside a string ends the group for it, and the number is
+then not found.
+"""
+function _input_entry(
+    text::AbstractString,
+    source::AbstractString,
+    name::AbstractString,
+)::Union{Nothing,String}
+    of_input = get(_ININPUT_KINDS, name, :string) !== :string && name != "KZ"
+    if of_input
+        values = _ininput_values(text, source)
+        values === nothing || return get(values, name, nothing)
+    end
+    code = _namelist_code(text)
+    own = of_input ? findfirst(r"[&$]ININPUT\b"i, code) : nothing
+    region = if own === nothing
+        SubString(code, first(something(findfirst(r"(?<![^\s])[&$][A-Za-z]", code), 1:1)))
+    else
+        closing = findnext(r"/|[&$]END\b"i, code, last(own))
+        SubString(code, first(own), closing === nothing ? lastindex(code) : first(closing))
+    end
+    m = match(Regex("\\b" * name * "\\s*=\\s*([0-9.eEdD+-]+)", "i"), region)
+    return m === nothing ? nothing : String(something(m.captures[1]))
+end
+
+"""
+    _restart_refusal(inp_path) -> String
+
+Why a restart input cannot be written from the engine input `inp_path`
+([`_restart_inp_text`](@ref)); empty when it can. The first launch reports it, since
+the engine itself may read an input the package refuses to rewrite.
+"""
+function _restart_refusal(inp_path::AbstractString)::String
+    return try
+        _restart_inp_text(inp_path, 1.0)
+        ""
+    catch e
+        e isa ErrorException || rethrow()
+        e.msg
+    end
+end
+
+"""
+    _scalar_token(block, name, place) -> UnitRange{Int}
+
+Position of the value of the scalar `name` in the text of `block`
+([`_namelist_block`](@ref)). An error that names `place` is raised unless the group
+holds the entry once: where it is absent or repeated, the engine would not run with
+the value written in its place.
+"""
+function _scalar_token(
+    block::NamedTuple,
+    name::AbstractString,
+    place::AbstractString,
+)::UnitRange{Int}
+    found = filter(e -> e.name == name, block.entries)
+    length(found) == 1 ||
+        error("restart: $(isempty(found) ? "no" : "more than one") $name entry in $place")
+    return only(only(found).values)
+end
+
+"""
+    _kz_token(block, index, place) -> UnitRange{Int}
+
+Position of the value of option `KZ(index)` in the text of the `&ININPUT` `block`
+([`_namelist_block`](@ref)). The values of an entry go to consecutive options from
+its first index on, whatever its form (`KZ=`, `KZ(i)=`, `KZ(a:b)=`). An error that
+names `place` is raised unless one entry alone assigns the option: a second one
+would undo or precede the override.
+"""
+function _kz_token(block::NamedTuple, index::Integer, place::AbstractString)::UnitRange{Int}
+    covering = filter(block.entries) do e
+        e.name == "KZ" && e.first <= index <= e.first + length(e.values) - 1
+    end
+    length(covering) == 1 || error(
+        "restart: $(isempty(covering) ? "no" : "more than one") entry in $place assigns " *
+        "KZ($index)",
+    )
+    entry = only(covering)
+    return entry.values[index - entry.first + 1]
+end
+
+"""
+    _replace_tokens(text, edits) -> String
+
+`text` with the text at each position of `edits` (`range => text`, ranges that do
+not overlap) replaced.
+"""
+function _replace_tokens(text::AbstractString, edits::Vector{Pair{UnitRange{Int},String}})::String
+    out = String(text)
+    for (range, new) in sort(edits; by = e -> first(first(e)), rev = true)
+        out = string(
+            SubString(out, 1, prevind(out, first(range))),
+            new,
+            SubString(out, last(range) + 1),
+        )
+    end
+    return out
+end
+
+"""
+    _restart_inp_text(original_inp, tcrit_extra; tcrtp0 = nothing, kz = nothing) -> String
+
+Text of the restart input for `KSTART = 2`, from the original input file: its
+`&INNBODY6` group with `KSTART` set to 2 (and `TCRTP0` replaced when given) and
+its `&ININPUT` group with `TCRIT` set to `tcrit_extra`, which the
+engine adds to the saved time (`modify.F`: `TCRIT = TTOT + TCRIT`), then its
+`&INSSE`, `&INBSE` and `&INCOLL` groups: `MODIFY` reads them again
 through `READSE`, which without them keeps the Level defaults (and logs an
 invalid namelist for each), so non-default stellar, binary-evolution or
 collision parameters would revert at the restart. `&INDATA` and the later
 namelists are not read on restart and are omitted. With `kz`, a
-`Dict(index => value)`, the listed options are replaced in the `KZ(…)` lines
-of the `&ININPUT` block; the engine re-reads that block at `KSTART = 2`
+`Dict(index => value)`, the listed options are replaced in the `KZ` entries
+of the `&ININPUT` group; the engine re-reads that group at `KSTART = 2`
 through `modify.F`, so the options take effect from the dump.
 
-The increment is written with round-trip precision: the engine ends a run at
-the first adjustment beyond `TCRIT − 20 DTMIN`, and four decimals moved the
-end time by more than that at large N.
+The groups are those the engine's READs find in the original, one behind the
+other ([`_restart_blocks`](@ref)); each is read completely
+([`_namelist_block`](@ref)) and written as it stood, from its `&` to its `/`,
+with only the values asked for replaced
+([`_scalar_token`](@ref), [`_kz_token`](@ref)). A group the package does not read
+to its end, an entry to be replaced that is not there once and an option that one
+entry alone does not assign raise an error, so the restart input is never written
+with a value other than the one asked for. The forms the package writes and ships
+are read; of the wider syntax of Fortran namelists, much is refused.
+`tcrit_extra` and `tcrtp0` must be finite and positive as `Float64` (the engine
+reads `Inf` as an end time, and ignores a `TCRTP0` that is not positive).
+
+The increment and the termination time are written with round-trip precision: the
+engine ends a run at the first adjustment beyond `TCRIT − 20 DTMIN`, and four
+decimals moved the end time by more than that at large N.
+"""
+function _restart_inp_text(
+    original_inp::AbstractString,
+    tcrit_extra::Real;
+    tcrtp0::Union{Nothing,Real} = nothing,
+    kz::Union{Nothing,AbstractDict{<:Integer,<:Integer}} = nothing,
+)::String
+    span = Float64(tcrit_extra)
+    (isfinite(span) && span > 0) ||
+        throw(ArgumentError("tcrit_extra must be finite and > 0; got $tcrit_extra"))
+    limit = tcrtp0 === nothing ? nothing : Float64(tcrtp0)
+    (limit === nothing || (isfinite(limit) && limit > 0)) ||
+        throw(ArgumentError("tcrtp0 must be finite and > 0; got $tcrtp0"))
+    if kz !== nothing
+        for (i, v) in kz
+            (1 <= i <= _KZ_SIZE && typemin(Int32) <= v <= typemax(Int32)) || throw(
+                ArgumentError(
+                    "restart: KZ($i) = $v is not an option index in 1:$(_KZ_SIZE) with a " *
+                    "value of 32 bits",
+                ),
+            )
+        end
+    end
+    blocks = _restart_blocks(read(original_inp, String), original_inp)
+    in_nbody6 = "the &INNBODY6 block of $original_inp"
+    in_input = "the &ININPUT block of $original_inp"
+    edits = [Pair{UnitRange{Int},String}[] for _ in blocks]
+    push!(edits[1], _scalar_token(blocks[1], "KSTART", in_nbody6) => "2")
+    limit === nothing ||
+        push!(edits[1], _scalar_token(blocks[1], "TCRTP0", in_nbody6) => repr(limit))
+    push!(edits[2], _scalar_token(blocks[2], "TCRIT", in_input) => repr(span))
+    if kz !== nothing
+        for (i, v) in kz
+            push!(edits[2], _kz_token(blocks[2], i, in_input) => string(Int(v)))
+        end
+    end
+    # Each group starts a line of its own, so the READs of the engine find them as
+    # they found them in the original.
+    return join((_replace_tokens(b.text, e) for (b, e) in zip(blocks, edits)), "\n\n") * "\n"
+end
+
+"""
+    _write_restart_inp(path, original_inp, tcrit_extra; tcrtp0 = nothing, kz = nothing)
+
+Write the restart input of [`_restart_inp_text`](@ref) to `path`; returns `path`.
 """
 function _write_restart_inp(
     path::AbstractString,
@@ -156,57 +705,7 @@ function _write_restart_inp(
     tcrtp0::Union{Nothing,Real} = nothing,
     kz::Union{Nothing,AbstractDict{<:Integer,<:Integer}} = nothing,
 )
-    tcrit_extra > 0 || throw(ArgumentError("tcrit_extra must be > 0; got $tcrit_extra"))
-    text = read(original_inp, String)
-    m6 = match(r"&INNBODY6\s*\n(.*?)/", text)
-    mi = match(r"&ININPUT\s*\n(.*?Level='[^']*')\s*/"ms, text)
-    (m6 === nothing || mi === nothing) &&
-        error("restart: could not locate &INNBODY6 and &ININPUT blocks in $original_inp")
-    b6 = replace(m6.captures[1], r"KSTART\s*=\s*\d+" => "KSTART=2")
-    if tcrtp0 !== nothing
-        b6 = replace(b6, r"TCRTP0\s*=\s*[0-9.eE+-]+" => @sprintf("TCRTP0=%.6G", tcrtp0))
-    end
-    bi =
-        replace(mi.captures[1], r"TCRIT\s*=\s*[0-9.eE+-]+" => "TCRIT=" * repr(Float64(tcrit_extra)))
-    occursin("TCRIT=", bi) ||
-        error("restart: no TCRIT entry found in the &ININPUT block of $original_inp")
-    if kz !== nothing && !isempty(kz)
-        for (i, v) in kz
-            (1 <= i <= 50 && v >= 0) || throw(
-                ArgumentError(
-                    "restart: KZ($i) = $v is not an option index in 1:50 with a " *
-                    "non-negative value",
-                ),
-            )
-        end
-        for (i, v) in kz
-            b = (i - 1) ÷ 10
-            head = "KZ($(10b + 1):$(10b + 10))="
-            m = match(Regex("\\Q" * head * "\\E([^\\n]*)"), bi)
-            m === nothing && error(
-                "restart: no KZ($(10b + 1):$(10b + 10)) line in the &ININPUT block of " *
-                "$original_inp",
-            )
-            vals = String.(split(something(m.captures[1])))
-            vals[(i - 1) % 10 + 1] = string(v)
-            bi = replace(bi, m.match => head * join(vals, " ")::String; count = 1)
-        end
-    end
-    # Values of these namelists hold no '/', which ends a block.
-    se_blocks = String[]
-    for name in ("INSSE", "INBSE", "INCOLL")
-        m = match(Regex("&" * name * "\\b[^/]*/"), text)
-        m === nothing || push!(se_blocks, String(m.match))
-    end
-    open(path, "w") do io
-        println(io, "&INNBODY6")
-        print(io, rstrip(b6), " /\n\n")
-        println(io, "&ININPUT")
-        print(io, rstrip(bi), " /\n")
-        for b in se_blocks
-            print(io, "\n", b, "\n")
-        end
-    end
+    write(path, _restart_inp_text(original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz))
     return path
 end
 
@@ -223,7 +722,16 @@ regularization, `NSUB > 0`, is refused with an `ArgumentError`) is copied to
 removed when the engine exits. A restart from a dump older than the last
 moves what was written after it to `output/discarded/segment_<k>/`, as
 [`resume_run`](@ref) does; that is the call for continuing a run to its
-original end time. A restart input is written from the run's original input
+original end time. A last segment still recorded as `running` is refused with
+an `ArgumentError` while its engine is alive on this host, and when the record is
+that of another host, which cannot be checked from here
+([`confirm_segment_ended`](@ref)); otherwise its record is closed from the stdout
+capture, as [`resume_run`](@ref) does. `tcrit_extra`, `tcrtp0`, `kz`, the
+engine binary, a cost budget that refuses and the dump are checked before
+anything is written, so a call that cannot start the engine leaves the run
+directory as it was. `tcrtp0` replaces the termination time `TCRTP0` [Myr] of the
+engine input, which is kept otherwise.
+A restart input is written from the run's original input
 file; the engine runs in the same output directory with stdout and stderr
 appended, so `out1000`, `lagr.7`, `esc.11`, and the time-stamped snapshot
 and stellar-evolution files continue. `RUN_INFO.toml` gains one entry in its
@@ -267,8 +775,15 @@ function restart_simulation(
     )
     cfg = load_config(joinpath(run_dir, "config.toml"))
     base_dir === nothing && (base_dir = cfg.config_dir)
-
+    # Everything that can refuse the launch comes before the first write: the
+    # arguments, the engine binary and a refusing cost budget, a segment still
+    # running (before a dump is looked for beside it), then the dump
+    _restart_preflight(cfg, base_dir, original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
     stdout_path = joinpath(out_dir, cfg.postprocess.stdout_file)
+    segments = get(info, "segments", Any[])
+    if !isempty(segments) && _last_status(segments[end], stdout_path) == "running"
+        _refuse_running_segment(run_dir, out_dir, segments[end]; caller = "restart")
+    end
     if dump === nothing
         resumable = _resume_dump(out_dir, stdout_path)
         resumable === nothing &&
@@ -290,15 +805,18 @@ function restart_simulation(
         )
     end
 
-    # Exact time of the dump from its stdout line, else the rounded one of its name
+    # Exact time of the dump from its stdout line, else from the file itself
     markers = _dump_markers(stdout_path)
     k = findlast(m -> m.file == chosen, markers)
     marker =
-        k === nothing ? (file = String(chosen), time_nb = _dump_time(chosen), line_end = -1) :
+        k === nothing ?
+        (file = String(chosen), time_nb = _dump_time_exact(out_dir, chosen), line_end = -1) :
         markers[k]
 
-    segments = get(info, "segments", Any[])
-    last_status = isempty(segments) ? "" : _last_status(segments[end], stdout_path)
+    # A record left open is closed from the stdout before the join is judged
+    last_status =
+        isempty(segments) ? "" :
+        _settle_last_segment(run_dir, out_dir, stdout_path, segments[end]; caller = "restart")
     index = isempty(segments) ? 0 : Int(get(segments[end], "index", length(segments)))
     discarded =
         _discard_after(out_dir, stdout_path, marker; segment = index, last_status = last_status)
@@ -368,6 +886,12 @@ function _execute_simulation(
     binary = _find_binary(src_dir, sim.binary_name, cfg.build)
     # A restart takes its sizes from the dump, which the same build wrote.
     is_restart || _check_engine_limits(input_path, _engine_limits(src_dir))
+    # Known at the first launch, not when the run is to be continued
+    refusal = is_restart ? "" : _restart_refusal(input_path)
+    isempty(refusal) ||
+        @warn "The engine input $(basename(input_path)) is not of the forms from which the " *
+              "package writes a restart input: the run can start, but resume_run, " *
+              "restart_simulation and submit_restart will refuse to continue it ($refusal)"
     # --- Cost estimate of the launch against the configured wall-time budget ---
     estimate = _launch_cost_estimate(cfg, input_path, is_restart ? restart.tcrit_extra : nothing)
 
@@ -442,20 +966,23 @@ function _execute_simulation(
         # Segment index: 1 for the initial launch, one more per restart.
         segment = 1 + _segment_count(joinpath(run_dir, "RUN_INFO.toml"))
         # N-body time the segment starts from: the dump's exact time when
-        # the caller knows it, else the rounded one of the file name.
+        # the caller knows it, else the one the dump file holds.
         t_start_nb = if restart === nothing
             0.0
         elseif haskey(restart, :t_start)
             Float64(restart.t_start)
         else
-            _dump_time(restart.dump)
+            _dump_time_exact(out_dir, restart.dump)
         end
 
         # Sizes of the appended event files before the engine starts: the records
-        # after them are this segment's (restart duplicates, `_collision_logs!`)
+        # after them are this segment's (restart duplicates, `_collision_logs!`).
+        # A fresh start deletes the files (`file_init.F`), whatever the directory held.
         record_offsets = Dict{String,Any}(
-            f => (isfile(joinpath(out_dir, f)) ? Int(filesize(joinpath(out_dir, f))) : 0) for
-            f in _APPENDED_RECORD_FILES
+            f => (
+                (is_restart && isfile(joinpath(out_dir, f))) ?
+                Int(filesize(joinpath(out_dir, f))) : 0
+            ) for f in _APPENDED_RECORD_FILES
         )
         cpu_before = _children_cpu_times()
         t_start = time()
@@ -1025,24 +1552,19 @@ end
     _input_sizes(inp_path) -> Union{Nothing,@NamedTuple{n::Int,nnbopt::Int,nbin0::Int}}
 
 Particle number `N`, neighbour number `NNBOPT` and primordial-binary number
-`NBIN0` of an engine input file; `NBIN0` is 0 when the file does not set
-it. `nothing` when `N` or `NNBOPT` is not found. Comment lines (first
-non-blank character `!`) are not read: the headers of the shipped inputs
-describe the run in words such as `N = 100 000`.
+`NBIN0` of an engine input file ([`_input_entry`](@ref)); `NBIN0` is 0 when the
+file does not set it. `nothing` when `N` or `NNBOPT` is not found or is no integer.
+Comments are not read: the headers of the shipped inputs describe the run in words
+such as `N = 100 000`.
 """
 function _input_sizes(
     inp_path::AbstractString,
 )::Union{Nothing,@NamedTuple{n::Int,nnbopt::Int,nbin0::Int}}
-    text = join((l for l in eachline(inp_path) if !startswith(lstrip(l), '!')), '\n')
-    mn = match(r"\bN\s*=\s*(\d+)", text)
-    mo = match(r"\bNNBOPT\s*=\s*(\d+)", text)
-    (mn === nothing || mo === nothing) && return nothing
-    mb = match(r"\bNBIN0\s*=\s*(\d+)", text)
-    return (
-        n = parse(Int, something(mn.captures[1])),
-        nnbopt = parse(Int, something(mo.captures[1])),
-        nbin0 = mb === nothing ? 0 : parse(Int, something(mb.captures[1])),
-    )
+    text = read(inp_path, String)
+    size_of(name) = tryparse(Int, something(_input_entry(text, inp_path, name), ""))
+    n, nnbopt = size_of("N"), size_of("NNBOPT")
+    (n === nothing || nnbopt === nothing) && return nothing
+    return (n = n, nnbopt = nnbopt, nbin0 = something(size_of("NBIN0"), 0))
 end
 
 """
@@ -1558,10 +2080,12 @@ end
 """
     _stop_dump(stdout_path; offset = 0) -> String
 
-File name of the `comm.1_<t>` dump the engine wrote at a stop request: the
-last dump line from byte `offset` on that follows the last
-`TERMINATION BY MANUAL INTERVENTION` line. `""` when there is no stop line,
-or no such dump line after it (some inputs stop without writing a dump).
+File name of the `comm.1_<t>` dump the engine wrote as it stopped, from byte
+`offset` on: the last such dump line after the last
+`TERMINATION BY MANUAL INTERVENTION` line (a stop request), or the one a
+`COMMON SAVED AT` line follows (the engine's run-time limit, where it prints no
+stop line; `intgrt.F`). `""` when there is neither (some inputs stop without
+writing a dump).
 """
 function _stop_dump(stdout_path::AbstractString; offset::Integer = 0)::String
     isfile(stdout_path) || return ""
@@ -1570,16 +2094,21 @@ function _stop_dump(stdout_path::AbstractString; offset::Integer = 0)::String
         seek(io, offset)
         stopped = false
         name = ""
+        latest = ""                # the last dump line, when it names a comm.1
         for line in eachline(io)
             if occursin("TERMINATION BY MANUAL INTERVENTION", line)
                 stopped = true
                 name = ""
-            elseif stopped
+                latest = ""
+            elseif occursin("COMMON SAVED AT", line)
+                isempty(latest) || (name = latest)
+            else
                 m = match(r"^\s*MYDUMP\s+(\S+)\s+\S+\s+\d+\s+(comm\.[12]_\S+)\s*$", line)
                 m === nothing && continue
                 tryparse(Float64, something(m.captures[1])) === nothing && continue
                 c = something(m.captures[2])
-                startswith(c, "comm.1_") && (name = String(c))
+                latest = startswith(c, "comm.1_") ? String(c) : ""
+                (stopped && !isempty(latest)) && (name = latest)
             end
         end
         return name

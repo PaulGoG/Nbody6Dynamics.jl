@@ -186,6 +186,80 @@
         @test_throws ArgumentError resume_sweep(other, sdir; worker_command = stub)
     end
 
+    @testset "a point left running is settled before a re-entry" begin
+        sdir, pts = prepare_sweep(cfg; sweep_dir = joinpath(base, "sweep_remote"))
+        run_of(p) = joinpath(sdir, p.id, "run")
+        left_running(p, fields) = begin
+            mkpath(run_of(p))
+            write(joinpath(run_of(p), "config.toml"), "")
+            write(
+                joinpath(run_of(p), "RUN_INFO.toml"),
+                "[run]\nstatus = \"running\"\n\n[[segments]]\nindex = 1\nstatus = \"running\"\n" *
+                fields,
+            )
+        end
+        # this host with no process left; a record that names no host; another host
+        left_running(pts[1], "host = \"$(gethostname())\"\npid = 0\n")
+        left_running(pts[2], "pid = 1\n")
+        left_running(pts[3], "host = \"another-node\"\npid = 1\nslurm_job_id = \"4242\"\n")
+        cut =
+            Dict(p.index => Dict{String,Any}("status" => "running", "started" => "x") for p in pts)
+        write_sweep_index(sdir, cfg, pts; status = cut)
+        index_before = read(joinpath(sdir, "sweep_index.toml"), String)
+        launched = joinpath(base, "remote_stub.log")
+        stub_script = """
+            echo "\$(basename "\$(pwd -P)")" >> "\$1"
+            mkdir -p run
+            printf '[run]\\nstatus = "completed"\\n\\n[[segments]]\\nindex = 1\\nstatus = "completed"\\n\\n[pipeline]\\ncompleted = true\\n' > run/RUN_INFO.toml
+            """
+        stub = pdir -> Cmd(`bash -c $stub_script stub $launched`; dir = pdir)
+        refusal = try
+            resume_sweep(cfg, sdir; worker_command = stub)
+            ""
+        catch e
+            e isa ArgumentError || rethrow()
+            e.msg
+        end
+        @test occursin("resume_sweep: 2 point(s)", refusal)
+        @test occursin(
+            "$(pts[2].id): segment 1 is recorded as running on an unknown host;",
+            refusal,
+        )
+        @test occursin(
+            "$(pts[3].id): segment 1 is recorded as running on another-node (Slurm job 4242))",
+            refusal,
+        )
+        @test !occursin(pts[1].id, refusal) && occursin("confirm_segment_ended(", refusal)
+        # nothing was launched and the index is as the cut driver left it
+        @test !isfile(launched)
+        @test read(joinpath(sdir, "sweep_index.toml"), String) == index_before
+        # an engine alive on this host refuses the re-entry as well
+        engine_of_4 = joinpath(run_of(pts[4]), "output", "engine")
+        sleeper =
+            run(`$(Base.julia_cmd()) --startup-file=no -e "sleep(30)" $engine_of_4`; wait = false)
+        try
+            left_running(pts[4], "host = \"$(gethostname())\"\npid = $(getpid(sleeper))\n")
+            @test_throws r"resume_sweep: 3 point\(s\).*segment 1 is still running \(pid" resume_sweep(
+                cfg,
+                sdir;
+                worker_command = stub,
+            )
+        finally
+            kill(sleeper)
+        end
+        @test !isfile(launched)
+        rm(run_of(pts[4]); recursive = true)
+        # with the two records closed on the caller's statement the sweep is re-entered
+        @test nd._unsettled_segment(run_of(pts[1])) == ""
+        for p in pts[2:3]
+            confirm_segment_ended(run_of(p))
+            @test nd._unsettled_segment(run_of(p)) == ""
+        end
+        @test resume_sweep(cfg, sdir; worker_command = stub) == sdir
+        @test sort(readlines(launched)) == sort([p.id for p in pts])
+        @test read_sweep_index(sdir)["sweep"]["entries"] == 2
+    end
+
     @testset "a stopped point whose worker fails is not launched again" begin
         write(joinpath(base, "sweep_fail.toml"), sweep_toml("[1]") * "max_segments = 3\n")
         cfgf = load_sweep_config(joinpath(base, "sweep_fail.toml"))

@@ -117,6 +117,13 @@
         req = nd.requested_stellar_parameters(joinpath(dir, "merger.inp"))
         @test req.level == "C" && isempty(req.unknown)
         @test req.parameters == so["parameters"]
+        # an input the generator writes can be continued by the package
+        @test nd._restart_refusal(joinpath(dir, "merger.inp")) == ""
+        # a Level in double quotes is the same request
+        double_quoted = joinpath(dir, "double_quoted.inp")
+        write(double_quoted, replace(inp, "Level='C'" => "Level=\"C\""))
+        @test occursin("Level=\"C\"", read(double_quoted, String))
+        @test nd.requested_stellar_parameters(double_quoted) == req
         # no option key: empty groups, as earlier versions wrote them
         dir0 = mktempdir()
         nd.generate_merger_ic(nd.load_merger_config(stellar_config("")); output_dir = dir0)

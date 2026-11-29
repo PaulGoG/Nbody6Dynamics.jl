@@ -205,6 +205,7 @@ end
     b = energy_intervals(diag, events; engine_energy_valid = false)
     @test !any(i -> i.flagged, b.intervals) && !b.engine_energy_valid
     @test occursin("not an error measure", energy_events_summary(b))
+    @test occursin("without the tidal-energy amendment", energy_events_summary(b))
     s = energy_events_summary(a)
     @test occursin("5 adjustment intervals", s) && occursin("1 flagged", s)
     @test occursin("kick_full=1", s) && occursin("remnant_formation=1", s)

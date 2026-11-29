@@ -420,16 +420,132 @@
         @test_throws ArgumentError submit_restart(run_dir; t_end = 30.0, dry_run = true)
         @test_throws ArgumentError submit_restart(run_dir; t_end = 80.0, tcrit_extra = 5.0)
         @test_throws ArgumentError submit_restart(run_dir; dump = "comm.1_99.0", t_end = 120.0)
+        # An option override that is no option is refused before the preview is written
+        preview_request = joinpath(run_dir, "cluster", "restart_preview.toml")
+        request_before = read(preview_request, String)
+        @test_throws ArgumentError submit_restart(
+            run_dir;
+            t_end = 85.0,
+            kz = Dict(99 => 1),
+            dry_run = true,
+        )
+        @test read(preview_request, String) == request_before
+        # A last segment left running by another host cannot be checked from here: the
+        # request is refused, with the host and its Slurm job, until the caller has
+        # stated that the engine ended
+        run_record = joinpath(run_dir, "RUN_INFO.toml")
+        record_saved = read(run_record, String)
+        marked = Nbody6Dynamics.TOML.parsefile(run_record)
+        merge!(
+            marked["segments"][end],
+            Dict{String,Any}(
+                "status" => "running",
+                "host" => "another-node",
+                "pid" => 1,
+                "slurm_job_id" => "4242",
+            ),
+        )
+        Nbody6Dynamics._atomic_write_toml(run_record, marked)
+        # the files of the cluster directory with their contents, previews included
+        cluster_state() = Dict(
+            f => read(joinpath(run_dir, "cluster", f)) for
+            f in readdir(joinpath(run_dir, "cluster"))
+        )
+        cluster_before = cluster_state()
+        marked_record = read(run_record, String)
+        @test_logs min_level = Base.CoreLogging.Warn @test_throws r"submit_restart: segment \d+ of .* is recorded as running on another-node \(Slurm job 4242\), which cannot be checked from .* confirm_segment_ended\(" submit_restart(
+            run_dir;
+            t_end = 80.0,
+            dry_run = true,
+        )
+        @test cluster_state() == cluster_before
+        @test read(run_record, String) == marked_record
+        @test confirm_segment_ended(run_dir) == "completed"
+        @test endswith(
+            Nbody6Dynamics.TOML.parsefile(run_record)["segments"][end]["end_confirmed"],
+            " on $(gethostname())",
+        )
+        # A request whose job script cannot be rendered (no active project to run the job
+        # in) leaves the cluster directory as it was
+        function without_project(f)
+            project, load_path = Base.ACTIVE_PROJECT[], copy(LOAD_PATH)
+            try
+                Base.ACTIVE_PROJECT[] = nothing
+                empty!(LOAD_PATH)
+                return f()
+            finally
+                Base.ACTIVE_PROJECT[] = project
+                append!(empty!(LOAD_PATH), load_path)
+            end
+        end
+        @test_logs min_level = Base.CoreLogging.Warn @test_throws r"no active project" without_project(
+            () -> submit_restart(run_dir; t_end = 80.0, dry_run = true),
+        )
+        @test cluster_state() == cluster_before
+        # with the record closed the request is taken, without a warning
+        taken = @test_logs min_level = Base.CoreLogging.Warn submit_restart(
+            run_dir;
+            t_end = 80.0,
+            dry_run = true,
+        )
+        @test taken.request["t_end"] == 80.0
+        write(run_record, record_saved)
 
+        # A submission command that cannot be started leaves no job: the request is
+        # removed again and the next one is not refused
+        pending = joinpath(run_dir, "cluster", "restart.toml")
+        @test_throws r"could not start" withenv(
+            () -> submit_restart(run_dir; t_end = 80.0),
+            "PATH" => mktempdir(),
+        )
+        @test !isfile(pending)
+        # After any other failure the scheduler may hold a job: the request stays for
+        # it, and a further one is refused with what to do
+        failing = mktempdir()
+        for (script, message) in (
+            "echo 'sbatch: error: invalid partition specified' >&2\nexit 1\n" =>
+                r"exited with status 1: sbatch: error",
+            "echo 12345\nkill -TERM \$\$\n" => r"was ended by signal 15",
+            "echo 'queued'\n" => r"replied without a job id",
+        )
+            write(joinpath(failing, "sbatch"), "#!/bin/bash\n" * script)
+            chmod(joinpath(failing, "sbatch"), 0o755)
+            @test_throws message withenv(
+                () -> submit_restart(run_dir; t_end = 80.0),
+                on_path(failing),
+            )
+            @test Nbody6Dynamics.TOML.parsefile(pending)["status"] == "pending"
+            @test_throws r"holds a pending request.*delete that file" submit_restart(
+                run_dir;
+                t_end = 80.0,
+            )
+            rm(pending)
+        end
+
+        # A record left open on this host by an engine that has ended is closed by the
+        # submission: its job, on another host, could not check it. A dry run leaves it
+        open_here = Nbody6Dynamics.TOML.parsefile(run_record)
+        merge!(
+            open_here["segments"][end],
+            Dict{String,Any}("status" => "running", "host" => gethostname(), "pid" => 0),
+        )
+        Nbody6Dynamics._atomic_write_toml(run_record, open_here)
+        submit_restart(run_dir; t_end = 80.0, dry_run = true)
+        @test run_info(run_dir)["segments"][end]["status"] == "running"
         sub = withenv(on_path(sb)) do
             submit_restart(run_dir; t_end = 80.0)
         end
         @test sub.job_id == "1"
+        settled = run_info(run_dir)["segments"][end]
+        @test settled["status"] == "completed" && settled["reconciled"] == true
+        @test !haskey(settled, "end_confirmed")
         request_path = joinpath(run_dir, "cluster", "restart.toml")
         @test Nbody6Dynamics.TOML.parsefile(request_path)["status"] == "pending"
         @test_throws ArgumentError submit_restart(run_dir; t_end = 90.0)   # one pending at a time
-        @test ledger(joinpath(run_dir, "cluster", "jobs.csv"), "segs")[end].note |>
-              startswith("restart from comm.1_40.0 to t = 80.0")
+        @test any(
+            row -> startswith(row.note, "restart from comm.1_40.0 to t = 80.0"),
+            ledger(joinpath(run_dir, "cluster", "jobs.csv"), "segs"),
+        )
 
         # The first job consumes the request and restarts; the chain resumes
         # the stopped extension to its new end time.
@@ -470,6 +586,41 @@
         backup = Nbody6Dynamics.TOML.parsefile(joinpath(run_dir, "cluster", "restart#1.toml"))
         @test backup["status"] == "consumed" && backup["job_id"] == "91"
         @test Nbody6Dynamics.TOML.parsefile(request_path)["status"] == "pending"
+
+        # A job that finds the last segment recorded as running by another host cannot
+        # take the request, which names a dump and a span of the run as it stood: the
+        # job ends with that error and marks the request refused, so no later job takes
+        # it. The restart is requested again; the refused request is kept beside it
+        settled_record = read(run_record, String)
+        away = Nbody6Dynamics.TOML.parsefile(run_record)
+        merge!(
+            away["segments"][end],
+            Dict{String,Any}("status" => "running", "host" => "another-node", "pid" => 1),
+        )
+        Nbody6Dynamics._atomic_write_toml(run_record, away)
+        n_away = length(run_info(run_dir)["segments"])
+        n_submitted = submissions(sb)
+        @test_throws r"cluster_segment: the restart request of segs is refused: segment \d+ is recorded as running on another-node.* request the restart again" withenv(
+            () -> cluster_segment(run_dir),
+            on_path(sb),
+            "SLURM_JOB_ID" => "190",
+        )
+        refused = Nbody6Dynamics.TOML.parsefile(request_path)
+        @test refused["status"] == "refused" && refused["job_id"] == "190"
+        @test occursin("recorded as running on another-node", refused["reason"])
+        @test refused["t_end"] == 100.0
+        @test Nbody6Dynamics._read_restart_request(run_dir) === nothing
+        @test length(run_info(run_dir)["segments"]) == n_away && submissions(sb) == n_submitted
+        refused_row = ledger(joinpath(run_dir, "cluster", "jobs.csv"), "segs")[end]
+        @test refused_row.event == "ended" && refused_row.status == "error"
+        @test occursin("is refused", refused_row.note)
+        write(run_record, settled_record)
+        withenv(on_path(sb)) do
+            submit_restart(run_dir; t_end = 100.0)
+        end
+        @test Nbody6Dynamics.TOML.parsefile(request_path)["status"] == "pending"
+        @test Nbody6Dynamics.TOML.parsefile(joinpath(run_dir, "cluster", "restart#2.toml"))["status"] ==
+              "refused"
     end
 
     @testset "read_job_ledger" begin

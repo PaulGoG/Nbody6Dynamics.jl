@@ -27,6 +27,7 @@ setup_nbody6
 run_simulation
 restart_simulation
 resume_run
+confirm_segment_ended
 generate_run_id
 export_for_paper
 ```

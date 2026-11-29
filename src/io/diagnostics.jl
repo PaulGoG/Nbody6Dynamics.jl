@@ -360,8 +360,12 @@ line with any of them is of the full form.
 """
 const _ADJUST_FULL_FORM_KEYS = ("DELTA", "DETOT", "EKIN", "POT", "ETIDE")
 
-"""A complete `Ew.d` field of FORMAT 50: mantissa with a fraction and a two-digit exponent."""
-const _ADJUST_COMPLETE_REAL = r"^[+-]?\d*\.\d+[EeDd][+-]\d{2}$"
+"""
+A complete `Ew.d` field of FORMAT 50: a mantissa with a fraction and a two-digit
+exponent, or a three-digit one, which Fortran prints without the letter
+(`-7.678-157`). No strict prefix of either form matches.
+"""
+const _ADJUST_COMPLETE_REAL = r"^[+-]?\d*\.\d+(?:[EeDd][+-]\d{2}|[+-]\d{3})$"
 
 """
 Parse key-value ADJUST: TIME val T[Myr] val Q val DE val … ETOT val … A line without
@@ -641,6 +645,28 @@ end
 _parse_fortran_float(s::AbstractString)::Float64 = _parse_fortran_real(s)
 
 """
+    _end_run_ttot(line) -> Float64
+
+`TTOT` [NB] of an `END RUN` line (`adjust.F` FORMAT 65: `TOFF/TIME/TTOT=`,3F16.8),
+`NaN` when the line holds no such triple or the field cannot be read. The fields
+are taken by width: from 10⁶ time units on they touch, and from 10⁷ on the engine
+prints asterisks. A line whose fields are not 16 characters wide (a capture edited
+by hand) is read as three values separated by blanks, the third followed by one: a
+line cut inside its last value holds no time.
+"""
+function _end_run_ttot(line::AbstractString)::Float64
+    m = match(r"TOFF/TIME/TTOT=(.{16})(.{16})(.{16})", line)
+    if m !== nothing
+        values = [tryparse(Float64, strip(something(c))) for c in m.captures]
+        any(isnothing, values) || return something(values[3])
+    end
+    m = match(r"TOFF/TIME/TTOT=\s*(\S+)\s+(\S+)\s+(\S+)[ \t]", line)
+    m === nothing && return NaN
+    values = [tryparse(Float64, something(c)) for c in m.captures]
+    return any(isnothing, values) ? NaN : something(values[3])
+end
+
+"""
     read_energy_totals(path::AbstractString)
         -> Union{Nothing,@NamedTuple{time_nb::Float64,errtot::Float64,detot::Float64}}
 
@@ -648,21 +674,22 @@ Totals the engine prints on its `END RUN` line: the final time in N-body
 units, `ERRTOT` (sum of the relative interval errors) and `DETOT` (sum of
 the interval energy changes, N-body energy units). The last `END RUN` line
 of the stdout capture is used, so a restarted run reports its final
-segment; `nothing` when the capture has no such line.
+segment; `nothing` when the capture has no such line. `time_nb` is `NaN`
+where the engine could not print the time (10⁷ time units and beyond).
 """
 function read_energy_totals(path::AbstractString)
     isfile(path) || error("Diagnostics file not found: $path")
 
-    re = r"TOFF/TIME/TTOT=\s*(\S+)\s+(\S+)\s+(\S+).*?ERRTOT\s*=\s*(\S+)\s+DETOT\s*=\s*(\S+)"
+    re = r"TOFF/TIME/TTOT=.*?ERRTOT\s*=\s*(\S+)\s+DETOT\s*=\s*(\S+)"
     last_totals = nothing
 
     for line in eachline(path)
         occursin("END RUN", line) || continue
         m = match(re, line)
         isnothing(m) && continue
-        ttot = _parse_fortran_float(something(m.captures[3]))
-        errtot = _parse_fortran_float(something(m.captures[4]))
-        detot = _parse_fortran_float(something(m.captures[5]))
+        ttot = _end_run_ttot(line)
+        errtot = _parse_fortran_float(something(m.captures[1]))
+        detot = _parse_fortran_float(something(m.captures[2]))
         last_totals = (; time_nb = ttot, errtot = errtot, detot = detot)
     end
 

@@ -183,9 +183,11 @@ a `#k` sibling. Returns the path.
 """
 function _write_job_script(cfg::Nbody6Config, run_dir::AbstractString)::String
     path = joinpath(run_dir, "cluster", "job.sbatch")
+    # rendered first: a script that cannot be written leaves the directory as it was
+    script = job_script(cfg, run_dir; base_dir = run_dir)
     mkpath(dirname(path))
     _backup_existing(path)
-    write(path, job_script(cfg, run_dir; base_dir = run_dir))
+    write(path, script)
     chmod(path, 0o755)
     return path
 end
@@ -232,14 +234,16 @@ function _parse_job_id(reply::AbstractString)::Union{Nothing,String}
 end
 
 """
-    _submit(cmd) -> String
+    _submit(cmd; not_started = () -> nothing) -> String
 
 Run the submission command `cmd` and return the job id it reports
 ([`_parse_job_id`](@ref)). Raises an error naming the command when it cannot
-be started, exits with a nonzero status (its standard error is quoted), or
-replies with no job id.
+be started, ends with a nonzero status or by a signal (its standard error is
+quoted), or replies with no job id. When the command could not be started no job
+exists, and `not_started` is called before the error is raised; in the other cases
+the scheduler may hold a job all the same, and it is not called.
 """
-function _submit(cmd::Cmd)::String
+function _submit(cmd::Cmd; not_started::Function = () -> nothing)::String
     line = Base.shell_escape(cmd)
     out = IOBuffer()
     err = IOBuffer()
@@ -247,11 +251,17 @@ function _submit(cmd::Cmd)::String
         run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
     catch e
         e isa Base.IOError || rethrow()
+        not_started()
         error("job submission failed: could not start `$line`: $(e.msg)")
     end
     reply = String(take!(out))
     success(proc) || error(
-        "job submission failed: `$line` exited with status $(proc.exitcode): " *
+        "job submission failed: `$line` " *
+        (
+            proc.termsignal != 0 ? "was ended by signal $(proc.termsignal)" :
+            "exited with status $(proc.exitcode)"
+        ) *
+        ": " *
         strip(String(take!(err))),
     )
     id = _parse_job_id(reply)
@@ -418,6 +428,33 @@ function _consume_restart_request(
 end
 
 """
+    _refuse_restart_request(run_dir, request, job_id, reason)
+
+Mark the pending restart `request` of the run in `run_dir` as `refused`, with the
+time, the job that could not take it and the `reason`. It stays on file for the
+record; no job takes it ([`_read_restart_request`](@ref)), and a later request
+keeps it as a `#k` backup.
+"""
+function _refuse_restart_request(
+    run_dir::AbstractString,
+    request::AbstractDict,
+    job_id::AbstractString,
+    reason::AbstractString,
+)
+    refused = merge(
+        Dict{String,Any}(request),
+        Dict{String,Any}(
+            "status" => "refused",
+            "refused" => Dates.format(Dates.now(), "yyyy-mm-dd HH:MM:SS"),
+            "job_id" => String(job_id),
+            "reason" => String(reason),
+        ),
+    )
+    _atomic_write_toml(joinpath(run_dir, _RESTART_REQUEST), refused)
+    return nothing
+end
+
+"""
     submit_restart(run_dir; t_end = nothing, t_end_myr = nothing, tcrit_extra = nothing,
                    dump = nothing, kz = nothing, engine = :run, dry_run = false)
         -> @NamedTuple{run_dir::String, script::String, command::String, job_id::String,
@@ -436,11 +473,21 @@ unit from `global.30`), or `tcrit_extra` [NB] after the dump; with none of them,
 run's end time (its input's `TCRIT`, or a later end given to an earlier restart). The
 dump is `dump` (a file name in `output/`) or the one a resume would take (the newest
 complete restart dump before any halt). Both are resolved and checked here: the dump must be
-complete and outside a chain subsystem (`NSUB = 0`), the span positive, no engine of the run
-alive and no other request pending. Both are then written to `<run_dir>/cluster/restart.toml`
+complete and outside a chain subsystem (`NSUB = 0`), the span positive, the option
+overrides valid, the last segment not left `running` by an engine that is alive on this
+host or by another host (a compute node seen from a login node cannot be checked: once its
+engine has ended, [`confirm_segment_ended`](@ref) closes that record) and no other request
+pending. A record left `running` on this host by an engine that has ended is closed with
+what the stdout capture shows, since the job, on another host, could not check it. Both are
+then
+written to `<run_dir>/cluster/restart.toml`
 with status `pending`; the first job of the chain consumes the request before it starts
 the engine, so a job ended mid-segment is continued by a resume, not by a second restart.
-A consumed request of an earlier restart is kept as `cluster/restart#k.toml`.
+A request of an earlier restart, consumed or refused by its job ([`cluster_segment`](@ref)),
+is kept as `cluster/restart#k.toml`. A request is removed again when the submission command
+could not be started; after any other failure of the submission it stays, since the
+scheduler may hold the job, and it refuses a further request until a job has consumed or
+refused it, or the file is deleted.
 
 With `dry_run` the request is written to `cluster/restart_preview.toml` and the restart
 input to `cluster/restart_preview.inp` instead, and nothing is submitted.
@@ -487,17 +534,15 @@ function submit_restart(
     _read_restart_request(run_dir) === nothing || throw(
         ArgumentError(
             "submit_restart: $(joinpath(run_dir, _RESTART_REQUEST)) holds a pending request; " *
-            "a job of the run has not consumed it yet",
+            "a job of the run has not consumed it yet (after a submission that failed, and " *
+            "with no job of the run in the queue, delete that file)",
         ),
     )
     info = TOML.parsefile(info_path)
     segments = get(info, "segments", Any[])
     out_dir = joinpath(run_dir, "output")
-    if !isempty(segments) &&
-       get(segments[end], "status", "") == "running" &&
-       _segment_alive(segments[end], out_dir)
-        throw(ArgumentError("submit_restart: the engine of $(basename(run_dir)) is running"))
-    end
+    left_open = !isempty(segments) && get(segments[end], "status", "") == "running"
+    left_open && _refuse_running_segment(run_dir, out_dir, segments[end]; caller = "submit_restart")
     stdout_path = joinpath(out_dir, cfg.postprocess.stdout_file)
     chosen = if dump === nothing
         marker = _resume_dump(out_dir, stdout_path)
@@ -519,7 +564,7 @@ function submit_restart(
     )
     markers = _dump_markers(stdout_path)
     k = findlast(m -> m.file == chosen, markers)
-    t_dump = k === nothing ? _dump_time(chosen) : markers[k].time_nb
+    t_dump = k === nothing ? _dump_time_exact(out_dir, chosen) : markers[k].time_nb
     original_inp = joinpath(out_dir, get(get(info, "run", Dict{String,Any}()), "input_file", ""))
     isfile(original_inp) || throw(
         ArgumentError("submit_restart: the original input (run.input_file) is missing in $out_dir"),
@@ -544,6 +589,9 @@ function submit_restart(
             "(t = $(t_dump) NB)",
         ),
     )
+    # The restart input in memory: the span, the overrides and the blocks of the original
+    # input are checked before the job script or the request is written
+    _restart_inp_text(original_inp, span; kz = kz)
     request = Dict{String,Any}(
         "status" => "pending",
         "requested" => Dates.format(Dates.now(), "yyyy-mm-dd HH:MM:SS"),
@@ -557,7 +605,6 @@ function submit_restart(
             Dict{String,Any}(string(i) => Int(v) for (i, v) in kz),
     )
     cluster_dir = joinpath(run_dir, "cluster")
-    mkpath(cluster_dir)
     script = _write_job_script(cfg, run_dir)
     cmd = _sbatch_cmd(cfg.cluster, script)
     line = Base.shell_escape(cmd)
@@ -571,11 +618,18 @@ function submit_restart(
         )
         return (run_dir = run_dir, script = script, command = line, job_id = "", request = request)
     end
-    # The consumed request of an earlier restart is kept as cluster/restart#k.toml.
+    # The engine of a record left open has ended on this host: the record is closed here,
+    # where that can be seen, and not left to the job, for which it is a record of another host
+    left_open &&
+        _close_open_segment(run_dir, segments[end], _segment_end(stdout_path, segments[end]))
+    # The request of an earlier restart, consumed or refused, is kept as cluster/restart#k.toml.
     _backup_existing(joinpath(run_dir, _RESTART_REQUEST))
     _atomic_write_toml(joinpath(run_dir, _RESTART_REQUEST), request)
     runs_dir = _resolve_path(cfg.config_dir, cfg.simulation.runs_dir)
-    id = _submit(cmd)
+    # The request lies ready before the submission, for a job that starts at once. It is
+    # removed again when the command could not be started, since no job exists then; after
+    # any other failure the scheduler may hold a job, and the request stays for it
+    id = _submit(cmd; not_started = () -> rm(joinpath(run_dir, _RESTART_REQUEST); force = true))
     _record_job(
         run_dir,
         runs_dir;
@@ -630,7 +684,11 @@ such as a different `simulation.wall_budget`, are therefore made in
 
 A pending restart request ([`submit_restart`](@ref)) is taken first: it is
 marked consumed with the job id, then the restart segment runs
-([`restart_pipeline`](@ref)). Otherwise, without a `RUN_INFO.toml` the
+([`restart_pipeline`](@ref)). A request this job cannot take, because the last
+segment is recorded as `running` by a live engine or by another host, is marked
+`refused` with the reason and the job ends with that error: the request was made
+for the run as it stood at the submission, so no later job takes it; request the
+restart again with [`submit_restart`](@ref) once that segment has ended. Otherwise, without a `RUN_INFO.toml` the
 pipeline is started ([`run_pipeline`](@ref) with the run id
 `basename(run_dir)`), and with one it is continued
 ([`resume_pipeline`](@ref)). The job id is taken from `SLURM_JOB_ID` (empty
@@ -691,6 +749,21 @@ function cluster_segment(run_dir::AbstractString)::Dict{Symbol,Any}
     request = _read_restart_request(run_dir)
     result = try
         if request !== nothing
+            # A request this job cannot take is no request for a later job either: it
+            # names a dump and a span of the run as it stood at the submission
+            unsettled = _unsettled_segment(run_dir)
+            if !isempty(unsettled)
+                _refuse_restart_request(run_dir, request, job_id, unsettled)
+                throw(
+                    ArgumentError(
+                        "cluster_segment: the restart request of $(basename(run_dir)) is " *
+                        "refused: $unsettled. It is kept in $(_RESTART_REQUEST) with that " *
+                        "status; request the restart again (submit_restart) once that " *
+                        "segment has ended (confirm_segment_ended closes a record of " *
+                        "another host)",
+                    ),
+                )
+            end
             _consume_restart_request(run_dir, request, job_id)
             kz = Dict{Int,Int}(parse(Int, k) => Int(v) for (k, v) in get(request, "kz", Dict()))
             restart_pipeline(

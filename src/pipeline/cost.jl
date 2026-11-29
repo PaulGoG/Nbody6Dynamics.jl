@@ -360,7 +360,13 @@ function estimate_cost(
 )::CostEstimate
     sizes = _input_sizes(inp_path)
     sizes === nothing && throw(ArgumentError("cost: N and NNBOPT could not be read from $inp_path"))
-    span = span_nb === nothing ? _tcrit_of(inp_path) : Float64(span_nb)
+    span = if span_nb === nothing
+        tcrit = _input_value(inp_path, "TCRIT")
+        tcrit === nothing && error("no TCRIT entry in $inp_path")
+        tcrit
+    else
+        Float64(span_nb)
+    end
     return estimate_cost(
         cfg;
         n = sizes.n,
@@ -375,23 +381,15 @@ end
 """
     _input_value(inp_path, name) -> Union{Nothing,Float64}
 
-Value of the first `name=` entry of an engine input file outside comment
-lines (first non-blank character `!`), Fortran `D` exponents accepted, as
-[`_tcrit_of`](@ref) reads `TCRIT`; `nothing` when the file has no such
-entry. `name` is a Fortran identifier (`"DTADJ"`, `"DELTAT"`).
+Value of the number `name` of an engine input file ([`_input_entry`](@ref)),
+Fortran `D` exponents accepted; `nothing` when the file has no such entry. `name` is
+a Fortran identifier (`"DTADJ"`, `"DELTAT"`), in either case of the letters.
 """
 function _input_value(inp_path::AbstractString, name::AbstractString)::Union{Nothing,Float64}
     occursin(r"^[A-Za-z][A-Za-z0-9_]*$", name) ||
         throw(ArgumentError("not an input-file parameter name: \"$name\""))
-    pattern = Regex("\\b" * name * "\\s*=\\s*([0-9.eEdD+-]+)")
-    return open(inp_path) do io
-        for line in eachline(io)
-            startswith(lstrip(line), '!') && continue
-            m = match(pattern, line)
-            m === nothing || return _parse_fortran_float(something(m.captures[1]))
-        end
-        return nothing
-    end
+    entry = _input_entry(read(inp_path, String), inp_path, uppercase(name))
+    return entry === nothing ? nothing : _parse_fortran_float(entry)
 end
 
 """

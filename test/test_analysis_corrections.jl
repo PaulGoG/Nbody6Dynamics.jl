@@ -357,6 +357,87 @@
             [seg("killed", 0.0, 6.0), seg("killed", 5.0, 7.0), launched(6.0, 40)],
             50,
         ) == [5.0, 5.5, 6.5]
+        # A segment recorded without the sizes after one with them (an older version
+        # continued the run): what it repeats goes from the earlier segments too, and a
+        # fall-back against their records counts
+        unsized(t0) = Dict{String,Any}("status" => "completed", "t_start" => t0, "rerun" => true)
+        @test exact(
+            [
+                C(1.0, 1, 2),
+                C(4.5, 3, 4),
+                C(6.0, 5, 6),
+                C(6.5, 7, 8),
+                C(8.0, 9, 10),
+                C(4.2, 11, 12),
+                C(5.5, 13, 14),
+            ],
+            [seg("killed", 0.0, 6.0), launched(5.0, 30), unsized(4.0)],
+            70,
+        ) == [1.0, 4.2, 5.5]
+        @test exact(
+            [C(7.0, 1, 2), C(9.0, 3, 4), C(8.5, 5, 6)],
+            [stopped("stopped", 10.0), launched(10.0, 20; rerun = false), unsized(8.0)],
+            30,
+        ) == [7.0, 8.5]
+        # The cut is taken at the restart time as the file prints it. coll.13 prints the
+        # time in full: a record at the dump time stays, one of the repeated interval a
+        # small block step after it goes
+        @test exact(
+            [C(100.0 + 2.0^-25, 1, 2), C(100.0 + 2.0^-24, 3, 4)],
+            [seg("killed", 0.0, 101.0), launched(100.0, 10)],
+            20,
+        ) == [100.0 + 2.0^-24]
+        @test exact(
+            [C(1000.0, 1, 2), C(1000.0 + 2.0^-30, 3, 4), C(1000.5, 5, 6)],
+            [seg("killed", 0.0, 1001.0), launched(1000.0, 20)],
+            30,
+        ) == [1000.0, 1000.5]
+        # coal.24 prints eleven digits (1P,E17.10). A record written at the dump time
+        # 1234.56789016 is stamped 1.2345678902E+03 and stays, the next stamp above it
+        # goes; a dump time printed downwards (1234.56789013 as 1.2345678901E+03) and one
+        # of fewer digits (900) cut at their own stamp
+        coal(t_start, times) = [
+            r.time_nb for r in nd._restart_dedup(
+                [C(t, k, k + 1) for (k, t) in enumerate(times)],
+                10 .* (0:(length(times) - 1)),
+                Dict{String,Any}(
+                    "segments" => [
+                        seg("killed", 0.0, 1236.0),
+                        Dict{String,Any}(
+                            "status" => "completed",
+                            "t_start" => t_start,
+                            "rerun" => true,
+                            "record_offsets" =>
+                                Dict{String,Any}("coll.13" => 0, "coal.24" => 20),
+                        ),
+                    ],
+                ),
+                "coal.24",
+                10 * length(times),
+            )
+        ]
+        @test coal(1234.56789016, [1234.5678902, 1234.5678903, 1235.0]) == [1234.5678902, 1235.0]
+        @test coal(1234.56789013, [1234.5678901, 1234.5678902, 1235.0]) == [1234.5678901, 1235.0]
+        @test coal(900.0, [900.0, 900.00000006, 901.0]) == [900.0, 901.0]
+        @test nd._record_time_limit("coal.24", 1234.56789016) ≈ 1234.5678902 rtol = 1.0e-15
+        # A re-run recorded without the file sizes (an earlier version): what it repeats is
+        # inferred from the time stamps, with the 10⁻⁹ beyond its start as before, since
+        # such a record may hold a start time rounded in the name of its dump
+        @test exact(
+            [
+                C(1000.0, 1, 2),
+                C(1000.0 + 2.0^-30, 3, 4),
+                C(1000.7, 5, 6),
+                C(1000.5, 7, 8),
+                C(1000.9, 9, 10),
+            ],
+            [seg("killed", 0.0, 1001.0), unsized(1000.0)],
+            50,
+        ) == [1000.0, 1000.0 + 2.0^-30, 1000.5, 1000.9]
+        # An entry of `segments` that is not a table is passed over
+        with_junk = Any[first_seg, "not a table", launched(10.0, 20)]
+        @test exact([C(9.0, 1, 2), C(11.0, 3, 4), C(10.5, 5, 6)], with_junk, 30) == [9.0, 10.5]
+        @test nd._span_restart_starts(Dict{String,Any}("segments" => with_junk)) == [10.0]
         # Offsets that do not fit the file: the time stamps decide, with a warning
         recs = [C(5.0, 1, 2), C(6.0, 3, 4), C(5.5, 5, 6)]
         @test (@test_logs (:warn, r"do not fit the file") exact(
@@ -389,6 +470,21 @@
             info,
         )
         @test [r.time_nb for r in got] == [9.0, 10.5]
+        # A size recorded inside a line (a write cut off by the kill) is reported
+        @test isempty(nd._offsets_inside_lines(joinpath(dir, "coll.13"), "coll.13", info))
+        cut_part = first_part * "  "
+        write(joinpath(dir, "coll.13"), cut_part * line(10.5, 5, 6) * "\n")
+        cut_info = Dict{String,Any}("segments" => [first_seg, launched(10.0, ncodeunits(cut_part))])
+        @test nd._offsets_inside_lines(joinpath(dir, "coll.13"), "coll.13", cut_info) ==
+              [ncodeunits(cut_part)]
+        @test_logs (:warn, r"lies inside a line") nd._restart_dedup_file(
+            nd._parse_collision_record,
+            CollisionRecord,
+            joinpath(dir, "coll.13"),
+            "coll.13",
+            nd._collision_header_line,
+            cut_info,
+        )
         @test isempty(
             nd._restart_dedup_file(
                 nd._parse_collision_record,

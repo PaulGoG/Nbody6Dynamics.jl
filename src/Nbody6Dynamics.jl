@@ -229,7 +229,45 @@ function _restart_dedup_file(
     isfile(path) || return T[]
     positions = Int[]
     records = _binfile_read(parser, T, path, file, is_header; positions = positions)
+    inside = _offsets_inside_lines(path, file, run_info)
+    isempty(inside) ||
+        @warn "$file: the size recorded at a restart (byte $(join(inside, ", "))) lies inside a " *
+              "line, so the segment before it was cut off within a record; the first record " *
+              "of the restart shares that line and may be missing or taken for the earlier segment's" path
     return _restart_dedup(records, positions, run_info, file, filesize(path))
+end
+
+"""
+    _offsets_inside_lines(path, file, run_info) -> Vector{Int}
+
+The sizes of `file` recorded at the restarts of `run_info` (`record_offsets` of every
+segment after the first) that are not at the start of a line of the file at `path`.
+The engine writes a record and flushes it in one call, so a size inside a line means
+an interrupted write; the records of the two segments on that line cannot be told
+apart.
+"""
+function _offsets_inside_lines(
+    path::AbstractString,
+    file::AbstractString,
+    run_info::AbstractDict,
+)::Vector{Int}
+    segments = get(run_info, "segments", nothing)
+    segments isa AbstractVector || return Int[]
+    nbytes = filesize(path)
+    inside = Int[]
+    open(path) do io
+        first_seen = false
+        for seg in segments
+            seg isa AbstractDict || continue
+            first_seen || (first_seen = true; continue)
+            offsets = get(seg, "record_offsets", nothing)
+            off = offsets isa AbstractDict ? get(offsets, file, nothing) : nothing
+            (off isa Integer && 0 < off < nbytes) || continue
+            seek(io, off - 1)
+            read(io, UInt8) == UInt8('\n') || push!(inside, Int(off))
+        end
+    end
+    return unique!(inside)
 end
 
 """
@@ -265,8 +303,8 @@ localisation (`:energy_events`, [`EnergyEventAnalysis`](@ref), with
 counters of `postprocess.events_file` (`:event_counters`, [`EventCounters`](@ref))
 the mass budget (`:mass_budget`, [`MassBudgetRow`](@ref), with
 `postprocess.mass_budget`). Under a linearised tidal field ([`tidal_mode`](@ref)
-`:linearised`) the engine's `DE` is not an error measure and no interval is
-flagged.
+`:linearised`) on an engine built without the `tidal-energy-total` amendment the
+engine's `DE` is not an error measure and no interval is flagged.
 """
 function postprocess(
     cfg::Nbody6Config;
@@ -386,9 +424,10 @@ function postprocess(
     # are subject to the configured limit; the remnant diagnostics reuse the
     # integrals' bound sets.
     bound = (; max_passes = pp.bound_max_passes, min_members = pp.bound_min_members)
-    # External field: the engine never adds the potential energy of a
-    # linearised tide to its total, so the Jacobi integral of the snapshots
-    # is the conserved quantity there and the engine's DE is not an error.
+    # External field: an engine built without the tidal-energy amendment never
+    # adds the potential energy of a linearised tide to its total, so the Jacobi
+    # integral of the snapshots is the conserved quantity there and the engine's
+    # DE is not an error.
     mode = haskey(results, :diagnostics) ? tidal_mode(results[:diagnostics]) : :none
     tidal = haskey(results, :diagnostics) ? results[:diagnostics].tidal : (0.0, 0.0, 0.0, 0.0)
     tidal_energy_amended = _tidal_energy_amended(sim_dir)
@@ -1479,7 +1518,7 @@ export Nbody6Config,
 export load_config, save_config, example_input
 export setup_nbody6,
     run_simulation, restart_simulation, resume_run, postprocess, run_pipeline, resume_pipeline
-export restart_pipeline
+export restart_pipeline, confirm_segment_ended
 export generate_plots, generate_run_id, export_for_paper, run_gpu_validation
 export CostEstimate, estimate_cost, cost_rate
 export submit_run, submit_restart, cluster_segment, job_script, read_job_ledger

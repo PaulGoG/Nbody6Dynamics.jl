@@ -231,6 +231,25 @@ end
     @test control_rbar(by_particle) ≈ 1.5
     # … and the control's stars have the mean mass, (100 + 800) M☉ / 200
     @test control_merger_dict(by_particle)["merger"]["cluster1"]["imf"]["particle_mass"] ≈ 4.5
+    # Its N-body intervals are scaled with the clusters weighted by mass, not by star
+    # count: the heavier cluster lies 10 pc × 100/900 from the centre of mass, the mean
+    # member radius is (100 × 1 + 800 × 2)/900 pc, so RBAR_est = 3 pc against the
+    # control's 1.5 pc and the factor is 2^{3/2} (star counts gave (6.5/1.5)^{3/2} ≈ 9)
+    timed = deepcopy(by_particle)
+    timed["merger"]["output"] = Dict{String,Any}("tcrit" => 10.0)
+    @test control_merger_dict(timed)["merger"]["output"]["tcrit"] ≈ 10 * 2^1.5
+    # Explicit positions: masses 3 and 1 at a distance of 4 have their centre of mass
+    # 1 and 3 from them, a mass-weighted RMS distance of √((3 × 1 + 1 × 9)/4) = √3; the
+    # mean member radius is (3 × 1 + 1 × 2)/4, whichever cluster is listed first
+    placed = Dict{String,Any}(
+        "orbit_mode" => "explicit",
+        "cluster1" => Dict{String,Any}("position" => [0.0, 0.0, 0.0]),
+        "cluster2" => Dict{String,Any}("position" => [4.0, 0.0, 0.0]),
+    )
+    @test nd._control_time_factor(placed, [3.0, 1.0], [1.0, 2.0], 1.5) ≈
+          ((sqrt(3) + 1.25) / 1.5)^1.5
+    @test nd._control_time_factor(placed, [1.0, 3.0], [2.0, 1.0], 1.5) ≈
+          ((sqrt(3) + 1.25) / 1.5)^1.5
     # Equal masses against a Kroupa member: the radius the generator gives cluster 2,
     # M₂/M₁ = 100 ⟨m⟩_Kroupa / 800 M☉, and the control has the merger's total mass
     mixed = merger(
@@ -367,6 +386,58 @@ end
             nothing,
         )
         @test_throws r"imbh.spin must satisfy" generate_merger_ic(bad_imbh)
+        # So do the static black hole and the member template of a complex, which the
+        # loader refuses with an IMBH: neither is written unchecked or dropped
+        rebuilt(c; kw...) =
+            MergerConfig((get(kw, f, getfield(c, f)) for f in fieldnames(MergerConfig))...)
+        plain = rebuilt(
+            bad_imbh;
+            clusters = [
+                ClusterSpec(
+                    N = 200,
+                    rbar = 1.0,
+                    profile = PlummerProfile(),
+                    imf = EqualMassIMF(1.0),
+                ),
+            ],
+        )
+        @test_throws r"merger.mbh.mass_msun must be finite and > 0" generate_merger_ic(
+            rebuilt(plain; mbh = MBHSpec(mass_msun = -100.0)),
+        )
+        # the advisory warning of the static black hole stays with the loader
+        fixed_partial = MBHSpec(mass_msun = 100.0, r_acc_pc = 1.0e-3, partial = "gamma43")
+        check_mbh(; kw...) = nd._validate_mbh(
+            fixed_partial,
+            plain.orbit_mode,
+            plain.stellar,
+            plain.tidal,
+            plain.nbody6;
+            kw...,
+        )
+        @test_logs (:warn, r"scaled prescription") check_mbh()
+        @test_logs check_mbh(; warn = false)
+        @test_logs min_level = Logging.Warn generate_merger_ic(
+            rebuilt(
+                plain;
+                mbh = fixed_partial,
+                output = MergerOutputSpec(output_dir = joinpath(dir, "mbh_partial")),
+            ),
+        )
+        @test_throws r"member template of a cluster complex takes no IMBH" generate_merger_ic(
+            rebuilt(
+                bad_imbh;
+                orbit_mode = "complex",
+                complex = ComplexSpec(n_members = 2, mass_total = 400.0),
+                clusters = [
+                    ClusterSpec(
+                        N = 50,
+                        rbar = 1.0,
+                        imf = EqualMassIMF(1.0),
+                        imbh = IMBHSpec(mass = 20.0),
+                    ),
+                ],
+            ),
+        )
     end
 
     @testset "Half-mass radius of a sampled cluster" begin

@@ -143,6 +143,90 @@
     rm(joinpath(d, "comm.2_1.5"))
     @test (@test_logs (:warn, r"inside a subsystem") resume(d, so)) === nothing
 
+    # A dump holds its time: TTOT is the REAL*8 word 158 of /PARAMS/ in the second
+    # record, behind NTOT, NPAIRS, NTTOT, 85 integers and 168 four-byte words
+    # (mydump.F). Its name holds the time rounded to the decimals of DTADJ, so a dump
+    # without a stdout line takes the time of the file
+    # The first record holds NMAX, KMAX, LMAX, MMAX, MLD, MLR, MLV, MCL, NCMAX, NTMAX; the
+    # blocks behind /PARAMS/ have ND = 381 + MLR + MLD + MLV, NE = 24, NG = 132, NL = 99,
+    # NM = 60, NO = 20 MCL + 16, NP = 32 NTMAX, NQ = 31 MMAX, NS = 44 MMAX four-byte words
+    # (`extra` bytes more make a second record of another layout)
+    timed_dump(t; extra = 0) = vcat(
+        record(collect(reinterpret(UInt8, Int32[100, 10, 10, 1, 1, 1, 1, 1, 1, 1]))),
+        record(
+            vcat(
+                collect(reinterpret(UInt8, Int32[6111, 1111, 0, 5000, 550, 10, 1, 2, 0])),
+                zeros(UInt8, 4 * (3 + 85 + 168) - 36),
+                collect(reinterpret(UInt8, vcat(zeros(157), [t], zeros(107)))),
+                zeros(UInt8, 4 * (384 + 24 + 132 + 99 + 60 + 36 + 32 + 31 + 44) + extra),
+            ),
+        ),
+        record(UInt8[7]),
+    )
+    ttot = Nbody6Dynamics._dump_ttot
+    dt = mktempdir()
+    write(joinpath(dt, "comm.1_13."), timed_dump(13.390625))         # DTADJ = 1
+    write(joinpath(dt, "comm.1_13.4"), timed_dump(13.390625))        # DTADJ = 0.5
+    write(joinpath(dt, "comm.1_14."), timed_dump(13.390625))         # not the time of the name
+    write(joinpath(dt, "comm.2_2.0"), engine_dump(; nsub = 0))       # too short to hold it
+    @test ttot(joinpath(dt, "comm.1_13.")) == 13.390625
+    @test ttot(joinpath(dt, "comm.1_13.4")) == 13.390625
+    @test isnan(ttot(joinpath(dt, "comm.1_14.")))
+    @test isnan(ttot(joinpath(dt, "comm.2_2.0")))
+    @test isnan(ttot(joinpath(dt, "absent")))
+    @test Nbody6Dynamics._dump_time_exact(dt, "comm.1_13.") == 13.390625
+    @test Nbody6Dynamics._dump_time_exact(dt, "comm.1_14.") == 14.0
+    # The name as `string_left.f` writes it for DTADJ = 1 has no point. A second record
+    # of another length is not this layout. A time half a unit from the name's, where
+    # the name's own value is rounded to a Float64 (the difference computes to
+    # 5.0000017e-7 against half a unit of 5e-7), is the dump's
+    dt2 = mktempdir()
+    t_half = 10000.0 + 274878 * 2.0^-39
+    write(joinpath(dt2, "comm.1_13"), timed_dump(13.390625))
+    write(joinpath(dt2, "comm.1_13.39"), timed_dump(13.390625; extra = 4))
+    write(joinpath(dt2, "comm.1_10000.000001"), timed_dump(t_half))
+    @test ttot(joinpath(dt2, "comm.1_13")) == 13.390625
+    @test isnan(ttot(joinpath(dt2, "comm.1_13.39")))
+    @test ttot(joinpath(dt2, "comm.1_10000.000001")) == t_half
+    # Array sizes that give a second record shorter than the part read (1312 bytes
+    # against 2288): refused, where the word would be taken from the third record
+    odd_sizes = Int32[100, 10, 10, -9, -9, -9, -9, -9, 1, -9]
+    @test Nbody6Dynamics._dump_record2_bytes(odd_sizes) == 1312
+    write(
+        joinpath(dt2, "comm.2_0"),
+        vcat(
+            record(collect(reinterpret(UInt8, odd_sizes))),
+            record(zeros(UInt8, 1312)),
+            record(zeros(UInt8, 2000)),
+        ),
+    )
+    @test isnan(ttot(joinpath(dt2, "comm.2_0")))
+    @test Nbody6Dynamics._dump_record2_bytes([100, 10, 10, 1, 1, 1, 1, 1, 1, 1]) == 4 * 1628
+    # the sizes of the fork's params.h, and the record its dumps hold
+    @test Nbody6Dynamics._dump_record2_bytes([
+        1572864,
+        524288,
+        600,
+        2048,
+        22,
+        600,
+        200,
+        10,
+        10,
+        10000,
+    ]) == 1904480
+    # Two dumps whose names carry one rounded time: the later by the times they hold
+    dt3 = mktempdir()
+    write(joinpath(dt3, "comm.1_13"), timed_dump(12.6))
+    write(joinpath(dt3, "comm.2_13"), timed_dump(13.0))
+    @test Nbody6Dynamics._latest_dump(dt3) == "comm.2_13"
+    write(joinpath(dt3, "comm.1_13"), timed_dump(13.2))
+    @test Nbody6Dynamics._latest_dump(dt3) == "comm.1_13"
+    rm(joinpath(dt, "comm.1_14."))
+    write(joinpath(dt, "out1000"), adj("1.30000E+01"))
+    mk_t = resume(dt, joinpath(dt, "out1000"))
+    @test mk_t.file == "comm.1_13.4" && mk_t.time_nb == 13.390625 && mk_t.line_end == -1
+
     # 4. Cut offset of a series file
     cut_offset = Nbody6Dynamics._series_cut_offset
     d4 = mktempdir()
@@ -163,6 +247,40 @@
     @test cut_offset(series_path, 1.99) == off_2
     @test cut_offset(series_path, 2.0 - 1.0e-12) == off_3
     @test cut_offset(joinpath(d4, "absent"), 1.0) === nothing
+    # A file that stamps its times with six digits (esc.11, 1P,E13.5; stamps as gfortran
+    # prints them for DTADJ = 161/256): the records of the cut time stay, rounded up or not
+    esc_path = joinpath(d4, "esc.11")
+    esc_lines = [
+        "         TTOT         BODY\n",
+        "  1.25781E+00  1.00000E-03\n",       # 2 DTADJ = 1.2578125
+        "  1.88672E+00  1.00000E-03\n",       # 3 DTADJ = 1.88671875
+        "  1.88672E+00  2.00000E-03\n",
+        "  2.51562E+00  1.00000E-03\n",       # 4 DTADJ = 2.515625
+    ]
+    write(esc_path, join(esc_lines))
+    dt = 161 / 256
+    @test cut_offset(esc_path, 3 * dt) == sum(sizeof, esc_lines[1:2])
+    @test cut_offset(esc_path, 3 * dt; sigdigits = 6) == sum(sizeof, esc_lines[1:4])
+    @test cut_offset(esc_path, 2 * dt; sigdigits = 6) == sum(sizeof, esc_lines[1:2])
+    @test cut_offset(esc_path, 4 * dt; sigdigits = 6) === nothing
+    # a stamp half a unit of the sixth digit above its time (1000.375, tie to even)
+    tie_lines = ["  1.00038E+03  1.00000E-03\n", "  1.00050E+03  1.00000E-03\n"]
+    write(esc_path, join(tie_lines))
+    @test cut_offset(esc_path, 1000.375; sigdigits = 6) == sizeof(tie_lines[1])
+    @test cut_offset(esc_path, 0.0; sigdigits = 6) == 0
+    # a tie rounded down (gfortran prints 1000.125 as 1.00012E+03): the next stamp is a
+    # later adjustment's and goes; so does the one after a time printed into the next
+    # decade (9999.99609375 as 1.00000E+04)
+    down_lines = ["  1.00012E+03  1.00000E-03\n", "  1.00013E+03  1.00000E-03\n"]
+    write(esc_path, join(down_lines))
+    @test cut_offset(esc_path, 1000.125; sigdigits = 6) == sizeof(down_lines[1])
+    decade_lines = ["  1.00000E+04  1.00000E-03\n", "  1.00001E+04  1.00000E-03\n"]
+    write(esc_path, join(decade_lines))
+    @test cut_offset(esc_path, 9999.99609375; sigdigits = 6) == sizeof(decade_lines[1])
+    # below 10⁻⁴ a unit of the sixth digit is finer than the 10⁻⁹ of the other files
+    small_lines = ["  1.00000E-04  1.00000E-03\n", "  1.00001E-04  1.00000E-03\n"]
+    write(esc_path, join(small_lines))
+    @test cut_offset(esc_path, 1.0e-4; sigdigits = 6) == sizeof(small_lines[1])
 
     # 5. Moving a tail
     move_tail = Nbody6Dynamics._move_tail
@@ -199,20 +317,24 @@
         @test isnan(stamp(name))
     end
 
-    # 8. TCRIT of an engine input
+    # 8. TCRIT of an engine input: of the &ININPUT group the engine reads
     d8 = mktempdir()
     inp = joinpath(d8, "a.inp")
+    first_group = "&INNBODY6\nKSTART=1,TCOMP=1E+08 /\n"
     write(
         inp,
         "! TCRIT = 99 in words\n" *
+        first_group *
         "&ININPUT\n" *
         "N=1000,DTADJ=0.5,DELTAT=1,TCRIT=40.00,QE=2.000E-04 /\n",
     )
     @test Nbody6Dynamics._tcrit_of(inp) == 40.0
-    write(inp, "&ININPUT\nN=1000,TCRIT=1.5D+02,QE=2.000E-04 /\n")
+    write(inp, first_group * "&ININPUT\nN=1000,TCRIT=1.5D+02,QE=2.000E-04 /\n")
     @test Nbody6Dynamics._tcrit_of(inp) == 150.0
-    write(inp, "&ININPUT\nN=1000,QE=2.000E-04 /\n")
-    @test_throws ErrorException Nbody6Dynamics._tcrit_of(inp)
+    write(inp, first_group * "&ININPUT\nN=1000,QE=2.000E-04 /\n")
+    @test_throws r"no TCRIT entry" Nbody6Dynamics._tcrit_of(inp)
+    write(inp, "&ININPUT\nN=1000,TCRIT=40.00,QE=2.000E-04 /\n")
+    @test_throws r"no &INNBODY6 block" Nbody6Dynamics._tcrit_of(inp)
 
     # 9. Join after a killed segment
     discard = Nbody6Dynamics._discard_after
@@ -298,6 +420,33 @@
     @test read(joinpath(out, "global.30"), String) ==
           "TIME[NB} TIME[Myr]\n0.0 0.0\n1.0 6.5\n2.0 13.0\n"
     @test isfile(joinpath(out, "conf.3_2")) && isfile(joinpath(out, "comm.2_2.0"))
+    # The escapers of the dump's own adjustment are removed before the dump and stamped
+    # with six digits: at t = 3·161/256 the stamp lies above the dump time, and stays
+    out_esc = mktempdir()
+    so_esc = joinpath(out_esc, "out1000")
+    write(
+        so_esc,
+        adj("1.25781E+00") *
+        adj("1.88672E+00") *
+        marker_lines(1.88671875, "comm.2_1.88671875", 205) *
+        adj("2.51562E+00"),
+    )
+    write(
+        joinpath(out_esc, "esc.11"),
+        "         TTOT         BODY\n  1.25781E+00 1\n  1.88672E+00 2\n  1.88672E+00 3\n  2.51562E+00 4\n",
+    )
+    r_esc = discard(
+        out_esc,
+        so_esc,
+        only(Nbody6Dynamics._dump_markers(so_esc));
+        segment = 1,
+        last_status = "killed",
+    )
+    @test r_esc["moved"] == ["esc.11.tail", "out1000.tail"]
+    @test read(joinpath(out_esc, "esc.11"), String) ==
+          "         TTOT         BODY\n  1.25781E+00 1\n  1.88672E+00 2\n  1.88672E+00 3\n"
+    @test read(joinpath(out_esc, "discarded", "segment_1", "esc.11.tail"), String) ==
+          "  2.51562E+00 4\n"
     for f in ("conf.3_3", "sev.83_3", "comm.2_2.5", "comm.2_3.0")
         @test isfile(joinpath(disc, f)) && !isfile(joinpath(out, f))
     end
@@ -404,6 +553,96 @@ end
         ckpt * marker_lines(10.0, "comm.1_10.0", 203) * adj("1.05000E+01") * end_line,
         "completed",
     )[1]
+    # FORMAT 65 prints TOFF, TIME, TTOT as 3F16.8: the time is compared to the 10⁻⁸ of
+    # that field, so the checkpoint one DTADJ = 1/512 before an end at 20000 repeats it
+    end_at(fields) =
+        "\n         END RUN    TIME[Myr] =    1.00  TOFF/TIME/TTOT=" *
+        fields *
+        "  CPUTOT =   12.3  ERRTOT = 1.00000D-05  DETOT = 2.00000D-05\n"
+    end_20000 = end_at("      0.00000000  20000.00000000  20000.00000000")
+    t_before = 20000.0 - 1 / 512
+    @test clean(
+        adj("2.00000E+04") * marker_lines(20000.0, "comm.2_20000.0", 202) * end_20000,
+        "completed",
+    )[1]
+    @test !clean(
+        adj("2.00000E+04") *
+        marker_lines(t_before, "comm.2_$(t_before)", 202) *
+        adj("2.00000E+04") *
+        end_20000,
+        "completed",
+    )[1]
+    # From 10⁶ time units on the three fields touch, from 10⁷ on they are asterisks
+    # (lines as gfortran prints them): read by width, and no clean join on a time that
+    # cannot be read
+    end_1e6 = end_at("      0.000000001000000.000000001000000.00000000")
+    end_1e7 = end_at("      0.00000000" * "*"^32)
+    @test Nbody6Dynamics._end_run_ttot(end_line) == 10.5
+    @test Nbody6Dynamics._end_run_ttot(end_1e6) == 1.0e6
+    @test isnan(Nbody6Dynamics._end_run_ttot(end_1e7))
+    @test isnan(Nbody6Dynamics._end_run_ttot("         END RUN DEFERRED   TTOT =  1.05000000E+01"))
+    @test Nbody6Dynamics._end_run_ttot("END RUN  TOFF/TIME/TTOT= 0.0 8.0 8.0  CPUTOT = 1.0") == 8.0
+    # a line cut inside TTOT = 100 holds no time, with its line end or without
+    cut_line = "         END RUN    TIME[Myr] =    1.00  TOFF/TIME/TTOT=      0.00000000    100.00000000    10"
+    @test isnan(Nbody6Dynamics._end_run_ttot(cut_line))
+    @test isnan(Nbody6Dynamics._end_run_ttot(cut_line * "\n"))
+    ckpt_1e6 = adj("1.00000E+06") * marker_lines(1.0e6, "comm.2_1000000.0", 202)
+    @test clean(ckpt_1e6 * end_1e6, "completed")[1]
+    @test clean(ckpt_1e6 * end_1e6 * marker_lines(1.0e6, "comm.1_1000000.0", 204), "completed")[1]
+    @test !clean(ckpt_1e6 * end_1e7, "completed")[1]
+    @test clean(ckpt_1e6 * end_1e7 * marker_lines(1.0e7, "comm.1_10000000.0", 204), "completed")[1]
+
+    # A record of 0.3.0/0.4.0 (a `completed` flag, no status, no stdout offset) is read
+    # from the start of the capture: the END RUN of an earlier segment does not complete
+    # a later one that was killed
+    two_segments = mktempdir()
+    so2 = joinpath(two_segments, "out1000")
+    write(
+        so2,
+        adj("1.00000E+01") *
+        end_at("      0.00000000     10.00000000     10.00000000") *
+        marker_lines(10.0, "comm.1_10.0", 204) *
+        marker_lines(10.0, "comm.1_10.0", 201) *
+        adj("1.10000E+01") *
+        marker_lines(11.0, "comm.2_11.0", 202) *
+        adj("1.20000E+01"),
+    )
+    last_status = Nbody6Dynamics._last_status
+    @test last_status(Dict{String,Any}("index" => 2, "completed" => false), so2) == "killed"
+    @test last_status(Dict{String,Any}("index" => 1, "completed" => true), so2) == "completed"
+    @test last_status(Dict{String,Any}("index" => 2, "status" => "stopped"), so2) == "stopped"
+    # … and one that halted or stopped after it keeps that status
+    so3 = joinpath(two_segments, "closed")
+    write(so3, read(so2, String) * "\n   CALCULATIONS HALTED * * *\n")
+    @test last_status(Dict{String,Any}("index" => 2, "completed" => false), so3) == "halted"
+    write(
+        so3,
+        read(so2, String) *
+        "\n         TERMINATION BY MANUAL INTERVENTION\n" *
+        marker_lines(12.0, "comm.1_12.0", 203) *
+        "\n\n         COMMON SAVED AT TOFF/TIME/TTOT =  0.0\n",
+    )
+    @test last_status(Dict{String,Any}("index" => 2, "completed" => false), so3) == "stopped"
+    # The same in a capture longer than the 64 KiB that are read, the END RUN inside them
+    filler = adj("1.10000E+01")^1200
+    long_text =
+        filler *
+        end_at("      0.00000000     11.00000000     11.00000000") *
+        filler[1:20_000] *
+        "\n   CALCULATIONS HALTED * * *\n"
+    write(so3, long_text)
+    @test sizeof(long_text) > 65536 + 30_000
+    @test Nbody6Dynamics._after_last_end_run(so3) == last(findlast("END RUN", long_text))
+    @test Nbody6Dynamics._after_last_end_run(joinpath(two_segments, "absent")) == 0
+    @test last_status(Dict{String,Any}("index" => 2, "completed" => false), so3) == "halted"
+    legacy = Nbody6Dynamics._discard_after(
+        two_segments,
+        so2,
+        last(Nbody6Dynamics._dump_markers(so2));
+        segment = 2,
+        last_status = last_status(Dict{String,Any}("index" => 2, "completed" => false), so2),
+    )
+    @test !legacy["clean"] && "out1000.tail" in legacy["moved"]
 end
 
 @testset "resume_run" begin
@@ -556,7 +795,7 @@ end
     end
     # Last segment of a copied run marked with `status`, and with this host
     # and `pid` when given; `run.status` follows.
-    function mark_last!(run_dir; status, pid = nothing)
+    function mark_last!(run_dir; status, pid = nothing, fields...)
         path = joinpath(run_dir, "RUN_INFO.toml")
         d = Nbody6Dynamics.TOML.parsefile(path)
         seg = d["segments"][end]
@@ -565,9 +804,23 @@ end
             seg["host"] = gethostname()
             seg["pid"] = pid
         end
+        for (key, value) in fields
+            seg[String(key)] = value
+        end
         d["run"]["status"] = status
         Nbody6Dynamics._atomic_write_toml(path, d)
         return seg
+    end
+
+    function refuse_cost!(run_dir)
+        path = joinpath(run_dir, "config.toml")
+        d = Nbody6Dynamics.TOML.parsefile(path)
+        d["cost"] = merge(
+            get(d, "cost", Dict{String,Any}()),
+            Dict{String,Any}("enabled" => true, "budget_hours" => 1.0e-9, "on_exceed" => "refuse"),
+        )
+        open(io -> Nbody6Dynamics.TOML.print(io, d), path, "w")
+        return run_dir
     end
 
     # 1. No segment record
@@ -612,6 +865,16 @@ end
     @test resume_run(chain) == abspath(chain)
     @test length(info(chain)["segments"]) == n_segments
 
+    # A fresh start records empty event files, whatever the output directory held: the
+    # engine deletes them then
+    left_over = joinpath(base, "runs", "left_over", "output")
+    mkpath(left_over)
+    write(joinpath(left_over, "coll.13"), "left by an earlier attempt\n")
+    fresh = withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        run_simulation(cfg(); base_dir = base, run_id = "left_over")
+    end
+    @test info(fresh)["segments"][1]["record_offsets"] == Dict("coll.13" => 0, "coal.24" => 0)
+
     # 3. Killed segment of a checkpointed run
     killed = withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => "5") do
         run_simulation(cfg(); base_dir = base, run_id = "kill")
@@ -623,6 +886,97 @@ end
     @test adjust_times(joinpath(kout, "out1000"))[(end - 1):end] == [5.0, 5.5]
     @test lagr_times(joinpath(kout, "lagr.7"))[(end - 1):end] == [5.0, 5.5]
     @test isfile(joinpath(kout, "conf.3_5.5"))
+    # A resume that the cost budget refuses moves nothing aside
+    kill_refused = refuse_cost!(cp(killed, joinpath(base, "runs", "kill_refused")))
+    refused_record = read(joinpath(kill_refused, "RUN_INFO.toml"), String)
+    refused_files = sort(readdir(joinpath(kill_refused, "output")))
+    @test_throws r"cost\.budget_hours" resume_run(kill_refused)
+    @test read(joinpath(kill_refused, "RUN_INFO.toml"), String) == refused_record
+    @test sort(readdir(joinpath(kill_refused, "output"))) == refused_files
+    @test filesize(joinpath(kill_refused, "output", "out1000")) ==
+          filesize(joinpath(kout, "out1000"))
+    # A record left running stays as it is through a refused resume: one whose engine
+    # has ended on this host is refused by the budget, one of another host because its
+    # engine cannot be looked up from here. Nothing is written, and nothing is warned
+    for (fields, reason) in (
+        ((pid = 0,), r"cost\.budget_hours"),
+        (
+            (host = "another-node", pid = 1, slurm_job_id = "4242"),
+            r"resume: segment 1 of kill_refused is recorded as running on another-node \(Slurm job 4242\), which cannot be checked from .* confirm_segment_ended\(",
+        ),
+    )
+        mark_last!(kill_refused; status = "running", fields...)
+        open_record = read(joinpath(kill_refused, "RUN_INFO.toml"), String)
+        @test_logs min_level = Base.CoreLogging.Warn @test_throws reason resume_run(kill_refused)
+        @test read(joinpath(kill_refused, "RUN_INFO.toml"), String) == open_record
+        @test sort(readdir(joinpath(kill_refused, "output"))) == refused_files
+    end
+    # The cost estimate is made from what the engine reads, for the original input as
+    # for the restart input of the preflight: a note before the first group that names
+    # N does not let a resume pass the budget, move output aside and be refused at the
+    # launch
+    kill_headed = cp(killed, joinpath(base, "runs", "kill_headed"))
+    headed_config = joinpath(kill_headed, "config.toml")
+    headed_input = joinpath(kill_headed, "output", info(kill_headed)["run"]["input_file"])
+    headed_cfg = Nbody6Dynamics.load_config(headed_config)
+    as_written = Nbody6Dynamics.estimate_cost(headed_cfg, headed_input; span_nb = 7.0).wall_s
+    write(headed_input, "Run note: N=10 NNBOPT=5\n" * read(headed_input, String))
+    as_noted = Nbody6Dynamics.estimate_cost(headed_cfg, headed_input; span_nb = 7.0).wall_s
+    @test as_noted == as_written
+    headed_toml = Nbody6Dynamics.TOML.parsefile(headed_config)
+    headed_toml["cost"] = merge(
+        get(headed_toml, "cost", Dict{String,Any}()),
+        Dict{String,Any}(
+            "enabled" => true,
+            "budget_hours" => 0.5 * as_written / 3600,
+            "on_exceed" => "refuse",
+        ),
+    )
+    open(io -> Nbody6Dynamics.TOML.print(io, headed_toml), headed_config, "w")
+    headed_record = read(joinpath(kill_headed, "RUN_INFO.toml"), String)
+    @test_throws r"cost\.budget_hours" resume_run(kill_headed)
+    @test read(joinpath(kill_headed, "RUN_INFO.toml"), String) == headed_record
+    @test !isdir(joinpath(kill_headed, "output", "discarded"))
+    @test !isfile(joinpath(kill_headed, "output", "restart.inp"))
+    # The record of another host with nothing else to refuse the resume: refused all
+    # the same, and nothing is launched or moved. Once the caller has stated that the
+    # engine ended, the record is closed as the capture shows it and the run continues
+    kill_remote = cp(killed, joinpath(base, "runs", "kill_remote"))
+    mark_last!(
+        kill_remote;
+        status = "running",
+        host = "another-node",
+        pid = 1,
+        slurm_job_id = "4242",
+    )
+    remote_record = read(joinpath(kill_remote, "RUN_INFO.toml"), String)
+    withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => "5") do
+        @test_throws r"recorded as running on another-node \(Slurm job 4242\)" resume_run(
+            kill_remote,
+        )
+        @test_throws r"restart: segment 1 of kill_remote is recorded as running on another-node" restart_simulation(
+            kill_remote;
+            tcrit_extra = 1.0,
+        )
+    end
+    @test read(joinpath(kill_remote, "RUN_INFO.toml"), String) == remote_record
+    @test !isdir(joinpath(kill_remote, "output", "discarded"))
+    @test confirm_segment_ended(kill_remote) == "killed"
+    confirmed = info(kill_remote)["segments"][1]
+    @test confirmed["status"] == "killed" && confirmed["reconciled"] == true
+    @test endswith(confirmed["end_confirmed"], " on $(gethostname())")
+    @test confirmed["host"] == "another-node" && confirmed["slurm_job_id"] == "4242"
+    # a second statement finds the record closed and writes nothing
+    confirmed_record = read(joinpath(kill_remote, "RUN_INFO.toml"), String)
+    @test confirm_segment_ended(kill_remote) == "killed"
+    @test read(joinpath(kill_remote, "RUN_INFO.toml"), String) == confirmed_record
+    withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => "5") do
+        resume_run(kill_remote)
+    end
+    remote_segments = info(kill_remote)["segments"]
+    @test remote_segments[1]["status"] == "killed" && remote_segments[1]["reconciled"] == true
+    @test length(remote_segments) == 2 && remote_segments[2]["dump"] == "comm.2_5.0"
+    @test info(kill_remote)["run"]["status"] == "completed"
     withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => "5") do
         resume_run(killed)
     end
@@ -660,6 +1014,97 @@ end
     @test stale_segs[end]["status"] == "completed"
     @test stale_segs[end]["reconciled"] == true
     @test length(stale_segs) == n_segments
+    # restart_simulation closes such a record too before it judges the join: the run
+    # ended on its END RUN dump, so the continuation repeats nothing
+    stale_restart = joinpath(base, "runs", "stale_restart")
+    cp(chain, stale_restart; force = true)
+    mark_last!(stale_restart; status = "running", pid = 0)
+    withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        restart_simulation(stale_restart; tcrit_extra = 1.0)
+    end
+    restart_segs = info(stale_restart)["segments"]
+    @test length(restart_segs) == n_segments + 1
+    @test restart_segs[end - 1]["status"] == "completed"
+    @test restart_segs[end - 1]["reconciled"] == true
+    @test restart_segs[end]["rerun"] == false
+    @test restart_segs[end]["dump"] == "comm.1_12.0"
+    @test !haskey(restart_segs[end], "discarded")
+    @test !isdir(joinpath(stale_restart, "output", "discarded"))
+    # An argument that cannot start the engine is refused before the record is closed or
+    # anything is moved, also for a restart from an older dump
+    untouched = joinpath(base, "runs", "untouched")
+    cp(chain, untouched; force = true)
+    mark_last!(untouched; status = "running", pid = 0)
+    record_before = read(joinpath(untouched, "RUN_INFO.toml"), String)
+    files_before = sort(readdir(joinpath(untouched, "output")))
+    older = info(untouched)["segments"][1]["stop_dump"]
+    @test isfile(joinpath(untouched, "output", older)) && older != "comm.1_12.0"
+    @test_throws ArgumentError restart_simulation(untouched; tcrit_extra = -1.0, dump = older)
+    @test_throws ArgumentError restart_simulation(
+        untouched;
+        tcrit_extra = 1.0,
+        dump = older,
+        kz = Dict(99 => 1),
+    )
+    @test_throws r"dump not found" restart_simulation(
+        untouched;
+        tcrit_extra = 1.0,
+        dump = "comm.2_99.0",
+    )
+    refuse_cost!(untouched)
+    @test_throws r"cost\.budget_hours" restart_simulation(
+        untouched;
+        tcrit_extra = 1.0,
+        dump = older,
+    )
+    @test read(joinpath(untouched, "RUN_INFO.toml"), String) == record_before
+    @test sort(readdir(joinpath(untouched, "output"))) == files_before
+
+    # 4b. A stop whose record was left open is closed with its stop dump and that dump's
+    # time, as the driver that witnessed the stop recorded them
+    stopped_run = withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        run_simulation(
+            cfg(; wall_budget = 0.9, stop_margin = 0.7);
+            base_dir = base,
+            run_id = "stopped_once",
+        )
+    end
+    witnessed = info(stopped_run)["segments"][end]
+    @test witnessed["status"] == "stopped" && !isempty(witnessed["stop_dump"])
+    mark_last!(stopped_run; status = "running", pid = 0, stop_dump = "", t_end = -1.0)
+    @test Nbody6Dynamics._settle_last_segment(
+        stopped_run,
+        joinpath(stopped_run, "output"),
+        joinpath(stopped_run, "output", "out1000"),
+        info(stopped_run)["segments"][end];
+        caller = "test",
+    ) == "stopped"
+    closed = info(stopped_run)["segments"][end]
+    @test closed["reconciled"] == true
+    @test closed["stop_dump"] == witnessed["stop_dump"]
+    @test closed["t_end"] == witnessed["t_end"]
+
+    # 4c. resume_run reads the end of such a record without writing it. With the output
+    # directory away at the call the refusal leaves the record open; the next call
+    # closes it as the capture shows it and joins at the stop dump
+    away = cp(stopped_run, joinpath(base, "runs", "stopped_away"))
+    mark_last!(away; status = "running", pid = 0, stop_dump = "", t_end = -1.0)
+    away_record = read(joinpath(away, "RUN_INFO.toml"), String)
+    mv(joinpath(away, "output"), joinpath(away, "output.away"))
+    @test_throws r"original input" resume_run(away)
+    @test read(joinpath(away, "RUN_INFO.toml"), String) == away_record
+    mv(joinpath(away, "output.away"), joinpath(away, "output"))
+    n_away = length(info(away)["segments"])
+    withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        resume_run(away)
+    end
+    away_segments = info(away)["segments"]
+    @test length(away_segments) == n_away + 1
+    @test away_segments[n_away]["status"] == "stopped"
+    @test away_segments[n_away]["reconciled"] == true
+    @test away_segments[n_away]["stop_dump"] == witnessed["stop_dump"]
+    @test away_segments[end]["rerun"] == false
+    @test !isdir(joinpath(away, "output", "discarded"))
 
     # 5. A live segment is refused
     live = joinpath(base, "runs", "live")
@@ -667,22 +1112,167 @@ end
     live_out = joinpath(live, "output")
     p = run(Cmd(`sleep 30`; dir = live_out); wait = false)
     # A process with the output directory on its command line, as the engine
-    # copy launched from there has. (Not `exec -a <path> sleep`: where sleep
-    # is an applet of a multi-call binary, that name selects no applet.)
-    q = run(
-        `$(Base.julia_cmd()) --startup-file=no -e "sleep(30)" $(joinpath(live_out, "engine"))`;
-        wait = false,
-    )
+    # copy launched from there has: a path that exists in it. (Not `exec -a <path>
+    # sleep`: where sleep is an applet of a multi-call binary, that name selects no
+    # applet.) A second one is started through a symbolic link to the run directory.
+    engine_copy = joinpath(live_out, "engine")
+    ispath(engine_copy) || touch(engine_copy)
+    alias = joinpath(mktempdir(), "alias")
+    symlink(live, alias)
+    sleeper(path) = run(`$(Base.julia_cmd()) --startup-file=no -e "sleep(30)" $path`; wait = false)
+    q = sleeper(engine_copy)
+    through_link = sleeper(joinpath(alias, "output", "engine"))
     try
         seg = mark_last!(live; status = "running", pid = Int(getpid(p)))
-        @test Nbody6Dynamics._segment_alive(seg, live_out) == false
+        @test Nbody6Dynamics._segment_liveness(seg, live_out) === :ended
         seg = mark_last!(live; status = "running", pid = Int(getpid(q)))
-        @test Nbody6Dynamics._segment_alive(seg, live_out)
+        @test Nbody6Dynamics._segment_liveness(seg, live_out) === :alive
         @test_throws ArgumentError resume_run(live)
+        # restart_simulation refuses as well, before anything moves or starts
+        @test_throws ArgumentError restart_simulation(live; tcrit_extra = 1.0)
+        @test length(info(live)["segments"]) == n_segments
+        @test info(live)["segments"][end]["status"] == "running"
+        @test !isdir(joinpath(live_out, "discarded"))
+        # The engine counts when its launch script is gone (a script killed alone)
+        seg = mark_last!(live; status = "running", pid = 0, engine_pid = Int(getpid(q)))
+        @test Nbody6Dynamics._segment_liveness(seg, live_out) === :alive
+        @test_throws r"still running" restart_simulation(live; tcrit_extra = 1.0)
+        # A run directory named through a symbolic link is the same directory: the paths
+        # on the command line are compared with links resolved, whichever side has one
+        @test Nbody6Dynamics._segment_liveness(seg, joinpath(alias, "output")) === :alive
+        @test_throws r"still running" resume_run(alias)
+        @test_throws r"still running" restart_simulation(alias; tcrit_extra = 1.0)
+        seg = mark_last!(live; status = "running", pid = Int(getpid(through_link)), engine_pid = 0)
+        @test Nbody6Dynamics._segment_liveness(seg, live_out) === :alive
+        @test_throws r"still running" resume_run(live)
+        @test_throws r"confirm_segment_ended: segment \d+ of live is still running" confirm_segment_ended(
+            live,
+        )
+        @test info(live)["segments"][end]["status"] == "running"
+        @test !isdir(joinpath(live_out, "discarded"))
+        # A process of the record that is found on this host is the run's, whatever the
+        # record calls the host (a name that changed since the launch): the statement
+        # that it has ended is refused as well
+        seg = mark_last!(live; status = "running", pid = Int(getpid(q)), host = "another-name")
+        @test Nbody6Dynamics._segment_liveness(seg, live_out) === :alive
+        @test_throws r"confirm_segment_ended: segment \d+ of live is still running" confirm_segment_ended(
+            live,
+        )
+        @test_throws r"resume: segment \d+ of live is still running" resume_run(live)
+        @test info(live)["segments"][end]["status"] == "running"
+        # The directory is compared as a path: one beside it whose name begins with its
+        # name is another directory, for the text of the arguments and for resolved paths
+        beside = live_out * "_old"
+        mkpath(beside)
+        touch(joinpath(beside, "engine"))
+        for names in (Nbody6Dynamics._names_literally, Nbody6Dynamics._names_resolved)
+            # a path that does not exist counts as text only
+            @test names("bash\0" * joinpath(live_out, "absent.sh"), live_out) ==
+                  (names === Nbody6Dynamics._names_literally)
+            @test names("stdbuf\0-oL\0$(engine_copy)", live_out)
+            @test names("cd\0$(live_out)", live_out)
+            @test !names("sleep\0" * joinpath(beside, "engine"), live_out)
+            @test !names("sleep\0$(beside)", live_out)
+        end
+        @test Nbody6Dynamics._names_literally("sleep\0$(live_out)/", live_out * "/")
+        @test !Nbody6Dynamics._names_literally("sleep\0--dir=$(live_out)", live_out)
+        @test !Nbody6Dynamics._names_literally("sleep\0/x", "/")
+        beside_engine = sleeper(joinpath(beside, "engine"))
+        try
+            seg = mark_last!(live; status = "running", pid = Int(getpid(beside_engine)))
+            @test Nbody6Dynamics._process_names(Int(getpid(beside_engine)), beside)
+            @test Nbody6Dynamics._segment_liveness(seg, live_out) === :ended
+        finally
+            kill(beside_engine)
+        end
+        seg = mark_last!(live; status = "running", pid = Int(getpid(through_link)), engine_pid = 0)
+        @test !Nbody6Dynamics._names_resolved("sleep\0$(engine_copy)", mktempdir())
+        @test !Nbody6Dynamics._names_resolved("sleep\0" * joinpath(live_out, ".."), live_out)
+        @test Nbody6Dynamics._names_resolved("sleep\0" * joinpath(live_out, "."), live_out)
+        # An engine copy that is a link to a file elsewhere is still a file of the
+        # output directory
+        engine_build = joinpath(mktempdir(), "nbody6++")
+        touch(engine_build)
+        symlink(engine_build, joinpath(live_out, "linked_engine"))
+        @test Nbody6Dynamics._names_resolved(
+            "stdbuf\0-oL\0" * joinpath(alias, "output", "linked_engine"),
+            live_out,
+        )
+        @test !Nbody6Dynamics._names_resolved("sleep\0$(joinpath(live_out, "absent"))", live_out)
+        # A running segment is refused before a dump is looked for, so also one that
+        # has written none yet
+        seg = mark_last!(live; status = "running", pid = Int(getpid(q)))
+        foreach(f -> startswith(f, "comm.") && rm(joinpath(live_out, f)), readdir(live_out))
+        @test_throws r"still running" restart_simulation(live; tcrit_extra = 1.0)
     finally
         kill(p)
         kill(q)
+        kill(through_link)
     end
+
+    # 5b. A record of another host cannot be checked from here: it is refused, and
+    # closed once the caller states that its engine has ended
+    remote = joinpath(base, "runs", "remote")
+    cp(chain, remote; force = true)
+    remote_out = joinpath(remote, "output")
+    seg = mark_last!(
+        remote;
+        status = "running",
+        host = "another-node",
+        pid = 1,
+        slurm_job_id = "4242",
+    )
+    @test Nbody6Dynamics._segment_liveness(seg, remote_out) === :unknown
+    remote_record = read(joinpath(remote, "RUN_INFO.toml"), String)
+    @test_throws r"test: segment \d+ of remote is recorded as running on another-node \(Slurm job 4242\)" Nbody6Dynamics._settle_last_segment(
+        remote,
+        remote_out,
+        joinpath(remote_out, "out1000"),
+        info(remote)["segments"][end];
+        caller = "test",
+    )
+    @test read(joinpath(remote, "RUN_INFO.toml"), String) == remote_record
+    # a record that names no host and no job is one of another host as well
+    nameless = mark_last!(remote; status = "running", host = "", pid = 1, slurm_job_id = "")
+    @test Nbody6Dynamics._segment_liveness(nameless, remote_out) === :unknown
+    @test Nbody6Dynamics._recorded_place(nameless) == "an unknown host"
+    @test_throws r"recorded as running on an unknown host, which cannot be checked" resume_run(
+        remote,
+    )
+    @test confirm_segment_ended(remote) == "completed"
+    @test info(remote)["segments"][end]["reconciled"] == true
+    @test info(remote)["segments"][end]["stop_dump"] == ""
+    @test occursin(
+        r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d on ",
+        info(remote)["segments"][end]["end_confirmed"],
+    )
+    @test_throws r"RUN_INFO.toml not found" confirm_segment_ended(mktempdir())
+    # On the host of the record the processes are looked up, and the record of an
+    # engine that has ended is closed without a statement
+    own_host = joinpath(base, "runs", "own_host")
+    cp(chain, own_host; force = true)
+    mark_last!(own_host; status = "running", pid = 0)
+    @test confirm_segment_ended(own_host) == "completed"
+    @test info(own_host)["segments"][end]["reconciled"] == true
+    @test !haskey(info(own_host)["segments"][end], "end_confirmed")
+    # resume_run on such a record of a run that is complete refuses it too, and finds
+    # the run complete once the record is closed
+    remote_done = joinpath(base, "runs", "remote_done")
+    cp(chain, remote_done; force = true)
+    mark_last!(
+        remote_done;
+        status = "running",
+        host = "another-node",
+        pid = 1,
+        slurm_job_id = "4242",
+    )
+    @test_throws r"recorded as running on another-node" resume_run(remote_done)
+    @test info(remote_done)["segments"][end]["status"] == "running"
+    @test confirm_segment_ended(remote_done) == "completed"
+    @test resume_run(remote_done) == abspath(remote_done)
+    @test info(remote_done)["segments"][end]["status"] == "completed"
+    @test info(remote_done)["segments"][end]["reconciled"] == true
+    @test length(info(remote_done)["segments"]) == length(info(chain)["segments"])
 
     # 6. Halted and watchdog runs are refused
     for status in ("halted", "watchdog")
@@ -809,11 +1399,13 @@ end
         3.0;
         kz = Dict(51 => 1),
     )
+    Nbody6Dynamics._write_restart_inp(kz_out, kz_orig, 3.0; kz = Dict(15 => -1))
+    @test occursin("KZ(11:20)=0 0 0 0 -1 0 0 0 0 0", read(kz_out, String))
     @test_throws ArgumentError Nbody6Dynamics._write_restart_inp(
         kz_out,
         kz_orig,
         3.0;
-        kz = Dict(15 => -1),
+        kz = Dict(15 => 2^31),
     )
 
     # 8. Pipeline: a stop request ends it without a stamp; resume_pipeline finishes it

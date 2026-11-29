@@ -17,7 +17,8 @@
 # Intervals given in N-body units are scaled by the ratio of the estimated
 # time units, (RBAR_est / r_h,control)^{3/2}, with RBAR_est the half-mass
 # radius of the initial configuration estimated from the separations and
-# the members' radii (an approximation, stated in the docs).
+# the members' radii, both weighted by the clusters' expected masses (an
+# approximation, stated in the docs).
 #
 # The control is not truncated: single mode ignores `truncate_jacobi`, while
 # the merger's clusters are cut at their Roche lobes (by default). The control
@@ -25,31 +26,34 @@
 # in the showcase sweep (995–999 bodies against 737–802 per merger point).
 
 """
-    _control_time_factor(m::AbstractDict, Ns, rbars, rbar_control) -> Float64
+    _control_time_factor(m::AbstractDict, masses, rbars, rbar_control) -> Float64
 
 Ratio of the estimated N-body time units of the merger configuration and
 of its control, `(RBAR_est / rbar_control)^{3/2}`: the total masses are
-equal, so only the length units differ. `RBAR_est` adds the `N`-weighted
+equal, so only the length units differ. `RBAR_est` adds the mass-weighted
 mean member radius to the half-mass radius of the centres of mass: for a
-Kepler orbit `apocentre × N_min / N_total`, for explicit positions their
-`N`-weighted RMS distance from the `N`-weighted centre.
+Kepler orbit `apocentre × M_min / M_total` (the distance of the heavier
+cluster from the centre of mass), for explicit positions their mass-weighted
+RMS distance from the centre of mass. `masses` are the clusters' expected
+masses, or any weights proportional to them (the star counts, for clusters
+of one mean stellar mass).
 """
 function _control_time_factor(
     m::AbstractDict,
-    Ns::AbstractVector{Int},
+    masses::AbstractVector{<:Real},
     rbars::AbstractVector{Float64},
     rbar_control::Real,
 )
-    N_total = sum(Ns)
-    rbar_mean = sum(Ns .* rbars) / N_total
+    M_total = sum(masses)
+    rbar_mean = sum(masses .* rbars) / M_total
     mode = String(get(m, "orbit_mode", "kepler"))
     r_centres = if mode == "kepler"
-        _control_apocentre(get(m, "orbit", Dict{String,Any}()), rbars[1]) * minimum(Ns) / N_total
+        _control_apocentre(get(m, "orbit", Dict{String,Any}()), rbars[1]) * minimum(masses) / M_total
     else
-        n = length(Ns)
+        n = length(masses)
         pos = [Float64.(get(m["cluster$i"], "position", [0.0, 0.0, 0.0])) for i in 1:n]
-        centre = sum(Ns[i] .* pos[i] for i in 1:n) ./ N_total
-        sqrt(sum(Ns[i] * sum((pos[i] .- centre) .^ 2) for i in 1:n) / N_total)
+        centre = sum(masses[i] .* pos[i] for i in 1:n) ./ M_total
+        sqrt(sum(masses[i] * sum((pos[i] .- centre) .^ 2) for i in 1:n) / M_total)
     end
     return ((r_centres + rbar_mean) / rbar_control)^1.5
 end
@@ -106,7 +110,8 @@ states (`mass_total`, `imf.target_mass`) is replaced by that sum, and so is the
 mass of equal-mass stars given by `imf.particle_mass` (which becomes the mean). A
 control of cluster 1's mass function without either must come to the same mass
 (the clusters share a mean stellar mass); otherwise `ArgumentError`, since the
-time units of [`_control_time_factor`](@ref) assume equal masses.
+time units of [`_control_time_factor`](@ref) assume equal masses. That factor
+weights the clusters by their expected masses.
 """
 function control_merger_dict(raw::AbstractDict)
     haskey(raw, "merger") || throw(ArgumentError("control_merger_dict: missing [merger] table"))
@@ -159,7 +164,7 @@ function control_merger_dict(raw::AbstractDict)
             "(mass_total, imf.target_mass) or equal masses",
         ),
     )
-    factor = _control_time_factor(m, Ns, rbars, control["rbar"])
+    factor = _control_time_factor(m, masses, rbars, control["rbar"])
     out = get!(m, "output", Dict{String,Any}())
     for key in ("tcrit", "dtadj", "deltat")
         Float64(get(out, key * "_myr", 0.0)) > 0 && continue

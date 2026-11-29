@@ -1240,6 +1240,17 @@ function generate_merger_ic(
     _validate_binary_physics(cfg.nbody6, cfg.stellar)
     _validate_tidal(cfg.tidal)
     _validate_tidal_tolerance(cfg.tidal, cfg.nbody6)
+    # Checks of the loader a configuration built in code has not met: the static black
+    # hole (its advisory warning stays with the loader), and the member template of a
+    # complex, which carries no IMBH
+    cfg.mbh === nothing ||
+        _validate_mbh(cfg.mbh, cfg.orbit_mode, cfg.stellar, cfg.tidal, cfg.nbody6; warn = false)
+    (complex_mode && cfg.clusters[1].imbh !== nothing) && throw(
+        ArgumentError(
+            "generate_merger_ic: the member template of a cluster complex takes no IMBH " *
+            "(the kz24 route seeds one IMBH, in a cluster table); remove clusters[1].imbh",
+        ),
+    )
     # IMBH route checks of the loader, for configurations built in code
     imbh_carriers = findall(c -> c.imbh !== nothing, cfg.clusters)
     imbh_violation = _imbh_route_violation(cfg.nbody6.imbh_route, imbh_carriers)

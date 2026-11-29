@@ -122,6 +122,20 @@
         @test Nbody6Dynamics._input_value(inp, "DTADJ") == 0.5
         @test Nbody6Dynamics._input_value(inp, "TCRIT") == 5.0
         @test Nbody6Dynamics._input_value(inp, "DTPLOT") === nothing
+        # as the engine reads &ININPUT: names in either case, the last of an entry that
+        # stands twice, nothing from outside the group
+        @test Nbody6Dynamics._input_value(inp, "dtadj") == 0.5
+        twice = joinpath(dir, "twice.inp")
+        write(
+            twice,
+            "DELTAT=9.0 before the first group\n" *
+            replace(read(inp, String), "QE=1.0E-5" => "QE=1.0E-5, dtadj=0.25") *
+            "\n&INSSE /\nETAI=0.5\n",
+        )
+        @test Nbody6Dynamics._input_value(twice, "DTADJ") == 0.25
+        @test Nbody6Dynamics._input_value(twice, "DELTAT") == 1.0
+        @test Nbody6Dynamics._input_value(twice, "ETAI") == 0.02
+        @test Nbody6Dynamics._input_value(twice, "SMAX") === nothing
 
         e = estimate_cost(cost_cfg(), inp)
         @test e.n == 20_000
@@ -165,7 +179,11 @@
         # `#!/bin/bash` at column 1, whether or not the literal was dedented.
         write(engine_path, replace(fake_engine, r"^ {4}"m => ""))
         chmod(engine_path, 0o755)
-        write(joinpath(base, "in.inp"), "N=1000, NNBOPT=50, TCRIT=2.0, DTADJ=1.0, DELTAT=1.0\n")
+        write(
+            joinpath(base, "in.inp"),
+            "&INNBODY6\nKSTART=1,TCOMP=1E+08,TCRTP0=3600 /\n\n" *
+            "&ININPUT\nN=1000, NNBOPT=50, TCRIT=2.0, DTADJ=1.0, DELTAT=1.0 /\n",
+        )
         cfg_path = joinpath(base, "c.toml")
         function fake_cfg(; enabled = true, budget_hours = 0.0, on_exceed = "warn")
             write(

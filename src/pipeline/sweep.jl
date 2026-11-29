@@ -1062,7 +1062,11 @@ record, not from the index. Complete,
 post-processed points are skipped; `halted`, `watchdog` and `stalled` points
 keep their status (a restart continues them explicitly); all others are
 launched again ([`continue_sweep_point`](@ref): stopped and killed runs
-resume from their last dump, unstarted points start). The launch follows the
+resume from their last dump, unstarted points start). A point whose last segment
+is left `running` is continued when its engine is known to have ended; with an
+engine alive on this host, or a record of another host that cannot be checked from
+here, the re-entry is refused before a worker starts, with the points named
+([`confirm_segment_ended`](@ref) closes such a record). The launch follows the
 `concurrency`, `devices` and `engines_per_device` of `cfg`, so a re-entry may
 run with other resources than the first entry; the index records the entry
 count. `sweep_summary.csv` is rewritten at the end.
@@ -1124,6 +1128,23 @@ function resume_sweep(
         end
         status[p.index] = e
     end
+    # A point left `running` is continued only when its engine is known to have ended:
+    # found here, before a worker starts or the index is written
+    unsettled = String[]
+    for p in queued
+        note = _unsettled_segment(joinpath(sweep_dir, p.id, _SWEEP_RUN_ID))
+        isempty(note) || push!(unsettled, "$(p.id): $note")
+    end
+    isempty(unsettled) || throw(
+        ArgumentError(
+            "resume_sweep: $(length(unsettled)) point(s) of $(sweep_dir) cannot be continued " *
+            "(" *
+            join(unsettled, "; ") *
+            "). An engine that still runs is left to end; a record of another host, which " *
+            "cannot be checked from $(gethostname()), is closed once its engine has ended by " *
+            "confirm_segment_ended(\"<point directory>/$(_SWEEP_RUN_ID)\")",
+        ),
+    )
     entry = Int(get(idx["sweep"], "entries", 1)) + 1
     created = String(get(idx["sweep"], "created", ""))
     @info "sweep \"$(cfg.name)\": entry $(entry) of $(sweep_dir): $(counts["done"]) done, " *

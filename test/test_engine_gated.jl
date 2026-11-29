@@ -238,6 +238,13 @@ if get(ENV, "NBODY6_BINARY_TESTS", "0") == "1"
         @test t_k_all == collect(0.0:0.5:6.0)           # every adjustment once, in order
         @test kinfo_done["segments"][end]["t_start"] ≥ 2.0
         @test !isfile(joinpath(kout, "comm.1"))
+        # Every dump of the run holds the time of its last stdout line
+        k_markers = Dict(
+            m.file => m.time_nb for m in Nbody6Dynamics._dump_markers(joinpath(kout, "out1000"))
+        )
+        k_dumps = filter(f -> isfile(joinpath(kout, f)), collect(keys(k_markers)))
+        @test !isempty(k_dumps)
+        @test all(f -> Nbody6Dynamics._dump_ttot(joinpath(kout, f)) == k_markers[f], k_dumps)
         _keep(krun, "merger_resume")
 
         # 3. Point-mass tidal field

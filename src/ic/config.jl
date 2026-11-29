@@ -1639,13 +1639,17 @@ function load_merger_config(path::AbstractString)::MergerConfig
     )
 end
 
-"""Fail-fast checks of `[merger.mbh]` against the other sections."""
+"""
+Fail-fast checks of `[merger.mbh]` against the other sections. `warn = false` leaves
+out the advisory warning of the loader (the partial-disruption fits beside a fixed radius).
+"""
 function _validate_mbh(
     b::MBHSpec,
     orbit_mode::AbstractString,
     stellar::StellarSpec,
     tidal::TidalSpec,
-    nbody6::Nbody6ParameterSpec,
+    nbody6::Nbody6ParameterSpec;
+    warn::Bool = true,
 )
     (isfinite(b.mass_msun) && b.mass_msun > 0) ||
         _config_error("merger.mbh.mass_msun", "must be finite and > 0 [M☉]; got $(b.mass_msun)")
@@ -1669,7 +1673,7 @@ function _validate_mbh(
         "merger.mbh.partial",
         "must be one of \"off\", \"gamma43\", \"gamma53\"; got \"$(b.partial)\"",
     )
-    (b.rt_mode == "fixed" && b.partial != "off") &&
+    (warn && b.rt_mode == "fixed" && b.partial != "off") &&
         @warn "merger.mbh.partial = \"$(b.partial)\" with rt_mode = \"fixed\": the fits of " *
               "Guillochon & Ramirez-Ruiz (2013) are for β = R★ (M/m★)^(1/3)/q of a polytropic star; " *
               "with the fixed radius r_acc_pc they act as a scaled prescription"

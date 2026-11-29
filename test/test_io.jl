@@ -633,6 +633,17 @@ end
         )
         tot = read_energy_totals(with_end)
         @test tot == (time_nb = 40.0, errtot = -4.70618e-3, detot = 7.54813e-3)
+        # From 10⁶ time units on the three F16.8 fields touch, from 10⁷ on they are
+        # asterisks (lines as gfortran prints FORMAT 65)
+        end_run(fields) =
+            "\n         END RUN    TIME[Myr] =********  TOFF/TIME/TTOT=" *
+            fields *
+            "  CPUTOT =   12.3  ERRTOT = 1.00000D-05  DETOT = 2.00000D-05\n"
+        write(with_end, end_run("      0.000000001000000.000000001000000.00000000"))
+        @test read_energy_totals(with_end) == (time_nb = 1.0e6, errtot = 1.0e-5, detot = 2.0e-5)
+        write(with_end, end_run("      0.00000000" * "*"^32))
+        tot_late = read_energy_totals(with_end)
+        @test isnan(tot_late.time_nb) && tot_late.errtot == 1.0e-5 && tot_late.detot == 2.0e-5
         @test_throws ErrorException read_energy_totals(joinpath(mktempdir(), "absent"))
 
         # Energy terms of the key-value line, the options echo, no tidal echo
@@ -1144,5 +1155,29 @@ end
         @test isnan(adjust[2].ebin) && adjust[3].ebin == -0.0505
         @test adjust[4].time_nb == 3.0
         @test adjust[4].e_tot == -0.25
+
+        # An exponent of three digits is printed without its letter (gfortran, 1P,E12.3:
+        # -7.678d-157 → "  -7.678-157"): a complete field, kept; cut inside the exponent
+        # it is a shorter number, dropped
+        full50 =
+            " ADJUST:  TIME    2.00000E+00  T[Myr]   0.232E+01  Q   0.607E+00  DE  -2.980E-05" *
+            " DELTA  -2.250E-05 DETOT  -2.310E-05 E  -4.904E-01 EKIN   3.265E-01" *
+            " POT   8.169E-01 ETIDE   0.000E+00 ETOT  -5.409E-01 EBIN  -5.050E-02"
+        tiny = full50 * " EMERGE  -2.080E-06 ECDOT  -7.678-157"
+        write(out, tiny * "\n" * tiny[1:(end - 1)] * "\n")
+        with_tiny = read_diagnostics(out).adjust
+        @test length(with_tiny) == 2
+        @test with_tiny[1].ecdot == -7.678e-157 && with_tiny[1].emerge == -2.08e-6
+        @test isnan(with_tiny[2].ecdot) && with_tiny[2].emerge == -2.08e-6
+        # … also as the total energy that ends a line; one digit short, the line is cut
+        ends_in_etot = full50[1:(findfirst(" ETOT", full50).start - 1)] * " ETOT   1.000-105"
+        write(out, ends_in_etot * "\n")
+        @test only(read_diagnostics(out).adjust).e_tot == 1.0e-105
+        write(out, ends_in_etot[1:(end - 1)] * "\n")
+        @test isempty(
+            (@test_logs (:warn, r"1 ADJUST lines? skipped") match_mode = :any read_diagnostics(
+                out,
+            )).adjust,
+        )
     end
 end

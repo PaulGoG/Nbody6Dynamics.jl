@@ -239,12 +239,12 @@ _csv_precise(v) = _csv_cell(v)
     tidal_mode(diag::DiagnosticsData) -> Symbol
 
 The class of the engine's external field option `KZ(14)`: `:none` (0),
-`:linearised` (1, 2: a static field in the rotating frame, whose potential
-energy the engine never adds to its total; the ADJUST `DE` drifts and the
-Jacobi integral `e_jacobi` of [`snapshot_integrals`](@ref) is the conserved
-quantity), `:orbit` (3, 5: the engine accumulates the work of the field in
-`ETIDE`, so its `DE` is an error measure, while snapshots cannot reconstruct
-it), `:external` (4: neither). Any other value throws an `ArgumentError`. For a
+`:linearised` (1, 2: a static field in the rotating frame; an engine built
+without the `tidal-energy-total` amendment never adds its potential energy to
+the total, the ADJUST `DE` then drifts, and the Jacobi integral `e_jacobi` of
+[`snapshot_integrals`](@ref) is the conserved quantity), `:orbit` (3, 5: the
+engine accumulates the work of the field in `ETIDE`, so its `DE` is an error
+measure, while snapshots cannot reconstruct it), `:external` (4: neither). Any other value throws an `ArgumentError`. For a
 `DiagnosticsData` without the options echo (`kz` empty) the mode is `:none`.
 """
 function tidal_mode(kz14::Integer)::Symbol

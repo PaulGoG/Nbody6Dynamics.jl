@@ -48,8 +48,9 @@ Result of [`energy_intervals`](@ref): the `intervals`, the `events` they were
 built from, the flagging parameters `threshold` and `sigma`, the robust
 `scale` of the DE series (1.4826 × MAD over the intervals with finite `DE`;
 0 when fewer than two) and `engine_energy_valid`, false when the engine's DE
-is not an error measure (a linearised tidal field, see [`tidal_mode`](@ref)),
-in which case no interval is flagged.
+is not an error measure (a linearised tidal field on an engine built without the
+`tidal-energy-total` amendment, see [`tidal_mode`](@ref)), in which case no
+interval is flagged.
 """
 struct EnergyEventAnalysis
     intervals::Vector{EnergyInterval}
@@ -177,8 +178,8 @@ engine's DE is not an error measure, only the number of intervals is given.
 function energy_events_summary(a::EnergyEventAnalysis)::String
     n = length(a.intervals)
     if !a.engine_energy_valid
-        return "engine DE is not an error measure (linearised tidal field): no interval flagged; " *
-               "$n adjustment intervals"
+        return "engine DE is not an error measure (linearised tidal field without the " *
+               "tidal-energy amendment): no interval flagged; $n adjustment intervals"
     end
     level = max(a.threshold, a.sigma * a.scale)
     m = p = q = 0

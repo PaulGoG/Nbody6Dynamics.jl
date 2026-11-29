@@ -1188,23 +1188,43 @@ the time stamps fall back (a record earlier than the latest one before it) to a
 time at or after a restart start not yet used, the earlier records after that
 start are dropped; the latest such start is taken, and each start is used once
 (two restarts from the same dump, or a later restart from an earlier dump, each
-use their own). A record within a relative 10⁻⁹ of the start (the printed
-precision of the files) counts as written before it. Records with the same time
-and names as a later one are dropped as well. A re-run whose first record is
-not earlier than the last record of the interrupted segment cannot be told
-from it and is kept. The inference cannot tell which segment wrote a record:
-it fails when a restart wrote nothing before a later one from an earlier dump,
-or when the time stamps fall back within one segment. [`_restart_dedup`](@ref)
-uses it only for segments recorded without the sizes of the files.
+use their own). A record within a relative 10⁻⁹ of the start (a cushion wider
+than the printed precision of either file) counts as written before it: a segment
+recorded by an earlier version may hold a start time rounded in the name of its
+dump, which that cushion covers for names of nine decimals. Records
+with the same time and names as a later one are dropped as well. A re-run whose
+first record is not earlier than the last record of the interrupted segment
+cannot be told from it and is kept. The inference cannot tell which segment
+wrote a record: it fails when a restart wrote nothing before a later one from an
+earlier dump, or when the time stamps fall back within one segment.
+[`_restart_dedup`](@ref) uses it only for segments recorded without the sizes of
+the files.
 """
 function _span_restart_dedup(
     records::AbstractVector{T},
     restart_starts::AbstractVector{<:Real},
 )::Vector{T} where {T}
+    return _span_drop_identical(_span_restart_infer!(T[], records, restart_starts))
+end
+
+"""
+    _span_restart_infer!(kept, records, restart_starts) -> kept
+
+Append `records` to `kept` by the time-stamp inference of
+[`_span_restart_dedup`](@ref) for the restart starts `restart_starts`. `kept` may
+hold the records of earlier segments: a fall-back is also one against their
+latest time, and what a restart repeats is dropped from all of `kept`.
+"""
+function _span_restart_infer!(
+    kept::Vector{T},
+    records::AbstractVector{T},
+    restart_starts::AbstractVector{<:Real},
+)::Vector{T} where {T}
     starts = sort!(Float64[s for s in restart_starts if isfinite(s)])
+    isempty(starts) && return append!(kept, records)
     used = falses(length(starts))
-    kept = T[]
-    t_max = -Inf
+    latest() = maximum((Float64(q.time_nb) for q in kept if isfinite(q.time_nb)); init = -Inf)
+    t_max = latest()
     for r in records
         t = Float64(r.time_nb)
         if isfinite(t) && t < t_max
@@ -1214,19 +1234,20 @@ function _span_restart_dedup(
                 cut = starts[k] + 1e-9 * max(1.0, abs(starts[k]))
                 filter!(q -> !(isfinite(q.time_nb) && q.time_nb > cut), kept)
                 used[k] = true
-                t_max = -Inf
-                for q in kept
-                    isfinite(q.time_nb) && (t_max = max(t_max, Float64(q.time_nb)))
-                end
+                t_max = latest()
             end
         end
         push!(kept, r)
         isfinite(t) && (t_max = max(t_max, t))
     end
-    # Identical (time, names) records: keep the last occurrence
+    return kept
+end
+
+"""Records without those identical in time and names to a later one (the last occurrence stays)."""
+function _span_drop_identical(records::AbstractVector{T})::Vector{T} where {T}
     seen = Set{Tuple{Float64,Int,Int}}()
     out = T[]
-    for r in Iterators.reverse(kept)
+    for r in Iterators.reverse(records)
         id = (Float64(r.time_nb), _span_key(Int(r.name1), Int(r.name2))...)
         id in seen && continue
         push!(seen, id)
@@ -1249,7 +1270,7 @@ function _span_restart_starts(run_info::AbstractDict)::Vector{Float64}
     starts = Float64[]
     previous = nothing
     for seg in segments
-        seg isa AbstractDict || (previous = nothing; continue)
+        seg isa AbstractDict || continue      # not a segment record: passed over
         if previous !== nothing
             t = _rerun_start(previous, seg)
             t === nothing || push!(starts, t)
@@ -1307,6 +1328,27 @@ end
 const _APPENDED_RECORD_FILES = ("coll.13", "coal.24")
 
 """
+    _record_time_limit(file, t) -> Float64
+
+Largest time stamp that a record of `file` written at the time `t` or before it can
+carry. `coal.24` prints its times with eleven digits (`coal.f`, `1P,E17.10`): the
+limit is `t` as the engine prints it (to nearest, an exact tie to the even digit, as
+the `E` edit descriptor of gfortran rounds), and records of later times that print
+the same stamp cannot be told from it. `coll.13` prints the time list-directed, as
+the dump line does (`mix.f`, `mydump.F`): gfortran writes the seventeen digits that
+restore the value, so the limit is `t`. Four units of the last place are allowed
+for the reading of either. The limit is as exact as `t`: a restart time taken from
+the name of a dump ([`_dump_time_exact`](@ref) without a readable file, and the
+records 0.11.0 wrote for a dump without a stdout line) is rounded to the decimals
+of `DTADJ`, and the cut with it.
+"""
+function _record_time_limit(file::AbstractString, t::Real)::Float64
+    isfinite(t) || return Float64(t)
+    limit = file == "coal.24" ? parse(Float64, @sprintf("%.10E", t)) : Float64(t)
+    return limit + 4 * eps(limit)
+end
+
+"""
     _restart_dedup(records, positions, run_info, file, file_size) -> Vector
 
 The records of the appended event file `file` (`coll.13` or `coal.24`; fields
@@ -1315,13 +1357,15 @@ their lines in a file of `file_size` bytes), without the duplicates that restart
 append, from the `segments` of the run record `run_info`. A segment whose record
 holds the size of `file` at its launch (`record_offsets`, since 0.11.0) owns the
 records from that offset on. When it repeats an interval ([`_rerun_start`](@ref)),
-the records of the segments before it later than its start (beyond a relative 10⁻⁹,
-the printed precision of the files) are dropped: it writes them again. Segments
-recorded without the offsets share the group of the last segment before them that
-has one, inside which duplicates are inferred from the time stamps
-([`_span_restart_dedup`](@ref)). When the offsets do not fit the file (decreasing,
+the records of the segments before it whose stamp lies beyond that of its start
+([`_record_time_limit`](@ref), the printed precision of the file) are dropped: it
+writes them again. Segments recorded without the offsets share the group of the last segment
+before them that has one; what they repeat is inferred from the time stamps
+([`_span_restart_dedup`](@ref)) and dropped from their group and from the segments
+before it. When the offsets do not fit the file (decreasing,
 or beyond its size) the time stamps decide for the whole file, with a warning.
-Records with the same time and names as a later one are dropped as well.
+Records with the same time and names as a later one are dropped as well. An entry of
+`segments` that is not a table is passed over.
 """
 function _restart_dedup(
     records::AbstractVector{T},
@@ -1340,7 +1384,7 @@ function _restart_dedup(
     starts = [Float64[]]
     previous = nothing
     for seg in segments
-        seg isa AbstractDict || (previous = nothing; continue)
+        seg isa AbstractDict || continue
         if previous !== nothing
             t = _rerun_start(previous, seg)
             offsets = get(seg, "record_offsets", nothing)
@@ -1368,13 +1412,15 @@ function _restart_dedup(
     for g in eachindex(bounds)
         c = cuts[g]
         if c !== nothing
-            limit = c + 1e-9 * max(1.0, abs(c))
+            limit = _record_time_limit(file, c)
             filter!(q -> !(isfinite(q.time_nb) && q.time_nb > limit), kept)
         end
-        append!(kept, _span_restart_dedup(groups[g], starts[g]))
+        # The segments of the group recorded without an offset: by the time stamps,
+        # against everything kept so far
+        _span_restart_infer!(kept, groups[g], starts[g])
     end
     # Identical (time, names) records across the groups
-    return _span_restart_dedup(kept, Float64[])
+    return _span_drop_identical(kept)
 end
 
 """

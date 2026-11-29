@@ -4,6 +4,136 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [0.11.1] — unreleased
+
+Corrections from a second review of the changes of 0.11.0, most of them in the restart code. The results of a
+run that was never restarted change in one case: the control of a merger whose clusters differ in mean stellar
+mass, with intervals given in N-body units (below). The other entries that concern such a run are inputs the
+package failed on or did not check: a segment ended at the run-time limit, times from 10⁶ N-body units, a
+three-digit exponent in the ADJUST line, a configuration built in code. One call behaves otherwise than before:
+a run whose last segment was left `running` by another host is no longer continued with a warning (under
+Changed).
+
+### Added
+
+- `confirm_segment_ended(run_dir)` (exported; from the shell `julia scripts/run_resume.jl <run_dir>
+  --confirm-ended`) closes the record of a last segment left `running` by another host, on the caller's
+  statement that its engine has ended. It goes with the refusal under Changed.
+- The engine-gated tests read the restart inputs the package writes back with the Fortran compiler of the engine
+  build, and compare the package's lists of the engine's namelist variables with the engine source.
+
+### Changed
+
+- A record left `running` by another host (a compute node seen from a login node) cannot be checked from here.
+  It was taken as ended, and a continuation called while that engine still ran started a second engine in the
+  directory. `resume_run`, `restart_simulation` and `submit_restart` now refuse such a record and name its host
+  and Slurm job: a call that went ahead with a warning raises an `ArgumentError`. `confirm_segment_ended` closes
+  the record: it takes the end the stdout capture shows and keeps the statement as `end_confirmed`. Check first
+  that the processes of the record are gone from its host, or that its job has ended on a cluster whose
+  scheduler ends a job's processes with it (Slurm with `ProctrackType = proctrack/cgroup`). A chain whose job
+  was ended hard therefore needs this one call before it is continued from the login node; a segment that
+  stopped at its wall budget, or on the scheduler's signal within the grace period, closes its own record as
+  before. A process of the record that is found on this host counts as alive whatever host name the record
+  holds. `submit_restart` closes a record left open on the submitting host by an engine that has ended, which
+  its job could not check; a restart job that finds the last segment `running` all the same marks its request
+  `refused`, with the reason, instead of starting from it; the restart has to be requested again. `resume_sweep`
+  looks at the points it would continue before it starts a worker, and refuses the re-entry with the points
+  named when one is left `running` by a live engine or by another host. With a live engine the workers failed
+  one by one before, each with its reason in its own log.
+
+### Fixed
+
+- `restart_simulation` refuses a run whose last segment is still running, and closes a record left `running` by
+  a driver that died before it judges the join, as `resume_run` does. It did neither: called beside a live engine
+  it moved the tail of the running segment's output aside and started a second engine in the same directory, and
+  after a clean stop or end whose driver had died it moved the closing lines of the capture aside and recorded
+  the continuation as a re-run.
+- `restart_simulation` and `resume_run` check what can refuse the launch before they write anything: the
+  arguments, the engine binary, a cost budget that refuses and, for a restart, the dump. A call that failed on
+  one of these had already moved the output written after the dump aside, and the next call recorded no
+  `discarded` entry for it. `resume_run` also closed a record left `running` before its checks: refused while
+  the output directory was away, it recorded the segment as killed, and the next call took the clean stop of
+  that segment for an interruption. `submit_restart` checks the span and the option overrides before it writes
+  the job script, and removes its request again when the submission command could not be started; the request
+  stayed pending and refused every later one. After any other failure of the submission the scheduler may hold
+  the job, so the request stays, and the refusal of the next one says how to clear it.
+- A segment recorded as `running` counts as alive when only its engine is left (a launch script killed alone),
+  and when the run directory is named by another path than at the launch (a symbolic link): the paths on the
+  command line of the process are compared with links resolved. In both cases it was taken as ended, and a
+  continuation started a second engine beside the first. The command line is compared with the output directory
+  argument by argument, so a directory beside it whose name begins alike (`output_old`) is not taken for it.
+- The restart input is written from the original input as the engine reads it. The groups are those the
+  engine's READs find, one behind the other (`&INNBODY6`, `&ININPUT`, then `&INSSE`, `&INBSE`, `&INCOLL` as far as
+  they are reached); each is read completely and written as it stood, with only the values of `KSTART`, `TCRIT`,
+  `TCRTP0` and the overridden options replaced. The values were found by pattern, which a hand-written input
+  could defeat: `TCRIT` with a Fortran `D` exponent (`TCRIT=1.5D+02`) kept its exponent, so a restart for 3 time
+  units was written as `TCRIT=3.0D+02`; `kstart=1` in lower case was left as it was, which starts the run anew
+  in its directory instead of restarting it; an option override went to a commented `KZ` line, or to the wrong
+  option of a line with repeat counts; a stellar group the engine never read (out of its order) was read at the
+  restart. A group that holds anything else than plain entries of its own variables is now refused before
+  anything is written: a comment inside the group, a repeat count, a value left out, another exponent letter,
+  an unquoted word, `&END` in place of `/`, a name the group does not have. So are an entry to be replaced that
+  is not there once, an option that one `KZ` entry alone does not assign, and a span or a `tcrtp0` that is not
+  finite and positive. `tcrtp0` is written with all its digits; six were kept. The inputs the package writes and
+  ships are read, and their restart inputs are unchanged but for an option override, which now leaves the blanks
+  of its `KZ` line as they are, and for `tcrtp0` (`TCRTP0=900.0` where `TCRTP0=900` was written). The example
+  inputs of the engine are read as well. A run started from an input that is not gets a warning at its first
+  launch, with the reason, instead of learning it when it is to be continued. An option override may be
+  negative (`KZ(27) = -1`); it was refused.
+- The particle numbers and intervals that the engine limits and the cost estimate need are taken from the
+  `&ININPUT` group as the engine reads it: names in either case, and of an entry that stands twice the last.
+  They were searched by name in capitals through the whole file, so for an input with `n=` in lower case the
+  limits of the engine build went unchecked and no cost estimate was made, with which a refusing budget did not
+  apply. `requested_stellar_parameters` reads a `Level` in double quotes; it gave no parameters for it, and the
+  comparison with the engine's echo was skipped.
+- A restart that repeats an interval keeps the escapers of the dump's own adjustment in `esc.11`. The engine
+  removes them before it writes the dump, does not write them again, and stamps them with six significant digits.
+  Where that stamp is rounded up (adjustment times of more than six digits, such as `DTADJ = 0.125` beyond
+  t = 1000) the records went to `esc.11.tail` with the discarded interval; the cut is now taken at the dump time
+  as the engine prints it. Escapers of a later adjustment that print the same stamp (an adjustment within one
+  unit of the sixth digit after the dump) cannot be told from them and stay. In a run restarted that way before,
+  the lost records are the leading ones of `output/discarded/segment_<k>/esc.11.tail` whose time is the start
+  time of the next segment to six digits.
+- The stop dump of a segment that ended at the engine's run-time limit (`tcomp`) is recorded (`stop_dump`,
+  `t_end` of the segment). The engine prints no stop line there, and the record described a stop without a dump.
+  A record closed from the stdout capture (`reconciled`) holds its stop dump and that dump's time as well.
+- The `END RUN` line is read by field width (`read_energy_totals`, the restart join). From 10⁶ N-body time units
+  on its three time fields touch, and both raised an `ArgumentError`. The join compares the END RUN time with the
+  last checkpoint to the 10⁻⁸ time units of that field instead of a relative 10⁻⁷.
+- A segment record written by 0.3.0 or 0.4.0 (no `status`) whose `completed` flag is unset is no longer taken for
+  completed on the `END RUN` line of an earlier segment; its status is read from what follows that line.
+- Duplicate removal in `coll.13` and `coal.24` across records of different versions: a segment recorded without
+  the file sizes (by a version before 0.11.0) after one recorded with them now has what it repeats dropped from
+  the earlier segments too; the inference looked at its own group of records only. For a segment recorded
+  with the file sizes the cut at its restart time is taken at that time as each file prints it (`coal.24`:
+  eleven digits; `coll.13`: in full) instead of a relative 10⁻⁹ beyond it; where what a segment repeats is
+  inferred from the time stamps, the 10⁻⁹ stays. An entry of `segments` that is not a table no longer hides the
+  restart after it, and a file size recorded inside a line (an interrupted write) is reported in a warning.
+- A restart from a dump that has no line in the stdout capture takes the dump's time from the dump file. It took
+  the time in the file name, which the engine rounds to the decimals of `DTADJ`: for a stop dump between two
+  adjustments that moved the cut of the series files and of the duplicate removal by up to half that unit.
+  Between two such dumps whose names carry the same rounded time, the times the files hold decide which is later.
+  A segment that 0.11.0 recorded for such a dump keeps the rounded time, and the duplicate removal cuts there.
+- The first segment records the sizes of `coll.13` and `coal.24` as zero. It recorded the sizes of files left in
+  the output directory, which the engine deletes at a fresh start.
+- The control of a merger whose clusters differ in mean stellar mass (possible since 0.11.0, with a total stated in
+  cluster 1 or equal masses) has its N-body intervals (`tcrit`, `dtadj`, `deltat`, `dtplot`) scaled with the
+  clusters weighted by their expected masses. The estimate of the merger's length unit weighted them by their
+  star counts, which made the factor several times too large there (22.9 where the generator's own time units
+  give 2.7, for 800 M☉ of equal masses beside 100 Kroupa stars; 3.5 now). Clusters of one mean stellar mass and
+  intervals given in Myr are unchanged.
+- `generate_merger_ic` validates the static black hole (`mbh`) of a configuration built in code as the loader
+  does, and refuses an IMBH in the member template of a cluster complex. It wrote the first unchecked into the
+  engine input and dropped the second without a word.
+- The ADJUST reader accepts a last field with a three-digit exponent, which Fortran prints without its letter
+  (`-7.678-157`). The guard against lines cut inside a number took such a field for a cut one: the value became
+  `NaN`, and a line ending in a total energy of that form was skipped.
+- The documentation stated in several places (the pages on multi-cluster mergers, the input files and the
+  showcase, four docstrings) that the engine leaves the energy of a linearised tidal field out of its energy
+  check, and in one that the generator refuses a tidal configuration with `qe < 0.01`. The first holds for an
+  engine built without the `tidal-energy-total` amendment only, and the generator warns; the passages say so now,
+  and so does the summary line of the energy-event analysis.
+
 ## [0.11.0] — 2026-11-26
 
 Corrections from an audit of the pipeline, the readers and the generator against the code and the documentation.
@@ -60,8 +190,7 @@ or continued with `submit_restart`.
   last record and could drop real records when a restart wrote nothing before one from an earlier dump, or when
   the time stamps of one segment fell back. Segments recorded before keep that inference, with a segment started
   on the stop dump of its predecessor (or at the end of a completed one) taken for no re-run, each restart start
-  used once, and a record printed at the restart time kept. None of the 63 `coll.13`/`coal.24` files of the
-  existing runs has a time stamp out of order.
+  used once, and a record printed at the restart time kept.
 - A restart from a checkpoint written before the end of a run that stopped or ended without a dump of its own
   (`KZ(1) = 0`) moves aside the stdout and series records written after that checkpoint, as for a killed segment.
   Such a join was taken for a clean one because the checkpoint was the last dump of the capture, and the interval
@@ -84,11 +213,11 @@ or continued with `submit_restart`.
   clusters stated different total masses or different mass functions. It refuses a `density_ratio` the loader
   refuses (not positive, beside `rbar`, in cluster 1), which it ignored.
 - The control has the merger's expected total mass, which the scaling of its N-body time intervals assumes: a
-  total stated in cluster 1 (`mass_total`, `imf.target_mass`) or the particle mass of equal masses becomes the sum
-  of the clusters' expected masses, also when the other clusters state none (before, every cluster had to state
-  one, or the control was refused). A control of cluster 1's mass function without a stated total is refused when
-  the clusters' mean stellar masses differ; it was written with cluster 1's mean mass for all the stars, a total
-  mass off by the ratio of the means.
+  total stated in cluster 1 (`mass_total`, `imf.target_mass`) becomes the sum of the clusters' expected masses and
+  the particle mass of equal masses the mean stellar mass of the merger (that sum over the number of stars), also
+  when the other clusters state none (before, every cluster had to state one, or the control was refused). A
+  control of cluster 1's mass function without a stated total is refused when the clusters' mean stellar masses
+  differ; it was written with cluster 1's mean mass for all the stars, a total mass off by the ratio of the means.
 - `merger_ic.toml` records the IMBH specification in the table of its cluster, and `load_merger_ic_result` reads
   it back, also for a cluster with explicit masses; the record held only the realised IMBH bodies before. The
   bounds of the specification are checked with those of the cluster, so `generate_merger_ic` refuses an

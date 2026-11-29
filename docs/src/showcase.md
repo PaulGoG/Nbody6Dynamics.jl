@@ -24,7 +24,7 @@ pipeline TOMLs use the AVX engine built under `backend/Nbody6PPGPU-beijing`
 |---|---|---|---|---|---|
 | `equal` | 2 × 4000, King `W0 = 6`, `r_h = 1` pc, Kroupa 0.1–50 M☉ | apocentre 6 pc, `e = 0.9` | 20 Myr | 0.01 | an equal pair that falls together and coalesces within the run; the remnant sheds a halo of loosely bound stars |
 | `binary` | 4000 (`W0 = 6`, 1 pc) + 1000 (`W0 = 5`, 0.7 pc), `q ≈ 0.25`, 20 % primordial binaries in both | apocentre 5 pc, `e = 0.7` | 15 Myr | 0.01 | the binary suite (pair counts with the hard/soft split, `a`–`e` diagrams, period distributions) on an unequal pair |
-| `tidal` | 2 × 2500 as `equal` | apocentre 6 pc, `e = 0.9`, point-mass galaxy of 10¹¹ M☉ at 8.5 kpc (`KZ(14) = 2`) | 20 Myr | 0.05 | the same encounter inside an external field: escapers removed on the distance criterion, and an engine energy check that measures the tidal work rather than the integration error |
+| `tidal` | 2 × 2500 as `equal` | apocentre 6 pc, `e = 0.9`, point-mass galaxy of 10¹¹ M☉ at 8.5 kpc (`KZ(14) = 2`) | 20 Myr | 0.05 | the same encounter inside an external field: escapers removed on the distance criterion, and the potential energy of the field in the engine's total (`ETIDE`), so that its energy check measures the error of the Jacobi integral |
 | `sweep` | 2 × 500, King `W0 = 6`, `r_h = 1` pc | apocentre 5 pc, `e ∈ {0.5, 0.9}`, seeds 2, 3, 4, with an isolated control per point | 20 Myr | 0.01 | a twelve-point grid: comparison figures on common axes, seed ensembles with 68/95 % bands, and each merger against its control |
 | `flagship` | 3 × 25 000, King `W0 = 6`, `r_h = 2` pc, Kroupa 0.08–100 M☉ | equilateral triangle of side 10 pc, each cluster on a sub-virial rotating orbit about the common centre (1.80 km/s tangential: virial ratio 0.33 of the three point masses after the Roche truncation), explicit placement | 50 Myr | 0.01 | the triple merger of the README: a first close configuration at 6 Myr, a rebound to 7 pc, coalescence of all three at 14 Myr, the remnant to 50 Myr |
 
@@ -56,7 +56,7 @@ at these sizes.
 |---|---|---|---|---|
 | `equal` | `merger_showcase_equal_20261102_165008_d8ff` | 6894 | 176 s | +4.4×10⁻⁴ |
 | `binary` | `merger_showcase_binary_20261102_165418_b7bf` | 4212, 703 primordial pairs | 212 s | +5.8×10⁻³ |
-| `tidal` | `merger_showcase_tidal_20261102_165852_4a2d` | 4301 | 88 s | +4.2×10⁻³ (`ETIDE` −3.3×10⁻³, the tidal work) |
+| `tidal` | `merger_showcase_tidal_20261102_165852_4a2d` | 4301 | 88 s | +4.2×10⁻³ (`ETIDE` −3.3×10⁻³, the tidal potential energy at the end) |
 | `sweep` | `sweep_showcase_20261102_170236` | 737–802 per merger, 995–999 per control | 106–128 s per point, four at a time; all twelve finished | last interval within ±3×10⁻⁶ for the mergers and ±1.4×10⁻⁵ for the controls |
 | `flagship` | `merger_showcase_flagship_20261102_170948_a01b` | 58 221 | 3326 s (55 min; AVX build, eight threads) | +2.9×10⁻³ |
 

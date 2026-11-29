@@ -58,6 +58,82 @@ function _dump_counts(path::AbstractString)
 end
 
 """
+    _dump_ttot(path) -> Float64
+
+Time `TTOT` [NB] the COMMON dump at `path` was written at, read from the file: the
+`REAL*8` word 158 of `/PARAMS/` in its second record (`mydump.F`: `NTOT`, `NPAIRS`,
+`NTTOT`, the 85 integers of `/NAMES/` and the 168 four-byte words of `/COUNTS/`
+precede that block). It is the value of the dump's stdout line, where the file name
+holds it rounded to the decimals of `DTADJ` (`string_left.f`). `NaN` when the file
+is absent or too short, when its second record does not have the length that
+follows from the array sizes of its first ([`_dump_record2_bytes`](@ref); a dump with
+another COMMON layout), and when the value does not round to the time of the name.
+"""
+function _dump_ttot(path::AbstractString)::Float64
+    isfile(path) || return NaN
+    m = match(r"^comm\.[12]_[0-9]*\.?([0-9]*)$", basename(path))
+    t_name = _dump_time(basename(path))
+    (m === nothing || isnan(t_name)) && return NaN
+    words = 3 + 85 + 168                          # 4-byte words before /PARAMS/
+    payload = 4 * words + 8 * 158                 # record 2 up to and including TTOT
+    t = open(path) do io
+        filesize(path) ≥ 4 + 40 + 4 + 4 + payload || return NaN
+        read(io, Int32) == 40 || return NaN
+        sizes = [Int(read(io, Int32)) for _ in 1:10]
+        skip(io, 4)
+        record2 = read(io, Int32)
+        (record2 == _dump_record2_bytes(sizes) && record2 ≥ payload) || return NaN
+        skip(io, payload - 8)
+        return read(io, Float64)
+    end
+    # The time of the name is itself rounded to a Float64, hence the last term
+    half_unit = 0.5 * exp10(-length(something(m.captures[1])))
+    return (isfinite(t) && abs(t - t_name) ≤ half_unit * (1 + 1.0e-9) + eps(t_name)) ? t : NaN
+end
+
+"""
+    _dump_record2_bytes(sizes) -> Int
+
+Length in bytes of the second record of a COMMON dump whose first record holds the
+array sizes `sizes` (`mydump.F`: `NMAX`, `KMAX`, `LMAX`, `MMAX`, `MLD`, `MLR`, `MLV`,
+`MCL`, `NCMAX`, `NTMAX`): `NTOT`, `NPAIRS`, `NTTOT` and the blocks of `NA` to `NS`
+four-byte words (`NA = 85`, `NB = 168`, `NC = 530`, `ND = 381 + MLR + MLD + MLV`,
+`NE = 24`, `NG = 132`, `NL = 99`, `NM = 60`, `NO = 20 MCL + 16`, `NP = 32 NTMAX`,
+`NQ = 31 MMAX`, `NS = 44 MMAX`).
+"""
+function _dump_record2_bytes(sizes::AbstractVector{<:Integer})::Int
+    length(sizes) == 10 || throw(ArgumentError("ten array sizes expected; got $(length(sizes))"))
+    mmax, mld, mlr, mlv, mcl, ntmax = sizes[4], sizes[5], sizes[6], sizes[7], sizes[8], sizes[10]
+    words =
+        3 +
+        85 +
+        168 +
+        530 +
+        (381 + mlr + mld + mlv) +
+        24 +
+        132 +
+        99 +
+        60 +
+        (20 * mcl + 16) +
+        32 * ntmax +
+        31 * mmax +
+        44 * mmax
+    return 4 * words
+end
+
+"""
+    _dump_time_exact(out_dir, name) -> Float64
+
+Time [NB] of the dump `name` in `out_dir` when it has no stdout line: the one the
+file holds ([`_dump_ttot`](@ref)), else the rounded one of its name
+([`_dump_time`](@ref)).
+"""
+function _dump_time_exact(out_dir::AbstractString, name::AbstractString)::Float64
+    t = _dump_ttot(joinpath(out_dir, name))
+    return isnan(t) ? _dump_time(name) : t
+end
+
+"""
     _restartable(path) -> Bool
 
 Whether the dump at `path` can start a restart: complete
@@ -86,8 +162,9 @@ once, at its last marker, because a dump rewritten later holds what that
 last marker wrote. A complete dump passed over for an active subsystem is
 named in a warning. When no reported dump qualifies, the latest dump file by
 name ([`_latest_dump`](@ref)) is taken if restartable, with `line_end = -1`:
-such a dump has no stdout line, its time is the rounded one of its name, and
-the stdout capture cannot be cut at it. A dump reported after a
+such a dump has no stdout line, its time is read from the file
+([`_dump_time_exact`](@ref)), and the stdout capture cannot be cut at it. A dump
+reported after a
 `CALCULATIONS HALTED` line ([`_halt_position`](@ref)) is never taken: it
 holds the state that failed the energy check. `nothing` when no restartable
 dump exists.
@@ -116,7 +193,7 @@ function _resume_dump(
     end
     name = _latest_dump(out_dir)
     if name !== nothing && !(name in halted) && _restartable(joinpath(out_dir, name))
-        return (file = name, time_nb = _dump_time(name), line_end = -1)
+        return (file = name, time_nb = _dump_time_exact(out_dir, name), line_end = -1)
     end
     return nothing
 end
@@ -167,16 +244,35 @@ function _marker_block_end(stdout_path::AbstractString, marker::_DumpMarker)::In
 end
 
 """
-    _series_cut_offset(path, t_max) -> Union{Nothing,Int}
+    _series_cut_offset(path, t_max; sigdigits = nothing) -> Union{Nothing,Int}
 
 Byte offset of the first record line of a series file whose time (first
-column) exceeds `t_max` by more than a relative tolerance of 1e-9; lines
+column) exceeds `t_max` by more than 10⁻⁹ max(1, |`t_max`|); lines
 that are empty or whose first token is not a number are headers and are
 skipped. `nothing` when no record lies beyond `t_max` or the file is absent.
+
+`sigdigits` is the number of significant digits the file prints its times
+with, when that is fewer than the tolerance resolves (`esc.11`: six). The cut
+is then taken at `t_max` as the engine prints it with that many digits (to
+nearest, an exact tie to the even digit, as the `E` edit descriptor of
+gfortran rounds): a record written at `t_max` stays whichever way its stamp
+was rounded, and so does every record written before it. Records of later
+times that print the same stamp cannot be told from it and stay as well. The
+stamp is compared to four units of its last place, not to the tolerance above.
 """
-function _series_cut_offset(path::AbstractString, t_max::Real)::Union{Nothing,Int}
+function _series_cut_offset(
+    path::AbstractString,
+    t_max::Real;
+    sigdigits::Union{Nothing,Integer} = nothing,
+)::Union{Nothing,Int}
     isfile(path) || return nothing
-    t_cut = Float64(t_max) + 1.0e-9 * max(1.0, abs(Float64(t_max)))
+    t = Float64(t_max)
+    t_cut = if sigdigits !== nothing && isfinite(t)
+        stamp = parse(Float64, @sprintf("%.*E", sigdigits - 1, t))
+        stamp + 4 * eps(stamp)
+    else
+        t + 1.0e-9 * max(1.0, abs(t))
+    end
     return open(path) do io
         while !eof(io)
             pos = position(io)
@@ -317,13 +413,20 @@ function _discard_after(
         end
     end
 
-    # Series files, cut by time; T* is read before global.30 is cut
+    # Series files, cut by time; T* is read before global.30 is cut. The escapers of
+    # the dump's own adjustment are removed before the dump and not written again;
+    # esc.11 stamps them with six digits (escape.F, 1P,E13.5), the others with 17.
+    # Escapers of a later adjustment that print the stamp of the dump time stay.
     t_unit = _time_unit_myr(out_dir)
-    for (name, factor) in
-        (("lagr.7", 1.0), ("global.30", 1.0), ("esc.11", 1.0), ("event.35", t_unit))
+    for (name, factor, sigdigits) in (
+        ("lagr.7", 1.0, nothing),
+        ("global.30", 1.0, nothing),
+        ("esc.11", 1.0, 6),
+        ("event.35", t_unit, nothing),
+    )
         path = joinpath(out_dir, name)
         (isfile(path) && !isnan(factor)) || continue
-        off = _series_cut_offset(path, t_d * factor)
+        off = _series_cut_offset(path, t_d * factor; sigdigits = sigdigits)
         off === nothing && continue
         _move_tail(path, off, joinpath(dest_dir, name * ".tail"))
         push!(moved, name * ".tail")
@@ -370,9 +473,11 @@ engine prints that line only after the dump that terminates the run, at a stop
 request and at its run-time limit alike, and prints neither with `KZ(1) = 0`
 (`intgrt.F`). For `"completed"`, the dump follows the last `END RUN` line
 ([`_END_RUN`](@ref); the END RUN dump with `KZ(1) > 0`), or it precedes that line at
-the `TTOT` the line reports (the checkpoint of the final adjustment with
-`KZ(1) = 0`, `adjust.F`). A checkpoint before the end of a run that stopped or ended
-without a dump of its own, or a dump of an earlier segment, is not.
+the `TTOT` the line reports, to the 10⁻⁸ time units of its `F16.8` field (the
+checkpoint of the final adjustment with `KZ(1) = 0`, `adjust.F`). An `END RUN` line
+whose time cannot be read gives no clean join in the second case. A checkpoint
+before the end of a run that stopped or ended without a dump of its own, or a dump
+of an earlier segment, is not.
 """
 function _ended_on_dump(
     stdout_path::AbstractString,
@@ -393,8 +498,7 @@ function _ended_on_dump(
             line = readline(io)
             if occursin(_END_RUN, line)
                 terminal = Int(position(io))
-                m = match(r"TOFF/TIME/TTOT=\s*\S+\s+\S+\s+(\S+)", line)
-                ttot = m === nothing ? NaN : _parse_fortran_float(something(m.captures[1]))
+                ttot = _end_run_ttot(line)
             elseif position(io) > marker.line_end && occursin("COMMON SAVED AT", line)
                 saved_after = true
             end
@@ -403,27 +507,22 @@ function _ended_on_dump(
     last_status == "stopped" && return saved_after
     terminal ≥ 0 || return false
     terminal < marker.line_end && return true
-    return isfinite(ttot) && abs(marker.time_nb - ttot) ≤ 1.0e-7 * max(1.0, abs(ttot))
+    # F16.8 against the full precision of the dump line: 5×10⁻⁹ at most, at any time
+    return isfinite(ttot) && abs(marker.time_nb - ttot) ≤ 1.0e-8
 end
 
 """
     _tcrit_of(inp_path) -> Float64
 
-End time `TCRIT` of an engine input file: the first `TCRIT=` entry outside
-comment lines (first non-blank character `!`), Fortran `D` exponents
-accepted. Raises an error when the file has no such entry.
+End time `TCRIT` of an engine input file, read as the restart input reads it: the
+`TCRIT` entry of the `&ININPUT` group the engine finds below `&INNBODY6`, there once
+([`_restart_blocks`](@ref), [`_scalar_token`](@ref)); an error otherwise, as for a
+group the package does not read to its end.
 """
 function _tcrit_of(inp_path::AbstractString)::Float64
-    tcrit = open(inp_path) do io
-        for line in eachline(io)
-            startswith(lstrip(line), '!') && continue
-            m = match(r"\bTCRIT\s*=\s*([0-9.eEdD+-]+)", line)
-            m === nothing || return _parse_fortran_float(something(m.captures[1]))
-        end
-        return nothing
-    end
-    tcrit === nothing && error("no TCRIT entry in $inp_path")
-    return tcrit
+    input = _restart_blocks(read(inp_path, String), inp_path)[2]
+    token = _scalar_token(input, "TCRIT", "the &ININPUT block of $inp_path")
+    return _parse_fortran_float(SubString(input.text, first(token), last(token)))
 end
 
 """
@@ -467,26 +566,100 @@ function _reopen_pipeline(run_dir::AbstractString)::Bool
 end
 
 """
-    _segment_alive(segment, out_dir) -> Bool
+    _segment_liveness(segment, out_dir) -> Symbol
 
-Whether the engine of the segment record `segment` is still running on this
-host: its `pid` exists and the command line of that process names `out_dir`,
-from which the engine binary is launched. A record from another host cannot
-be checked and counts as not alive, as does a process that ends while its
-command line is read.
+Whether the engine of the segment record `segment` is still running: `:alive`,
+`:ended`, or `:unknown` when that cannot be checked from here. The launch script
+(`pid`) and the engine (`engine_pid`, which outlives a script that was killed
+alone) are looked up on this host: when one of them exists and belongs to `out_dir`
+([`_process_names`](@ref)) the segment is alive, whatever host the record names (a
+host is recorded by its name, which can change; a process that names the output
+directory is the run's). Without such a process the segment has ended when the
+record is of this host. A record of another host is `:unknown`: its processes
+cannot be seen from here, and no scheduler is asked. The callers refuse such a
+record ([`_refuse_running_segment`](@ref)) until [`confirm_segment_ended`](@ref)
+has closed it.
 """
-function _segment_alive(segment::AbstractDict, out_dir::AbstractString)::Bool
-    get(segment, "host", "") == gethostname() || return false
-    pid = get(segment, "pid", 0)
+function _segment_liveness(segment::AbstractDict, out_dir::AbstractString)::Symbol
+    any(k -> _process_names(get(segment, k, 0), out_dir), ("pid", "engine_pid")) && return :alive
+    return get(segment, "host", "") == gethostname() ? :ended : :unknown
+end
+
+"""
+    _recorded_place(segment) -> String
+
+Where the segment record `segment` says its engine runs: the host, and its Slurm
+job when the record holds one.
+"""
+function _recorded_place(segment::AbstractDict)::String
+    job = string(get(segment, "slurm_job_id", ""))
+    host = string(get(segment, "host", ""))
+    return (isempty(host) ? "an unknown host" : host) * (isempty(job) ? "" : " (Slurm job $job)")
+end
+
+"""
+    _process_names(pid, dir) -> Bool
+
+Whether a process `pid` exists on this host whose command line names the directory
+`dir`: an argument that is `dir` or a path below it as it stands
+([`_names_literally`](@ref)), or one that is a path into it once symbolic links are
+resolved on both sides ([`_names_resolved`](@ref)). The launch script and the engine
+are started by their absolute paths in the output directory, so a run directory
+reached through a link, at the launch or here, is the same directory. `false` for a
+`pid` that is not a positive integer and for a process that ends while its command
+line is read.
+"""
+function _process_names(pid, dir::AbstractString)::Bool
     (pid isa Integer && pid > 0) || return false
     cmdline_path = "/proc/$(pid)/cmdline"
     isfile(cmdline_path) || return false
     return try
-        occursin(abspath(out_dir), read(cmdline_path, String))
+        cmdline = read(cmdline_path, String)
+        _names_literally(cmdline, dir) || _names_resolved(cmdline, dir)
     catch e
         e isa Union{SystemError,Base.IOError} || rethrow()
         false
     end
+end
+
+"""
+    _names_literally(cmdline, dir) -> Bool
+
+Whether an argument of the command line `cmdline` (arguments separated by NUL) is
+the absolute path of `dir` or a path below it, compared as text. A directory beside
+`dir` whose name begins with the name of `dir` (`output_old` beside `output`) is
+another directory.
+"""
+function _names_literally(cmdline::AbstractString, dir::AbstractString)::Bool
+    target = rstrip(abspath(dir), '/')
+    isempty(target) && return false
+    return any(split(cmdline, '\0'; keepempty = false)) do argument
+        argument == target || startswith(argument, target * "/")
+    end
+end
+
+"""
+    _names_resolved(cmdline, dir) -> Bool
+
+Whether an argument of the command line `cmdline` (arguments separated by NUL, as
+`/proc/<pid>/cmdline` holds them) is an absolute path that exists and lies in the
+directory `dir`, with symbolic links resolved in both. The argument counts by the
+directory that holds it as well, so an engine copy in `dir` that is itself a link
+to a file elsewhere is still a file of `dir`.
+"""
+function _names_resolved(cmdline::AbstractString, dir::AbstractString)::Bool
+    ispath(dir) || return false
+    target = realpath(dir)
+    within(path) = path == target || startswith(path, target * "/")
+    for argument in split(cmdline, '\0'; keepempty = false)
+        (isabspath(argument) && ispath(argument)) || continue
+        within(realpath(argument)) && return true
+        parent, name = dirname(argument), basename(argument)
+        # a name in that directory, not the way out of it (`dir/.` is `dir` and counted above)
+        (isempty(name) || name == "..") && continue
+        (ispath(parent) && within(joinpath(realpath(parent), name))) && return true
+    end
+    return false
 end
 
 """
@@ -496,17 +669,295 @@ Status of the segment record `segment`: its `status` entry when present and
 not empty. A record written before that entry existed gives `completed` when
 its `completed` flag is set, and otherwise the status
 [`_segment_status`](@ref) reads from the stdout capture `stdout_path`, from
-the record's `stdout_offset` on and with its `exit_status`.
+the record's `stdout_offset` on and with its `exit_status`. Such a record
+holds no offset, so the capture is read from its start: with the flag unset an
+`END RUN` found there belongs to an earlier segment, and the status is read
+from what follows the last such line (`killed` when nothing tells otherwise).
 """
 function _last_status(segment::AbstractDict, stdout_path::AbstractString)::String
     status = get(segment, "status", "")
     isempty(status) || return String(status)
-    get(segment, "completed", false) === true && return "completed"
+    completed = get(segment, "completed", nothing)
+    completed === true && return "completed"
+    offset = Int(get(segment, "stdout_offset", 0))
+    exit_status = get(segment, "exit_status", nothing)
+    status = _segment_status(stdout_path; offset = offset, exit_status = exit_status)
+    (status == "completed" && completed === false) || return status
     return _segment_status(
         stdout_path;
-        offset = Int(get(segment, "stdout_offset", 0)),
-        exit_status = get(segment, "exit_status", nothing),
+        offset = _after_last_end_run(stdout_path; offset = offset),
+        exit_status = exit_status,
     )
+end
+
+"""
+    _after_last_end_run(stdout_path; offset = 0) -> Int
+
+Byte position behind the last `END RUN` ([`_END_RUN`](@ref)) in the part of the
+stdout capture that [`_stdout_tail`](@ref) reads from `offset` on, the last `window`
+bytes at most; `offset` when that part holds none or the file is absent.
+"""
+function _after_last_end_run(
+    stdout_path::AbstractString;
+    offset::Integer = 0,
+    window::Integer = 65536,
+)::Int
+    isfile(stdout_path) || return Int(offset)
+    return open(stdout_path) do io
+        start = max(Int(offset), filesize(io) - window, 0)
+        seek(io, start)
+        tail = read(io, String)
+        found = nothing
+        for m in eachmatch(_END_RUN, tail)
+            found = m
+        end
+        found === nothing ? Int(offset) : start + found.offset - 1 + ncodeunits(found.match)
+    end
+end
+
+"""
+    _segment_end(stdout_path, segment) -> NamedTuple
+
+What the stdout capture shows of the end of the segment record `segment`, as a
+driver that witnessed it records it: the `status` [`_segment_status`](@ref) reads
+from the segment's part of the capture, its stop dump (`stop_dump`, empty without
+one) and its end time `t_end` (of that dump for a stop, else of the last `ADJUST:`
+line; `NaN` when the capture shows neither). Nothing is written.
+"""
+function _segment_end(
+    stdout_path::AbstractString,
+    segment::AbstractDict,
+)::@NamedTuple{status::String, t_end::Float64, stop_dump::String}
+    offset = Int(get(segment, "stdout_offset", 0))
+    status = _segment_status(stdout_path; offset = offset)
+    stop_dump = _stop_dump(stdout_path; offset = offset)
+    t_end = if status == "stopped" && !isempty(stop_dump)
+        last(_dump_markers(stdout_path; offset = offset)).time_nb
+    else
+        _last_adjust_time(stdout_path; offset = offset)
+    end
+    return (status = status, t_end = t_end, stop_dump = stop_dump)
+end
+
+"""
+    _close_open_segment(run_dir, segment, segment_end; end_confirmed = "") -> String
+
+Close the segment record `segment`, left `running`, with the end `segment_end`
+([`_segment_end`](@ref)) and `reconciled = true`; returns the status. A record that
+is closed on the caller's statement ([`confirm_segment_ended`](@ref)) keeps that
+statement as `end_confirmed`.
+"""
+function _close_open_segment(
+    run_dir::AbstractString,
+    segment::AbstractDict,
+    segment_end::NamedTuple;
+    end_confirmed::AbstractString = "",
+)::String
+    index = Int(segment["index"])
+    fields = Dict{String,Any}("reconciled" => true, "stop_dump" => segment_end.stop_dump)
+    isempty(end_confirmed) || (fields["end_confirmed"] = String(end_confirmed))
+    _close_segment(
+        run_dir,
+        index;
+        status = segment_end.status,
+        t_end = isnan(segment_end.t_end) ? nothing : segment_end.t_end,
+        fields = fields,
+    )
+    @info "Segment $index was left open; closed as $(segment_end.status) from the stdout capture"
+    return segment_end.status
+end
+
+"""
+    _settle_last_segment(run_dir, out_dir, stdout_path, segment; caller) -> String
+
+Status of the last segment record `segment` of the run in `run_dir`
+([`_last_status`](@ref)), with a record left `running` settled first: an
+`ArgumentError` named after `caller` unless its engine is known to have ended
+([`_refuse_running_segment`](@ref)), and otherwise the record is closed with what
+the stdout capture shows of its end ([`_segment_end`](@ref),
+[`_close_open_segment`](@ref)). A continuation must not start beside a running
+engine, nor judge the join on a status nobody recorded.
+"""
+function _settle_last_segment(
+    run_dir::AbstractString,
+    out_dir::AbstractString,
+    stdout_path::AbstractString,
+    segment::AbstractDict;
+    caller::AbstractString,
+)::String
+    status = _last_status(segment, stdout_path)
+    status == "running" || return status
+    _refuse_running_segment(run_dir, out_dir, segment; caller = caller)
+    return _close_open_segment(run_dir, segment, _segment_end(stdout_path, segment))
+end
+
+"""
+    _refuse_running_segment(run_dir, out_dir, segment; caller)
+
+An `ArgumentError` named after `caller` unless the engine of the segment record
+`segment`, left `running`, is known to have ended ([`_segment_liveness`](@ref)):
+while it is alive on this host, and for a record of another host, whose engine
+cannot be looked up from here. The second error names the host, its Slurm job and
+[`confirm_segment_ended`](@ref), which closes such a record on the caller's
+statement. Nothing is written.
+"""
+function _refuse_running_segment(
+    run_dir::AbstractString,
+    out_dir::AbstractString,
+    segment::AbstractDict;
+    caller::AbstractString,
+)
+    liveness = _segment_liveness(segment, out_dir)
+    index = get(segment, "index", "?")
+    liveness === :alive && throw(
+        ArgumentError(
+            "$caller: segment $index of $(basename(run_dir)) is still running (pid " *
+            "$(get(segment, "pid", "unknown")) on $(get(segment, "host", "")))",
+        ),
+    )
+    liveness === :unknown && throw(
+        ArgumentError(
+            "$caller: segment $index of $(basename(run_dir)) is recorded as running on " *
+            "$(_recorded_place(segment)), which cannot be checked from $(gethostname()); a " *
+            "continuation beside a running engine would corrupt the run. Once that engine " *
+            "has ended, confirm_segment_ended(\"$run_dir\") closes the record",
+        ),
+    )
+    return nothing
+end
+
+"""
+    _unsettled_segment(run_dir) -> String
+
+Why the run in `run_dir` cannot be continued at present, as far as its last segment
+record tells: empty unless that record is left `running` with an engine that is
+alive on this host or cannot be looked up from here ([`_segment_liveness`](@ref)).
+For a caller that continues several runs and has to know before it starts any
+([`resume_sweep`](@ref)); nothing is written.
+"""
+function _unsettled_segment(run_dir::AbstractString)::String
+    info_path = joinpath(run_dir, "RUN_INFO.toml")
+    isfile(info_path) || return ""
+    segments = get(TOML.parsefile(info_path), "segments", Any[])
+    isempty(segments) && return ""
+    last = segments[end]
+    get(last, "status", "") == "running" || return ""
+    liveness = _segment_liveness(last, joinpath(run_dir, "output"))
+    index = get(last, "index", "?")
+    liveness === :alive &&
+        return "segment $index is still running (pid $(get(last, "pid", "unknown")) on " *
+               "$(get(last, "host", "")))"
+    liveness === :unknown &&
+        return "segment $index is recorded as running on $(_recorded_place(last))"
+    return ""
+end
+
+"""
+    confirm_segment_ended(run_dir) -> String
+
+State that the engine of the last segment of the run in `run_dir` has ended, and
+close its record with what the stdout capture shows of its end; returns the status
+the record has then (`completed`, `stopped`, `killed`, …).
+
+A segment whose driver was killed with its record still `running` is settled by
+[`resume_run`](@ref), [`restart_simulation`](@ref) and [`submit_restart`](@ref)
+themselves on the host that ran it, where the processes of the record can be looked
+up. From any other host (a login node, for a segment that ran on a compute node)
+they refuse the record, since an engine that is still running there cannot be told
+from one that was killed. Calling this function is the statement that it has ended.
+A continuation started while that engine still runs puts two engines into one
+output directory, so check first: on the host of the record, that the processes
+`pid` and `engine_pid` of the record are gone; or with the scheduler, that the job
+the record names (`slurm_job_id`) has ended, where the scheduler ends the processes
+of a job with it. Slurm does with `ProctrackType = proctrack/cgroup`
+(`scontrol show config`); under `proctrack/pgid` and `proctrack/linuxproc` it can
+miss a process that left its process group, as the engine does, which runs in a
+session of its own.
+
+A record closed on that statement keeps it as `end_confirmed` (date and the host of
+the call), with `reconciled = true`. Where the processes of the record can be
+looked up, they are: an engine that is alive on this host is refused with an
+`ArgumentError`, and a record of this host whose engine has ended is closed
+without a statement. A last segment that is not recorded as `running` is left as
+it is. For the points of a
+sweep ([`resume_sweep`](@ref) refuses a re-entry over such records) the call is
+made for each point's run directory, `<sweep_dir>/<point id>/run`.
+
+# Example
+```julia
+# job 4711 was ended at its time limit; its node holds no process of the record
+confirm_segment_ended("runs/merger_demo_20261104_120000_ab12")
+submit_restart("runs/merger_demo_20261104_120000_ab12")
+```
+"""
+function confirm_segment_ended(run_dir::AbstractString)::String
+    run_dir = abspath(run_dir)
+    out_dir = joinpath(run_dir, "output")
+    info_path = joinpath(run_dir, "RUN_INFO.toml")
+    isfile(info_path) || throw(
+        ArgumentError("confirm_segment_ended: $info_path not found; the run has no segment record"),
+    )
+    segments = get(TOML.parsefile(info_path), "segments", Any[])
+    isempty(segments) && throw(ArgumentError("confirm_segment_ended: $info_path lists no segment"))
+    cfg = load_config(joinpath(run_dir, "config.toml"))
+    stdout_path = joinpath(out_dir, cfg.postprocess.stdout_file)
+    last = segments[end]
+    index = get(last, "index", "?")
+    status = _last_status(last, stdout_path)
+    if status != "running"
+        @info "Segment $index of $(basename(run_dir)) is recorded as $status; nothing to confirm"
+        return status
+    end
+    liveness = _segment_liveness(last, out_dir)
+    liveness === :alive && throw(
+        ArgumentError(
+            "confirm_segment_ended: segment $index of $(basename(run_dir)) is still running " *
+            "(pid $(get(last, "pid", "unknown")) on $(get(last, "host", "")))",
+        ),
+    )
+    statement =
+        liveness === :unknown ?
+        Dates.format(Dates.now(), "yyyy-mm-dd HH:MM:SS") * " on $(gethostname())" : ""
+    return _close_open_segment(
+        run_dir,
+        last,
+        _segment_end(stdout_path, last);
+        end_confirmed = statement,
+    )
+end
+
+"""
+    _restart_preflight(cfg, base_dir, original_inp, tcrit_extra; tcrtp0 = nothing, kz = nothing)
+
+The checks of a restart launch that need no write, made before the run directory is
+changed: the restart input ([`_restart_inp_text`](@ref): `tcrit_extra`, `kz`, the
+blocks of the original input), the engine binary ([`_find_binary`](@ref)), and a cost
+budget that refuses ([`_launch_cost_estimate`](@ref), whose log lines are left to the
+launch). Each raises as at the launch; the estimate is made from the text of the
+restart input, in a temporary file, since that is what the launch reads.
+"""
+function _restart_preflight(
+    cfg::Nbody6Config,
+    base_dir::AbstractString,
+    original_inp::AbstractString,
+    tcrit_extra::Real;
+    tcrtp0::Union{Nothing,Real} = nothing,
+    kz = nothing,
+)
+    restart_text = _restart_inp_text(original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
+    _find_binary(
+        _resolve_path(base_dir, cfg.install.install_dir),
+        cfg.simulation.binary_name,
+        cfg.build,
+    )
+    mktemp() do path, io
+        write(io, restart_text)
+        close(io)
+        with_logger(NullLogger()) do
+            _launch_cost_estimate(cfg, path, tcrit_extra)
+        end
+    end
+    return nothing
 end
 
 """
@@ -520,7 +971,8 @@ name in `out_dir`) for `tcrit_extra` N-body time units. The dump is copied to
 started from under that dump's own name, so the copy is a working copy and
 not a link, and it is removed when the engine exits, whatever the outcome.
 The restart input `restart.inp` is written from `original_inp`
-([`_write_restart_inp`](@ref)), an earlier one kept as a `#k` sibling. The
+([`_restart_inp_text`](@ref), built before anything is written, so that invalid
+arguments leave the run directory as it was), an earlier one kept as a `#k` sibling. The
 segment record carries `t_start`, `rerun` (whether the segment repeats an
 interval its predecessors wrote: `false` for a restart from the dump a stopped or
 completed segment ended on, the `clean` of [`_discard_after`](@ref)) and, when given,
@@ -543,14 +995,14 @@ function _launch_restart(
     kz = nothing,
     engine::Symbol = :run,
 )::String
+    # Built before anything is written: invalid arguments leave the run as it was.
+    restart_text = _restart_inp_text(original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
     # A further segment changes the engine output the completion stamp certified.
     _reopen_pipeline(run_dir)
-    target = joinpath(out_dir, "comm.1")
-    # No backup: the dump stays under its own name.
-    cp(joinpath(out_dir, dump), target; force = true)
     restart_inp = joinpath(out_dir, "restart.inp")
     _backup_existing(restart_inp)
-    _write_restart_inp(restart_inp, original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
+    write(restart_inp, restart_text)
+    target = joinpath(out_dir, "comm.1")
     kz_record = kz === nothing ? nothing : Dict{Int,Int}(Int(k) => Int(v) for (k, v) in kz)
     restart =
         discarded === nothing ?
@@ -572,6 +1024,8 @@ function _launch_restart(
             engine = engine,
         )
     try
+        # No backup: the dump stays under its own name.
+        cp(joinpath(out_dir, dump), target; force = true)
         _execute_simulation(
             cfg,
             run_dir,
@@ -598,19 +1052,24 @@ stopped at its wall budget, killed, or ended by an engine error gets one
 more segment, started from the last complete restart dump.
 
 The dump is the last one the engine reported in its stdout whose file is
-complete, at the exact time of that report. If the interrupted segment
-wrote anything after that dump (it was killed, not stopped), that part is
-moved to `output/discarded/segment_<k>/` before the launch: the tail of the
-stdout capture, the later records of `lagr.7`, `global.30`, `esc.11` and
-`event.35`, and the later snapshots and dumps. Appended files the package
-cannot cut by time are listed in the new segment's record (`discarded.uncut`).
+complete, at the exact time of that report. If the last segment wrote
+anything after that dump (it was killed, or it stopped without a dump of its
+own), that part is moved to `output/discarded/segment_<k>/` before the launch:
+the tail of the stdout capture, the later records of `lagr.7`, `global.30`,
+`esc.11` and `event.35`, and the later snapshots and dumps. Appended files the
+package cannot cut by time are listed in the new segment's record
+(`discarded.uncut`).
 Nothing is deleted.
 
 A run halted by the engine's energy check, terminated by the start-up
 watchdog or stopped by the stall watchdog is refused: the first needs a
 decision on the accuracy parameters, the other two would hang again. A run whose record says `running` is refused
-while its engine is alive on this host; otherwise the record is closed from
-what the stdout shows.
+while its engine is alive on this host (its launch script or the engine itself,
+also when a symbolic link names the run directory), and when the record is that of
+another host, whose engine cannot be looked up from here
+([`confirm_segment_ended`](@ref) closes such a record once the engine has ended).
+Otherwise the record is closed from what the stdout shows, once the resume goes
+ahead or finds the run complete: a call that is refused writes nothing.
 
 # Arguments
 - `run_dir`: run directory of a pipeline run (`RUN_INFO.toml`, `config.toml`, `output/`)
@@ -639,32 +1098,19 @@ function resume_run(
     stdout_path = joinpath(out_dir, cfg.postprocess.stdout_file)
     last = segments[end]
     index = Int(last["index"])
+    # A record left open is refused unless its engine is known to have ended. What
+    # the stdout shows of its end is read once, here, and judged below; it is recorded
+    # when the resume goes ahead or finds the run complete, so a refusal writes nothing.
     status = _last_status(last, stdout_path)
-
-    # A record left open: refused while the engine runs, else closed from the stdout
+    open_end = nothing
     if status == "running"
-        if _segment_alive(last, out_dir)
-            throw(
-                ArgumentError(
-                    "resume: segment $index of $(basename(run_dir)) is still running " *
-                    "(pid $(last["pid"]) on $(last["host"]))",
-                ),
-            )
-        end
-        offset = Int(get(last, "stdout_offset", 0))
-        status = _segment_status(stdout_path; offset = offset)
-        t_adj = _last_adjust_time(stdout_path; offset = offset)
-        _close_segment(
-            run_dir,
-            index;
-            status = status,
-            t_end = isnan(t_adj) ? nothing : t_adj,
-            fields = Dict{String,Any}("reconciled" => true),
-        )
-        @info "Segment $index was left open; closed as $(status) from the stdout capture"
+        _refuse_running_segment(run_dir, out_dir, last; caller = "resume")
+        open_end = _segment_end(stdout_path, last)
+        status = open_end.status
     end
 
     if status == "completed"
+        open_end === nothing || _close_open_segment(run_dir, last, open_end)
         @info "Run $(basename(run_dir)) is complete; nothing to resume"
         return run_dir
     end
@@ -720,6 +1166,9 @@ function resume_run(
         ),
     )
 
+    # Input, engine binary and a refusing cost budget, before anything is written
+    _restart_preflight(cfg, base_dir, original_inp, remaining)
+    open_end === nothing || _close_open_segment(run_dir, last, open_end)
     discarded = _discard_after(out_dir, stdout_path, marker; segment = index, last_status = status)
     if !isempty(discarded["moved"])
         @info "Resume from $(marker.file) (t = $t_d): $(length(discarded["moved"])) item(s) " *

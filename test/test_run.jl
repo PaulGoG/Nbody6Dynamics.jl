@@ -630,6 +630,9 @@ Base.CoreLogging.handle_message(::_ClosedPipeLogger, args...; kwargs...) =
     @test isnan(Nbody6Dynamics._dump_time("comm.1")) && isnan(Nbody6Dynamics._dump_time("conf.3_1"))
     @test Nbody6Dynamics._latest_dump(d) == "comm.1_4.0"
     @test Nbody6Dynamics._latest_dump(mktempdir()) === nothing
+    # two names of one time whose files hold no readable time: the first in name order
+    touch(joinpath(d, "comm.2_4.0"))
+    @test Nbody6Dynamics._latest_dump(d) == "comm.1_4.0"
 
     # Restart input from an original merger input: KSTART=2, TCRIT as increment,
     # the first two namelists and the SSE/BSE/collision blocks READSE reads again
@@ -646,12 +649,250 @@ Base.CoreLogging.handle_message(::_ClosedPipeLogger, args...; kwargs...) =
     rin = joinpath(d, "restart.inp")
     Nbody6Dynamics._write_restart_inp(rin, orig, 3.0; tcrtp0 = 900.0)
     txt = read(rin, String)
-    @test occursin("KSTART=2,TCOMP=1E+08,TCRTP0=900,isernb=40", txt)
+    @test occursin("KSTART=2,TCOMP=1E+08,TCRTP0=900.0,isernb=40", txt)
     @test occursin("TCRIT=3.0,QE=2.000E-04", txt)
     @test occursin("KZ(11:20)=0 1 0 0 0 0 0 0 3 0", txt) && occursin("Level='C' /", txt)
     @test occursin("Level='C' /\n\n&INSSE /\n", txt) && !occursin("&INDATA", txt)
     @test !occursin("&INBSE", txt) && !occursin("&INCOLL", txt)
     @test_throws ArgumentError Nbody6Dynamics._write_restart_inp(rin, orig, 0.0)
+    @test_throws ArgumentError Nbody6Dynamics._write_restart_inp(rin, orig, Inf)
+    # Values the original input gives with a Fortran D exponent are replaced whole
+    d_orig = joinpath(d, "d_exponent.inp")
+    write(
+        d_orig,
+        replace(
+            read(orig, String),
+            "TCRTP0=3600" => "TCRTP0=3.6D+03",
+            "TCRIT=5.00" => "TCRIT=1.5D+02",
+        ),
+    )
+    d_txt = Nbody6Dynamics._restart_inp_text(d_orig, 3.0; tcrtp0 = 900.0)
+    @test occursin("TCRTP0=900.0,isernb=40", d_txt) && occursin("TCRIT=3.0,QE=2.000E-04", d_txt)
+    # with every digit of the value asked for
+    @test occursin(
+        "TCRTP0=1234.5678901,isernb=40",
+        Nbody6Dynamics._restart_inp_text(d_orig, 3.0; tcrtp0 = 1234.5678901),
+    )
+    # The groups are read as the engine reads them (names in any case, entries over
+    # several lines, comments and other text between the groups) and written as they
+    # stood, with only the values asked for replaced
+    forms = joinpath(d, "forms.inp")
+    write(
+        forms,
+        "! a restart test: TCRIT=9, &ININPUT N=3 /\nRun note, N=3 KSTART=5\n" * replace(
+            read(orig, String),
+            "KSTART=1,TCOMP=1E+08,TCRTP0=3600," => "kstart=1,\nTCOMP=1E+08,tcrtp0\n=3600,",
+            "&ININPUT\n" => "! the main input\n&ininput ",
+            "TCRIT=5.00" => "tcrit=1.5d+02",
+            "Level='C' /" => "Level = \"!\", /",
+        ),
+    )
+    forms_txt = Nbody6Dynamics._restart_inp_text(forms, 3.0; tcrtp0 = 900.0)
+    @test startswith(forms_txt, "&INNBODY6\nkstart=2,\nTCOMP=1E+08,tcrtp0\n=900.0,isernb=40")
+    @test occursin("/\n\n&ininput N=1957,", forms_txt)
+    @test occursin("tcrit=3.0,QE=2.000E-04", forms_txt)
+    @test endswith(forms_txt, "Level = \"!\", /\n\n&INSSE /\n")
+    @test Nbody6Dynamics._tcrit_of(forms) == 150.0
+    @test Nbody6Dynamics._namelist_code("A='x!y'\nB=1 ! note") == "A='x\nB=1 "
+    # One group as a READ finds it: behind a comment that names it, to its `/`; the
+    # next READ starts on the line below
+    scanned = "! &INCOLL fctorcl=9 /\nsee &INCOLL fctorcl=0.25 / tail &INCOLL fctorcl=7 /\nnext"
+    block = Nbody6Dynamics._namelist_block(scanned, "INCOLL", 1, "test")
+    @test block.text == "&INCOLL fctorcl=0.25 /"
+    @test [(e.name, e.first, length(e.values)) for e in block.entries] == [("FCTORCL", 1, 1)]
+    @test block.text[only(block.entries).values[1]] == "0.25"
+    @test SubString(scanned, block.next) == "next"
+    @test Nbody6Dynamics._namelist_block(scanned, "INCOLL", block.next, "test") === nothing
+    # The search uses up the character at which a name fails to match: the `&` of a
+    # second attempt, or a `!` that would start a comment otherwise
+    find_group = Nbody6Dynamics._find_group
+    @test find_group("x &incoll /", "INCOLL", 1) == (3, 10)
+    @test find_group("&INCOLL", "INCOLL", 1) == (1, 8)
+    @test find_group("&&INCOLL /", "INCOLL", 1) === nothing
+    @test find_group("&IN&INCOLL /", "INCOLL", 1) === nothing
+    @test find_group("&INCOLLX / &INCOLL= / \$INCOLL;", "INCOLL", 1) == (23, 30)
+    @test find_group("&! &INCOLL /", "INCOLL", 1) == (4, 11)
+    @test find_group("&INC! &INCOLL /", "INCOLL", 1) == (7, 14)
+    @test find_group("! &INCOLL /\n&INCOLL /", "INCOLL", 1) == (13, 20)
+    @test find_group("&INCOLL\f /", "INCOLL", 1) === nothing
+    # letters are ASCII: the long s, the Kelvin sign and the dotless i are none of S, K, I
+    @test find_group("&in\u017fse /", "INSSE", 1) === nothing
+    @test find_group("&in\u212a /", "INK", 1) === nothing
+    @test find_group("&\u0131ncoll /", "INCOLL", 1) === nothing
+    # the character behind a name that matched is not used up when it is no separator
+    @test find_group("&INCOLL&INCOLL /", "INCOLL", 1) == (8, 15)
+    # An entry to be replaced that is not there once is refused
+    changed(pairs...) = (write(forms, replace(read(orig, String), pairs...)); forms)
+    restart_text = Nbody6Dynamics._restart_inp_text
+    @test_throws r"no KSTART entry" restart_text(changed("KSTART=1," => ""), 3.0)
+    @test_throws r"more than one TCRIT entry" restart_text(
+        changed("QE=2.000E-04" => "QE=2.000E-04,TCRIT=9.0"),
+        3.0,
+    )
+    @test_throws r"no TCRTP0 entry" restart_text(changed("TCRTP0=3600," => ""), 3.0; tcrtp0 = 900.0)
+    @test occursin("KSTART=2,TCOMP=1E+08,isernb=40", restart_text(forms, 3.0))
+    # A group that holds anything outside the grammar and the engine's variable lists
+    # is refused, wherever that stands
+    for (old, new, reason) in (
+        ("TCRIT=5.00", "TCRIT=", r"an entry without a value"),
+        ("TCRIT=5.00", "TCRIT=1*5.00", r"not read as a namelist entry"),
+        ("TCRIT=5.00", "TCRIT=1.5q+02", r"not read as a namelist entry"),
+        ("TCRIT=5.00", "TCRIT=1.5+02", r"not read as a namelist entry"),
+        ("TCRIT=5.00", "TCRIT=5.00,TCRIT=Inf", r"not read as a namelist entry"),
+        ("TCRIT=5.00", "TCRIT(1)=5.00", r"a subscript on a scalar"),
+        ("TCRIT=5.00", "TCRIT=5.00 6.00", r"takes one value"),
+        ("TCRIT=5.00,", "TCRIT=5.00,,", r"a value left out"),
+        ("RBAR=6.3", "RBAR=6.3d0x", r"not read as a namelist entry"),
+        ("NFIX=1", "NFIX=1.0", r"no integer of the variable"),
+        ("NRAND=7", "NRAND=2147483648", r"outside the range of 32 bits"),
+        ("NRAND=7", "NRAND=-2147483649", r"outside the range of 32 bits"),
+        ("NFIX=1,", "NFIX=1\u00a0", r"not read as a namelist entry"),
+        ("NFIX=1,", "NFIX=1\f", r"not read as a namelist entry"),
+        ("NFIX=1", "NFIX\v=1", r"not read as a namelist entry"),
+        ("NFIX=1,", "NFIX=1\r", r"a carriage return without a line feed"),
+        ("NFIX=1", "NFIX\r=1", r"not read as a namelist entry"),
+        ("Level='C'", "Level='C\r'", r"not read as a namelist entry"),
+        ("KZ(1:10)=1 -1", "KZ(1:10)=1\n,-1", r"a value left out"),
+        ("KZ(1:10)=1 -1", "KZ(1:10)=1\r\n ,-1", r"a value left out"),
+        ("NFIX=1,", "NFIX=1, ! fixed\n", r"holds a comment"),
+        ("NFIX=1,", "NFIX=1,TCRI=2.0,", r"no variable of the group"),
+        ("isernb=40", "isernb='40'", r"no integer of the variable"),
+        ("iserks=0 /", "iserks=0 &END", r"not read as a namelist entry"),
+        ("KZ(1:10)=", "KZ(:10)=", r"not read as a namelist entry"),
+        ("KZ(1:10)=", "KZ (1:10)=", r"not read as a namelist entry"),
+        ("KZ(1:10)=1 -1", "KZ(1:10)=1,,-1", r"a value left out"),
+        (
+            "KZ(1:10)=1 -1 2 0 0 0 3 0 0 0",
+            "KZ(1:10)=1 -1 2 0 0 0 3 0 0 0 4",
+            r"more values than options",
+        ),
+        ("KZ(11:20)=", "KZ(41:60)=", r"a subscript outside the 50 options"),
+        ("KZ(11:20)=", "KZ(99999999999999999999)=", r"a subscript outside the 50 options"),
+        ("KZ(11:20)=", "KZ(11:99999999999999999999)=", r"a subscript outside the 50 options"),
+        ("Level='C'", "Level=C", r"not read as a namelist entry"),
+        ("Level='C'", "Level='C\n'", r"not read as a namelist entry"),
+        ("Level='C'", "Level=1", r"no string of the variable"),
+        ("&INNBODY6\n", "&INNBODY6, , ", r"a value left out"),
+        ("&INNBODY6", "\$INNBODY6", r"opens with \$ in place of &"),
+        ("&INNBODY6", "&&INNBODY6", r"no &INNBODY6 block"),
+        ("iserks=0 /\n\n&ININPUT", "iserks=0 / &ININPUT", r"no &ININPUT block below"),
+        ("&INSSE /", "&INSSE mxns0=2.5 &END", r"&INSSE block of .* not read as a namelist entry"),
+        ("&INSSE /", "&INSSE fctorcl=0.5 /", r"&INSSE block of .* no variable of the group"),
+    )
+        @test_throws reason restart_text(changed(old => new), 3.0)
+    end
+    @test_throws r"&ININPUT block of .* is not ended by /" restart_text(
+        changed(r"Level='C' /.*"s => "Level='C'"),
+        3.0,
+    )
+    # The stellar groups are those the engine's READs reach, one behind the other; a
+    # group behind one that is missing, before the one read ahead of it, or on the
+    # line of the `/` before it is not read by the engine and is left out
+    stellar = "&INSSE mxns0=2.5 /\n\n&INBSE\nkicktype=-2,bhspinfl=4 /\n\n&INCOLL fctorcl=0.25 /\n"
+    with_stellar(text) = changed("&INSSE /\n" => text)
+    @test endswith(restart_text(with_stellar(stellar), 3.0), "Level='C' /\n\n" * stellar)
+    for (written, read_by_the_engine) in (
+        "&INBSE alphac=3.0 /\n\n&INCOLL fctorcl=0.25 /\n" => "",
+        "&INBSE alphac=3.0 /\n&INSSE mxns0=2.5 /\n&INCOLL fctorcl=0.25 /\n" => "\n\n&INSSE mxns0=2.5 /",
+        "&INCOLL fctorcl=0.25 /\n&INSSE mxns0=2.5 /\n&INBSE alphac=3.0 /\n" => "\n\n&INSSE mxns0=2.5 /\n\n&INBSE alphac=3.0 /",
+        "&INSSE mxns0=2.5 / &INBSE alphac=3.0 /\n&INCOLL fctorcl=0.25 /\n" => "\n\n&INSSE mxns0=2.5 /",
+        "&INSSE mxns0=2.5 /\n&INSSE mxns0=9.5 /\n" => "\n\n&INSSE mxns0=2.5 /",
+    )
+        @test endswith(
+            restart_text(with_stellar(written), 3.0),
+            "Level='C' /" * read_by_the_engine * "\n",
+        )
+    end
+    # A termination time or a span that is not a positive finite number
+    for bad in (Inf, NaN, 0.0, -5)
+        @test_throws ArgumentError restart_text(orig, 3.0; tcrtp0 = bad)
+    end
+    @test_throws ArgumentError restart_text(orig, big"1e400")
+    @test_throws ArgumentError restart_text(orig, NaN)
+    # Option overrides: the value alone is replaced, where it stands. The values of an
+    # entry go to consecutive options from its first index on, whatever its form
+    first_line = "KZ(1:10)=1 -1 2 0 0 0 3 0 0 0"
+    second_line = "KZ(11:20)=0 1 0 0 0 0 0 0 3 0"
+    @test occursin("KZ(1:10)=1 -1 2 0 0 0 3 5 0 0\n", restart_text(orig, 3.0; kz = Dict(8 => 5)))
+    for (written, overrides, result) in (
+        (
+            first_line => "kz(01:10) = 1,-1,2,0,0,0,3,0,0,0,",
+            Dict(2 => 7, 10 => 4),
+            "kz(01:10) = 1,7,2,0,0,0,3,0,0,4,\n",
+        ),
+        (
+            second_line => "KZ(11)=0 1 0 0 0 0 0 0 3 0",
+            Dict(15 => 6),
+            "KZ(11)=0 1 0 0 6 0 0 0 3 0\n",
+        ),
+        (second_line => "KZ(11:20)=0 1 0 0 0", Dict(15 => 6), "KZ(11:20)=0 1 0 0 6\n"),
+        (
+            second_line => second_line * "\nKZ(15)=2",
+            Dict(8 => 5, 20 => 1),
+            "3 5 0 0\nKZ(11:20)=0 1 0 0 0 0 0 0 3 1\nKZ(15)=2\n",
+        ),
+        (
+            first_line *
+            "\n" *
+            second_line => "KZ=1 -1 2 0 0 0 3 0 0 0\n 0 1 0 0 0 0 0 0 3 0\nKZ(25)=1",
+            Dict(15 => 6, 25 => 4),
+            "KZ=1 -1 2 0 0 0 3 0 0 0\n 0 1 0 0 6 0 0 0 3 0\nKZ(25)=4\n",
+        ),
+    )
+        @test occursin(result, restart_text(changed(written), 3.0; kz = overrides))
+    end
+    # An option that one entry alone does not assign is refused
+    for other in (
+        "KZ(15)=2",
+        "KZ(011:20)=0 1 0 0 0 0 0 0 3 0",
+        "KZ(13)=1 1 1",
+        "KZ=1 -1 2 0 0 0 3 0 0 0 0 1 0 0 0",
+    )
+        doubled = changed(second_line => second_line * "\n" * other)
+        @test_throws r"more than one entry in .* assigns KZ\(15\)" restart_text(
+            doubled,
+            3.0;
+            kz = Dict(15 => 6),
+        )
+    end
+    @test_throws r"no entry in .* assigns KZ\(16\)" restart_text(
+        changed(second_line => "KZ(11:20)=0 1 0 0 0"),
+        3.0;
+        kz = Dict(16 => 1),
+    )
+    @test_throws r"no entry in .* assigns KZ\(45\)" restart_text(orig, 3.0; kz = Dict(45 => 1))
+    # An override is an INTEGER of the engine: negative values are options (KZ(27) = -1)
+    negative = restart_text(orig, 3.0; kz = Dict(17 => -1, 8 => typemax(Int32)))
+    @test occursin(
+        "KZ(1:10)=1 -1 2 0 0 0 3 2147483647 0 0\nKZ(11:20)=0 1 0 0 0 0 -1 0 3 0\n",
+        negative,
+    )
+    @test occursin(
+        "KZ(1:10)=-2147483648 -1 2 0",
+        restart_text(orig, 3.0; kz = Dict(1 => typemin(Int32))),
+    )
+    # a Bool is the integer it stands for
+    @test occursin(
+        "KZ(11:20)=0 0 0 0 0 0 1 0 3 0\n",
+        restart_text(orig, 3.0; kz = Dict(17 => true, 12 => false)),
+    )
+    for beyond in (2_147_483_648, -2_147_483_649)
+        @test_throws r"KZ\(8\) = .* value of 32 bits" restart_text(
+            orig,
+            3.0;
+            kz = Dict(8 => beyond),
+        )
+    end
+    # Between two values of an entry a comma stands on the line of the value before it;
+    # line ends alone, and behind the comma, separate as blanks do
+    @test occursin(
+        "KZ(1:10)=1 -1\n 2,\n\n0\r\n0 0 3 5 0 0\n",
+        restart_text(
+            changed(first_line => "KZ(1:10)=1 -1\n 2,\n\n0\r\n0 0 3 0 0 0"),
+            3.0;
+            kz = Dict(8 => 5),
+        ),
+    )
     # Non-default values survive, in the engine's read order
     write(
         orig,
@@ -895,6 +1136,20 @@ end
     @test Nbody6Dynamics._stop_dump(f) == ""
     write(f, P1 * P2 * "\n         TERMINATION BY MANUAL INTERVENTION\n" * common_saved)
     @test Nbody6Dynamics._stop_dump(f) == ""
+    # At its run-time limit the engine prints no stop line: the comm.1 dump that
+    # COMMON SAVED AT follows, and no other (a restart's first dump, a checkpoint)
+    S_LIMIT = S_STOP[(findfirst('\n', S_STOP) + 1):end]
+    P0 = replace(P1, "comm.2_10.0" => "comm.1_10.0")
+    write(f, P0 * S_ADJ("1.30000E+01") * S_LIMIT)
+    @test status_of(read(f, String)) == "stopped"
+    @test Nbody6Dynamics._stop_dump(f) == "comm.1_13.4"
+    @test Nbody6Dynamics._stop_dump(f; offset = sizeof(P0)) == "comm.1_13.4"
+    write(f, P0 * S_ADJ("1.05000E+01"))
+    @test Nbody6Dynamics._stop_dump(f) == ""
+    write(f, P0 * P2 * common_saved)
+    @test Nbody6Dynamics._stop_dump(f) == ""
+    write(f, S_LIMIT * P0 * S_ADJ("1.40000E+01"))
+    @test Nbody6Dynamics._stop_dump(f; offset = sizeof(S_LIMIT)) == ""
 
     # Time of the last adjustment
     write(f, S_ADJ("1.30000E+01") * S_STOP)
@@ -1002,7 +1257,8 @@ end
             "&INNBODY6\nKSTART=1,TCOMP=1E+08,TCRTP0=3600,isernb=40,iserreg=40,iserks=0 /\n\n" *
             "&ININPUT\nN=$(n),NFIX=1,NCRIT=10,NRAND=11,NNBOPT=$(nnbopt),NRUN=1,NCOMM=1,\n" *
             "ETAI=0.02,ETAR=0.02,RS0=0.2861,DTADJ=0.5,DELTAT=1,TCRIT=40.00,QE=2.000E-04 /\n\n" *
-            "&INSSE\nALPHAS=2.35,BODY1=50,BODYN=0.1,NBIN0=$(nbin0),NHI0=0,ZMET=0.001 /\n",
+            "&INSSE /\n\n&INBSE /\n\n&INCOLL /\n\n" *
+            "&INDATA\nALPHAS=2.35,BODY1=50,BODYN=0.1,NBIN0=$(nbin0),NHI0=0,ZMET=0.001 /\n",
         )
         path
     end
@@ -1023,6 +1279,69 @@ end
     unreadable = joinpath(dir, "other.inp")
     write(unreadable, "&ININPUT\nNFIX=1,NRUN=1 /\n")
     @test Nbody6Dynamics._input_sizes(unreadable) === nothing
+    # The sizes are those the engine reads from &ININPUT: names in either case, of an
+    # entry that stands twice the last, and nothing that stands outside the group
+    as_read = joinpath(dir, "as_read.inp")
+    sizes_of(text) = (write(as_read, text); Nbody6Dynamics._input_sizes(as_read))
+    head = "&INNBODY6 KSTART=1,TCOMP=1E+08,TCRTP0=3600 /\n"
+    @test sizes_of(head * "&ininput n=1000,nnbopt=40,Tcrit=5.0 /\n&indata nbin0=25 /\n") ==
+          (n = 1000, nnbopt = 40, nbin0 = 25)
+    @test sizes_of(head * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0,N=2000 /\n") ==
+          (n = 2000, nnbopt = 40, nbin0 = 0)
+    @test sizes_of(
+        "Run note: N=10 NNBOPT=5\n" * head * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0 /\n",
+    ) == (n = 1000, nnbopt = 40, nbin0 = 0)
+    @test sizes_of(head * "&ININPUT NNBOPT=40,TCRIT=5.0 /\n&INSSE /\nN=7\n") === nothing
+    # The groups behind &ININPUT have no part in it: a comment in one of them, which a
+    # restart refuses, leaves the sizes to the reading of the group
+    noted = "Notes: n = 2 per binary, nnbopt = 1\n" * head
+    @test sizes_of(
+        noted * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0 /\n&INSSE mxns0=2.5 ! NS mass\n /\n",
+    ) == (n = 1000, nnbopt = 40, nbin0 = 0)
+    # An input the package does not read group by group is searched by name, in either
+    # case, within the group: a note before the groups is not read, nor an entry behind
+    # the `/`, which gfortran does not assign (NNBOPT stays unset there). A size that is
+    # no integer is not taken by its leading digits
+    @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nNNBOPT=40,TCRIT=5.0 /\n") ==
+          (n = 1000, nnbopt = 40, nbin0 = 0)
+    @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nTCRIT=5.0 /\nnnbopt=3\n") === nothing
+    for ending in ("&END", "\$END", "&end")
+        @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nTCRIT=5.0 $ending\nnnbopt=3\n") ===
+              nothing
+    end
+    # an `&` inside a word of a note opens no group
+    @test sizes_of(
+        "R&D note: nbin0 = 9\n" *
+        head *
+        "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0 /\n&INDATA NBIN0=25 /\n",
+    ) == (n = 1000, nnbopt = 40, nbin0 = 25)
+    @test sizes_of(
+        "nbin0 = 9 in the notes\n" *
+        head *
+        "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0 /\n&INDATA NBIN0=25 /\n",
+    ) == (n = 1000, nnbopt = 40, nbin0 = 25)
+    # a subscript no integer holds is a refusal like the others, not another error
+    @test sizes_of(head * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0,KZ(99999999999999999999)=1 /\n") ==
+          (n = 1000, nnbopt = 40, nbin0 = 0)
+    @test occursin("a subscript outside the 50 options", Nbody6Dynamics._restart_refusal(as_read))
+    @test sizes_of(head * "&ININPUT n=1000, ! bodies\nnnbopt=40,TCRIT=5.0 /\n") ==
+          (n = 1000, nnbopt = 40, nbin0 = 0)
+    @test sizes_of(head * "&ININPUT N=1.0E3, ! bodies\nNNBOPT=40,TCRIT=5.0 /\n") === nothing
+    # Whether a restart input can be written from an input is known at the first launch
+    write(as_read, head * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0 /\n")
+    @test Nbody6Dynamics._restart_refusal(as_read) == ""
+    write(as_read, head * "&ININPUT N=1000, ! bodies\nNNBOPT=40,TCRIT=5.0 /\n")
+    @test occursin(
+        r"&ININPUT block of .* holds a comment",
+        Nbody6Dynamics._restart_refusal(as_read),
+    )
+    write(as_read, head * "&ININPUT N=1000,NNBOPT=40 /\n")
+    @test occursin("no TCRIT entry", Nbody6Dynamics._restart_refusal(as_read))
+    # the inputs the package ships can be continued
+    for shipped in
+        filter(endswith(".inp"), readdir(joinpath(@__DIR__, "..", "input_files", "engine")))
+        @test Nbody6Dynamics._restart_refusal(example_input(shipped)) == ""
+    end
 
     limits = (nmax = 65536, kmax = 8192, lmax = 600)
     check = Nbody6Dynamics._check_engine_limits
@@ -1071,10 +1390,10 @@ end
     write(engine_path, replace(fake_engine, r"^ {4}"m => ""))
     chmod(engine_path, 0o755)
     # A readable input: the stand-in ignores it, the launch-time cost estimate reads it.
-    write(
-        joinpath(base, "in.inp"),
-        "&ININPUT\nN=1000,NNBOPT=50,DTADJ=1.0,DELTAT=1.0,TCRIT=1000.0 /\n",
-    )
+    plain_input =
+        "&INNBODY6\nKSTART=1,TCOMP=1E+08,TCRTP0=3600 /\n\n" *
+        "&ININPUT\nN=1000,NNBOPT=50,DTADJ=1.0,DELTAT=1.0,TCRIT=1000.0 /\n"
+    write(joinpath(base, "in.inp"), plain_input)
     cfg_path = joinpath(base, "c.toml")
     function fake_cfg(; wall_budget = 0.0, stop_margin = 120.0)
         write(
@@ -1166,6 +1485,27 @@ end
     @test seg["status"] == "completed"
     @test seg["stop_requested"] == ""
     @test !isfile(joinpath(stale_dir, "output", "STOP"))
+
+    # The first launch says so when the package could not continue the run from its
+    # input (here a comment inside a group); an input it reads starts without that
+    launch_warnings(run_id) = withenv("FAKE_TCRIT" => "3", "FAKE_IGNORE_STOP" => nothing) do
+        logs, _ = Test.collect_test_logs(; min_level = Base.CoreLogging.Warn) do
+            run_simulation(fake_cfg(); base_dir = base, run_id = run_id)
+        end
+        [String(l.message) for l in logs]
+    end
+    @test !any(m -> occursin("restart input", m), launch_warnings("plain_input"))
+    write(joinpath(base, "in.inp"), replace(plain_input, "N=1000," => "N=1000, ! bodies\n"))
+    noted = launch_warnings("noted_input")
+    write(joinpath(base, "in.inp"), plain_input)
+    @test count(
+        m -> occursin(
+            r"in\.inp is not of the forms .* will refuse to continue it \(.* holds a comment",
+            m,
+        ),
+        noted,
+    ) == 1
+    @test last_segment(joinpath(dirname(budget_dir), "noted_input"))["status"] == "completed"
 
     # Budget kill: an engine that ignores the request is terminated at the budget
     kill_dir = withenv("FAKE_TCRIT" => "1000", "FAKE_IGNORE_STOP" => "1") do
