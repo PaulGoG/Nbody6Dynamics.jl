@@ -138,5 +138,6 @@ end
     include("test_telemetry.jl")
     include("test_engine_gated.jl")
     get(ENV, "NBODY6_BINARY_TESTS", "0") == "1" && include("test_engine_regression.jl")
+    get(ENV, "NBODY6_BINARY_TESTS", "0") == "1" && include("test_restart_readback.jl")
     include("test_qa.jl")
 end  # top-level testset
