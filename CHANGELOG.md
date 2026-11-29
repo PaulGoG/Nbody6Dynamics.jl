@@ -4,14 +4,15 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
-## [0.11.1] — unreleased
+## [0.12.0] — 2026-11-29
 
 Corrections from a second review of the changes of 0.11.0, most of them in the restart code. The results of a
 run that was never restarted change in one case: the control of a merger whose clusters differ in mean stellar
 mass, with intervals given in N-body units (below). The other entries that concern such a run are inputs the
 package failed on or did not check: a segment ended at the run-time limit, times from 10⁶ N-body units, a
-three-digit exponent in the ADJUST line, a configuration built in code. One call behaves otherwise than before:
-a run whose last segment was left `running` by another host is no longer continued with a warning (under
+three-digit exponent in the ADJUST line, a configuration built in code. The API changes in one place:
+`resume_run`, `restart_simulation` and `submit_restart` raise for a run whose last segment was left `running` by
+another host, where they went ahead with a warning, and `confirm_segment_ended` is new (under Added and
 Changed).
 
 ### Added
