@@ -4,6 +4,40 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [0.12.1] — unreleased
+
+### Fixed
+
+- `scripts/run_cluster.jl` misread every option of the form `--name=value` since 0.8.0: two characters of the
+  option name stayed in front of the value. `--run-id=p0_setup` named the run `d=p0_setup`, and the restart options
+  `--dump`, `--t-end`, `--t-end-myr`, `--tcrit-extra` and `--kz` ended in a parse error or a refused dump name.
+  `submit_run` and `submit_restart` called from Julia were not affected. The entry scripts now take these options
+  through one helper (`scripts/cli.jl`), which is tested.
+- The numbers the package takes from a hand-written engine input it does not read group by group (`N`, `NNBOPT`
+  and `NBIN0`, for the engine limits and the cost estimate) are searched in the group of the variable as the
+  compiler's reader takes that group: its header behind any character, its end at `/`, `&END` or `$END` whatever
+  follows the `END`, of two entries the last, `&INDATA` behind the end of `&ININPUT`. `NBIN0` was searched from
+  the first group header to the end of the file before, so an entry behind the `/` of `&INDATA` was taken, and
+  in 0.12.0 a note before the groups too when every header followed another character. The docstring of the
+  search names what it still does not follow: quotes, an error inside the group, and the stellar groups between
+  the two (an `&INDATA` the engine does not reach, because they are missing at a level other than `'0'`, gives
+  its `NBIN0` all the same).
+- The cost estimate of a launch charged `cost.merger_factor` to every input the merger stage had generated, a
+  single cluster included: its estimated wall time, the rate logged in `RUN_INFO.toml` and the budget check were
+  twice the table's, and a budget set from a measured rate refused the launch under `on_exceed = "refuse"`. The
+  factor now applies when the record of the initial conditions beside the input lists more than one cluster.
+
+### Changed
+
+- `paired_shift` and `paired_comparison` say in their docstrings what was implicit: samples without scatter are
+  decided without a test, the verdict takes equivalence before difference, and the table averages each pair over
+  its own common interval while the time-resolved series ends where the shortest pair ends. The one-sided and
+  two-sided p-values and the interval are now tested against closed forms of Student's distribution and against
+  Student's sleep data.
+- The read-back test of the restart input asks the compiler of the engine build for the members of each namelist
+  group and for their kinds, in the unit that reads the group and with the command `make` gives for that unit's
+  file, where it read the declarations itself before and typed what it could not read by the implicit rule.
+
 ## [0.12.0] — 2026-11-29
 
 Corrections from a second review of the changes of 0.11.0, most of them in the restart code. The results of a
