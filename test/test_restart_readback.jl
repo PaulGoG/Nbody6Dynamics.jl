@@ -30,83 +30,153 @@ using Printf: @sprintf
     engine_tree = joinpath(engine_base, "backend", "Nbody6PPGPU-beijing")
     source(parts...) = read(joinpath(engine_tree, parts...), String)
 
-    # 1. The variable lists of the package are those of the engine source, names and kinds.
-    # The statements of fixed-form `text`, each as one line: no comment lines (`*`, `C` or
-    # `!` in column 1), no preprocessor lines, no blank ones, nothing behind a `!`, and a
-    # continuation line (a character in column 6) joined to what it continues
-    function joined(text)
-        found = String[]
-        for line in split(text, '\n')
-            occursin(r"^[*cC#]", line) && continue
-            line = replace(line, r"!.*" => "")
-            isempty(strip(line)) && continue
-            if occursin(r"^     \S", line) && !isempty(found)
-                found[end] *= line[7:end]
-            else
-                push!(found, String(line))
-            end
-        end
-        return found
-    end
-    # the names a statement lists, in capitals, without array bounds
-    listed_names(listed) =
-        uppercase.(filter(!isempty, strip.(split(replace(listed, r"\([^)]*\)" => ""), ','))))
-    function namelist_names(file, group)
-        opening = Regex("^\\s*namelist\\s*/\\s*" * group * "\\s*/", "i")
-        statement = only(filter(st -> occursin(opening, st), joined(source("src", "Main", file))))
-        return listed_names(replace(statement, opening => ""))
-    end
-    # The declarations that are read here, and the forms that are not: `::`, a kind in
-    # parentheses, DOUBLE PRECISION, LOGICAL, COMPLEX
-    read_forms = (
-        (r"^\s+integer(?:\s*\*\s*\d+)?\s+(?![:(*])"i, :integer),
-        (r"^\s+real(?:\s*\*\s*\d+)?\s+(?![:(*])"i, :real),
-        (r"^\s+character(?:\s*\*\s*\d+)?\s+(?![:(*])"i, :string),
-    )
-    unread_form =
-        r"^\s+(?:integer|real|character|logical|complex|double\s*precision)\b.*::|^\s+(?:double\s*precision|logical|complex)\b|^\s+(?:integer|real|character)\s*(?:\*\s*)?\("i
-    headers = ("common6.h", "mpi_base.h", "params.h", "timing.h")
-    # What the routines of `file` and the headers they include declare with a type, and
-    # their declarations of a form that is not read
-    function typing(file)
-        declared = Dict{String,Symbol}()
-        unread = String[]
-        for text in (source("src", "Main", file), (source("include", h) for h in headers)...),
-            statement in joined(text)
+    # 1. The variable lists of the package are those of the engine source, names and kinds,
+    # as the compiler of the engine build takes them. The unit that reads a group is cut
+    # behind its NAMELIST statement, where the types of the group's variables are settled
+    # (a member has its type from the statements before it or from the implicit rule), made
+    # a main program, and continued by one call per name of the package to a generic
+    # procedure that prints type and kind, and by a namelist WRITE, in which the compiler
+    # names the members of the group. The probe is compiled by the command `make` gives for
+    # the unit's own file: preprocessor, include path, source form and default kinds are
+    # those of the build. A source this cut does not fit fails to compile, and fails the test.
+    build_dir = joinpath(engine_tree, "build")
+    probe_dir = mktempdir()
+    module_path = joinpath(probe_dir, "kindprobe.f90")
+    # the generic procedure: one specific per type, kind and rank; it also gives the
+    # variable a value, for the namelist WRITE
+    let specifics = String[], bodies = String[]
+        types = [
+            [("integer(kind=$k)", "integer", "x = 0") for k in (1, 2, 4, 8)]
+            [("real(kind=$k)", "real", "x = 0") for k in (4, 8)]
+            [("logical(kind=$k)", "logical", "x = .false.") for k in (1, 2, 4, 8)]
+            [("complex(kind=$k)", "complex", "x = 0") for k in (4, 8)]
+            ("character(len=*)", "character", "x = 'X'")
+        ]
+        for (t, (declaration, class, reset)) in enumerate(types),
+            (r, shape) in enumerate(("", "(:)", "(:,:)"))
 
-            occursin(unread_form, statement) && push!(unread, statement)
-            for (form, kind) in read_forms
-                m = match(form, statement)
-                m === nothing && continue
-                for name in listed_names(statement[(m.offset + ncodeunits(m.match)):end])
-                    declared[name] = kind
-                end
-            end
+            push!(specifics, "p$(t)r$(r)")
+            width = class == "character" ? "len(x)" : "kind(x)"
+            push!(
+                bodies,
+                """
+                    subroutine p$(t)r$(r)(label, x)
+                        character(len=*), intent(in) :: label
+                        $declaration, intent(inout) :: x$shape
+                        print '(a,1x,a,1x,i0)', label, '$class', $width
+                        $reset
+                    end subroutine p$(t)r$(r)
+                """,
+            )
         end
-        return declared, unread
-    end
-    # The kinds of `names` in `file`: as declared, else by the implicit typing, REAL*8
-    # (A-H,O-Z) and integers from I to N; `:unread` for a name in a declaration that is not
-    # read, which no list of the package can equal
-    function kinds_in(file, names)
-        declared, unread = typing(file)
-        return Dict(
-            name =>
-                any(st -> occursin(Regex("\\b" * name * "\\b", "i"), st), unread) ? :unread :
-                get(declared, name, first(name) in 'I':'N' ? :integer : :real) for name in names
+        write(
+            module_path,
+            "module kindprobe\n    implicit none\n    interface probe\n        module procedure " *
+            join(specifics, ", &\n            ") *
+            "\n    end interface probe\ncontains\n" *
+            join(bodies) *
+            "end module kindprobe\n",
         )
     end
-    @test occursin(r"IMPLICIT\s+REAL\*8\s*\(A-H,O-Z\)"i, source("include", "common6.h"))
-    file_of(group) = group == "INNBODY6" ? "nbody6.F" : "input.F"
-    engine_kinds = Dict(g => kinds_in(file_of(g), namelist_names(file_of(g), g)) for g in groups)
-    for group in groups
-        @test engine_kinds[group] == nd._namelist_kinds(group)
+    # the last line of the fixed-form statement that starts at line `k`: its continuation
+    # lines (a character other than a blank or `0` in column 6), comment and blank lines
+    # between them passed over
+    function statement_end(lines, k)
+        last_line = k
+        for j in (k + 1):length(lines)
+            if occursin(r"^     [^ 0]", lines[j])
+                last_line = j
+            elseif !(isempty(strip(lines[j])) || occursin(r"^[*cC!]", lines[j]))
+                break
+            end
+        end
+        return last_line
     end
-    # The READ of &ININPUT at a restart is that of MODIFY: the same variables, typed alike
-    @test kinds_in("modify.F", namelist_names("modify.F", "ININPUT")) == engine_kinds["ININPUT"]
-    # READSE declares every variable of its three groups: none of them is typed by a guess
-    for group in ("INSSE", "INBSE", "INCOLL")
-        @test all(name -> haskey(first(typing("input.F")), name), keys(engine_kinds[group]))
+    # What the compiler makes of `group` in the unit of `file` that reads it: whether the
+    # probe was built, the members of the group, and of every name of the package its kind
+    # (`:integer` the default integer, on which the bound of 32 bits rests, `:real` REAL*8,
+    # `:string` a single character; anything else a kind no list of the package holds)
+    function probe(file, group)
+        failed = (; built = false, members = Set{String}(), kinds = Dict{String,Symbol}())
+        lines = split(source("src", "Main", file), '\n')
+        opening = Regex("^\\s+namelist\\s*/\\s*" * group * "\\s*/", "i")
+        k_namelist = findall(l -> occursin(opening, l), lines)
+        length(k_namelist) == 1 || return failed
+        k_unit =
+            findlast(l -> occursin(r"^\s+(?:program|subroutine)\b"i, l), lines[1:only(k_namelist)])
+        k_unit === nothing && return failed
+        names = sort!(collect(keys(nd._namelist_kinds(group))))
+        tag = lowercase(group) * "_" * replace(file, '.' => '_')
+        source_path = joinpath(probe_dir, "probe_$tag.F")
+        write(
+            source_path,
+            join(
+                [
+                    "      PROGRAM KPMAIN"
+                    "      USE KINDPROBE"
+                    lines[(statement_end(lines, k_unit) + 1):statement_end(
+                        lines,
+                        only(k_namelist),
+                    )]
+                    ["      CALL PROBE('$name', $name)" for name in names]
+                    "      PRINT '(A)', '#NML'"
+                    "      WRITE (6, NML=$group)"
+                    "      END"
+                ],
+                '\n',
+            ) * "\n",
+        )
+        object = replace(file, r"\.F$" => ".o")
+        listing = read(Cmd(`make -n -B $object`; dir = build_dir), String)
+        commands = filter(l -> occursin(" -c ", l) && occursin(file, l), split(listing, '\n'))
+        length(commands) == 1 || return failed
+        words =
+            filter(w -> !(w in ("-c", "-o", object)) && !endswith(w, file), split(only(commands)))
+        # compiled in the probe directory, where the module file is then written: the include
+        # paths of the command, relative to the build directory, are made absolute
+        words = map(words) do w
+            relative = startswith(w, "-I") && length(w) > 2 && !isabspath(w[3:end])
+            return relative ? "-I" * normpath(joinpath(build_dir, w[3:end])) : String(w)
+        end
+        exe = joinpath(probe_dir, "probe_$tag")
+        build = Cmd(`$words -o $exe $module_path $source_path`; dir = probe_dir)
+        success(
+            pipeline(build; stdout = devnull, stderr = joinpath(probe_dir, "probe_$tag.log")),
+        ) || return failed
+        parts = split(read(`$exe`, String), "#NML\n")
+        length(parts) == 2 || return failed
+        kinds = Dict{String,Symbol}()
+        for line in split(parts[1], '\n'; keepempty = false)
+            label, class, width = split(line)
+            kinds[label] =
+                (class, width) == ("integer", "4") ? :integer :
+                (class, width) == ("real", "8") ? :real :
+                (class, width) == ("character", "1") ? :string : Symbol(class, width)
+        end
+        members = Set(
+            uppercase(String(something(m.captures[1]))) for
+            m in eachmatch(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*="m, parts[2])
+        )
+        return (; built = true, members, kinds)
+    end
+    file_of(group) = group == "INNBODY6" ? "nbody6.F" : "input.F"
+    engine_kinds = Dict(g => nd._namelist_kinds(g) for g in groups)
+    if Sys.which("make") === nothing || !isfile(joinpath(build_dir, "Makefile"))
+        @info "No `make` or no Makefile of the engine build: the variable lists of the " *
+              "package are not compared with the engine source"
+        @test_skip isfile(joinpath(build_dir, "Makefile"))
+    else
+        engine = Dict(g => probe(file_of(g), g) for g in groups)
+        for group in groups
+            @test engine[group].built
+            @test engine[group].members == Set(keys(nd._namelist_kinds(group)))
+            @test engine[group].kinds == nd._namelist_kinds(group)
+        end
+        # The READ of &ININPUT at a restart is that of MODIFY: the same variables, typed alike
+        modify = probe("modify.F", "ININPUT")
+        @test modify.built
+        @test modify.members == engine["ININPUT"].members
+        @test modify.kinds == engine["ININPUT"].kinds
     end
     @test occursin("KZ($(nd._KZ_SIZE))", source("include", "common6.h"))
     @test allunique(vcat((collect(keys(engine_kinds[g])) for g in groups)...))
