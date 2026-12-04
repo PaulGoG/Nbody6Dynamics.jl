@@ -59,6 +59,11 @@ larger p-value of the two one-sided tests of |shift| ≥ `margin` (equivalence w
 below α); `p_difference` the two-sided p-value of a zero shift. Fewer than two finite
 samples give `NaN` statistics.
 
+Samples without scatter (`se = 0`: bit-identical arms, or arms that differ by the same
+amount in every seed) are decided without a test. The interval collapses to the mean,
+`p_equivalence` is 0 when |mean| < `margin` and 1 otherwise, and `p_difference` is 1 for a
+zero mean and 0 otherwise. With a zero margin such a sample is never equivalent.
+
 # Example
 ```julia
 paired_shift([0.01, -0.02, 0.005, 0.0]; margin = 0.1).p_equivalence < 0.05
@@ -384,7 +389,10 @@ paired with the reference point of the same grid point and seed; the pairing is 
 by equal `meta.dat10_sha256` of the two initial conditions, except for points carrying a
 perturbed twin (`[twin]` in `merger_ic.toml`), and refused otherwise. Per pair the
 difference of the observable's series is averaged over the window from `t_settle_myr` to
-the end of the common interval; the seeds are the samples of [`paired_shift`](@ref).
+the end of the common interval of that pair, the earlier end of its two series; the seeds
+are the samples of [`paired_shift`](@ref). The time-resolved series of
+[`paired_difference_series`](@ref) ends where the shortest pair ends instead, so the table
+and the series cover the same interval only when every run reaches the same time.
 
 Columns: `grid` (the grid values as text), `observable`, `arm`, `n`, `shift` (mean
 difference), `se`, `ci_low`, `ci_high` (the (1 − 2α) interval), `margin`, `margin_kind`,
@@ -392,6 +400,12 @@ difference), `se`, `ci_low`, `ci_high` (the (1 − 2α) interval), `margin`, `ma
 arm, NaN without one), `seed_scatter` (standard deviation over seeds of the reference
 window mean), `p_equivalence`, `p_equivalence_holm`, `p_difference`,
 `p_difference_holm`, `verdict` (`"equivalent"`, `"different"`, `"inconclusive"`).
+
+The verdict takes equivalence first. A row is `"equivalent"` when its Holm-adjusted
+equivalence p-value is below `α`, also when its difference p-value is: a shift that is
+distinguishable from zero and lies inside the margin, the shift of arms that differ by a
+constant without scatter included. Otherwise it is `"different"` when the adjusted
+difference p-value is below `α`, and `"inconclusive"` when neither is.
 
 `margins` maps an observable to `("chaos", κ)` (κ times the chaos floor; the default
 with κ = 2 when the sweep has a twin arm), `("relative", f)` (f times the absolute
@@ -600,6 +614,9 @@ end
 
 `x` to `n` significant digits as math-mode text: a plain decimal for
 10⁻² ≤ |x| < 10⁴ (and 0), `m \\times 10^{e}` otherwise (`10^{e}` for m = 1).
+Trailing zeros are kept (`0.100`), which the annotations of the figures drop (`0.1`): a
+margin reads with all its `n` digits in the table and with the non-zero ones in the
+forest plot.
 """
 function _tex_sig(x::Real, n::Int = 3)::String
     isfinite(x) || return "--"

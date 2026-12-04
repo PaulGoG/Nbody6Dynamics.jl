@@ -52,6 +52,41 @@ using StableRNGs: StableRNG
         @test count(<(0.05), nd.holm_adjust(p)) ≤ 1      # the corrected family hardly ever
     end
 
+    @testset "paired shift against closed forms and Student's data" begin
+        # Student's distribution function is closed for one and two degrees of freedom,
+        # F₁(t) = 1/2 + atan(t)/π and F₂(t) = 1/2 + t/(2√(2 + t²)), and so is the quantile
+        # of the latter, (2p − 1)/√(2p(1 − p))
+        r = nd.paired_shift([0.1, 0.2, 0.3]; margin = 0.5)      # mean 0.2, se 0.1/√3, ν = 2
+        @test r.mean ≈ 0.2 && r.se ≈ 0.1 / sqrt(3)
+        @test isapprox(r.p_equivalence, 1 / 2 - 3 * sqrt(3) / (2 * sqrt(29)); atol = 1e-12)  # F₂(−3√3)
+        @test isapprox(r.p_difference, 1 - sqrt(6 / 7); atol = 1e-12)             # 2(1 − F₂(2√3))
+        half = 0.9 / sqrt(0.095) * 0.1 / sqrt(3)                                  # α = 0.05
+        @test isapprox(r.ci_low, 0.2 - half; atol = 1e-9)
+        @test isapprox(r.ci_high, 0.2 + half; atol = 1e-9)
+        # the other one-sided test decides for a shift towards −margin
+        r = nd.paired_shift([-0.1, -0.2, -0.3]; margin = 0.5)
+        @test isapprox(r.p_equivalence, 1 / 2 - 3 * sqrt(3) / (2 * sqrt(29)); atol = 1e-12)
+        r = nd.paired_shift([0.0, 0.2]; margin = 1.0)           # mean 0.1, se 0.1, ν = 1
+        @test isapprox(r.p_equivalence, 1 / 2 - atan(9) / π; atol = 1e-12)        # F₁(−9)
+        @test isapprox(r.p_difference, 0.5; atol = 1e-12)                         # 2(1 − F₁(1))
+        # Student (1908, doi:10.1093/biomet/6.1.1), the paired sleep data: t = 4.0621 with
+        # nine degrees of freedom, two-sided p = 0.002833, 95 % interval of the mean
+        # difference from 0.7001142 to 2.4598858 h (the values R's `t.test` prints for them)
+        sleep = [1.2, 2.4, 1.3, 1.3, 0.0, 1.0, 1.8, 0.8, 4.6, 1.4]
+        r = nd.paired_shift(sleep; margin = 1.0, α = 0.025)
+        @test isapprox(r.mean / r.se, 4.0621; atol = 5e-5)
+        @test isapprox(r.p_difference, 0.002833; atol = 5e-7)
+        @test isapprox(r.ci_low, 0.7001142; atol = 5e-8)
+        @test isapprox(r.ci_high, 2.4598858; atol = 5e-8)
+        # no scatter: decided without a test, equivalence first in the verdict
+        r = nd.paired_shift([0.02, 0.02, 0.02]; margin = 0.1)
+        @test r.se == 0 && r.p_equivalence == 0.0 && r.p_difference == 0.0
+        @test r.ci_low == r.ci_high == 0.02
+        @test nd.paired_shift([0.2, 0.2]; margin = 0.1).p_equivalence == 1.0
+        @test nd.paired_shift([0.0, 0.0]; margin = 0.0).p_equivalence == 1.0
+        @test nd.paired_shift([0.0, 0.0]; margin = 0.0).p_difference == 1.0
+    end
+
     @testset "window mean of a difference" begin
         t = collect(0.0:1.0:10.0)
         a = (t, 2.0 .* t)
