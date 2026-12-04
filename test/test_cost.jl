@@ -148,6 +148,38 @@
         @test e.dump_bytes == 6 * dump_size(20_000, 300)
         @test e.snapshot_bytes == 40 * 20_000 * 3
 
+        # The merger factor belongs to a configuration of more than one cluster. A generated
+        # input has the record of its initial conditions beside it, which says how many
+        merging = Nbody6Config(
+            InstallConfig(),
+            BuildConfig(; enable_gpu = true),
+            SimulationConfig(),
+            PostprocessConfig(),
+            VisualizationConfig(),
+            MergerPipelineConfig(; enabled = true),
+            ClusterConfig(),
+            CostConfig(),
+        )
+        record = joinpath(dir, "merger_ic.toml")
+        @test Nbody6Dynamics._multi_cluster(merging, inp)            # no record: the stage decides
+        @test !Nbody6Dynamics._multi_cluster(cost_cfg(), inp)
+        @test estimate_cost(merging, inp).rate_s_per_nb == 2 * cost_rate(20_000)
+        write(record, "cluster_blocks = [[[1, 1638], [1639, 20000]]]\norbit_mode = \"single\"\n")
+        @test !Nbody6Dynamics._multi_cluster(merging, inp)
+        e = estimate_cost(merging, inp)
+        @test e.rate_s_per_nb == cost_rate(20_000) && !occursin("merger factor", e.basis)
+        @test estimate_cost(merging, inp; merger = true).rate_s_per_nb == 2 * cost_rate(20_000)
+        write(
+            record,
+            "cluster_blocks = [[[1, 10000]], [[10001, 20000]]]\norbit_mode = \"kepler\"\n",
+        )
+        @test Nbody6Dynamics._multi_cluster(merging, inp)
+        e = estimate_cost(merging, inp)
+        @test e.rate_s_per_nb == 2 * cost_rate(20_000) && occursin("merger factor", e.basis)
+        write(record, "cluster_blocks = [[[1, 10000]\n")           # cut record: the stage decides
+        @test Nbody6Dynamics._multi_cluster(merging, inp)
+        rm(record)
+
         bad = joinpath(dir, "no_nnbopt.inp")
         write(bad, "&ININPUT\nN=20000, TCRIT=5.0 /\n")
         @test_throws ArgumentError estimate_cost(cost_cfg(), bad)

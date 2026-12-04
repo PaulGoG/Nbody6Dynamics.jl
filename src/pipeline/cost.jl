@@ -227,8 +227,8 @@ Wall time, segments and disk of an engine run of `n` bodies over `span_nb`
 N-body time units.
 
 The rate is [`cost_rate`](@ref) on `cfg.cost.table` (the built-in H200
-table when empty), multiplied by `cfg.cost.merger_factor` for a two-cluster
-configuration (`merger`); the wall time is the rate times `span_nb`. With a
+table when empty), multiplied by `cfg.cost.merger_factor` for a configuration
+of more than one cluster (`merger`); the wall time is the rate times `span_nb`. With a
 non-zero `simulation.wall_budget` the number of segments is the wall time
 over `wall_budget − stop_margin`, rounded up; otherwise 1.
 
@@ -251,7 +251,8 @@ longer than the budget.
 - `nnbopt`: target neighbour number of the dump estimate, ≥ 0
 - `dtadj`, `deltat`: adjustment and snapshot intervals [N-body time units],
   ≥ 0; `0` = not known
-- `merger`: apply `cost.merger_factor`
+- `merger`: apply `cost.merger_factor`; the default, `cfg.merger.enabled`, also holds
+  for a single cluster generated through the merger stage, for which `false` is right
 
 # Example
 ```julia
@@ -337,15 +338,33 @@ function estimate_cost(
 end
 
 """
-    estimate_cost(cfg, inp_path; span_nb = nothing, merger = cfg.merger.enabled)
+    _multi_cluster(cfg, inp_path) -> Bool
+
+Whether the engine input `inp_path` holds a configuration of more than one cluster,
+the case `cost.merger_factor` applies to. A generated input has the record of its
+initial conditions beside it (`merger_ic.toml`), whose `cluster_blocks` has one entry
+per cluster: a single cluster generated through the merger stage is not a merger.
+Without a readable record the answer is `cfg.merger.enabled`.
+"""
+function _multi_cluster(cfg::Nbody6Config, inp_path::AbstractString)::Bool
+    record = joinpath(dirname(inp_path), "merger_ic.toml")
+    isfile(record) || return cfg.merger.enabled
+    parsed = TOML.tryparsefile(record)
+    blocks = parsed isa AbstractDict ? get(parsed, "cluster_blocks", nothing) : nothing
+    return blocks isa AbstractVector ? length(blocks) > 1 : cfg.merger.enabled
+end
+
+"""
+    estimate_cost(cfg, inp_path; span_nb = nothing, merger = _multi_cluster(cfg, inp_path))
         -> CostEstimate
 
 [`estimate_cost`](@ref) for the engine input file `inp_path`: `N` and
 `NNBOPT` from the file, the span from its `TCRIT` unless `span_nb` is given
 (a restart passes the remaining span), and the intervals `DTADJ` and
-`DELTAT` from the file when present. Raises an `ArgumentError` when `N` or
-`NNBOPT` cannot be read, an error when the span is not given and the file
-has no `TCRIT`.
+`DELTAT` from the file when present. `merger` is by default whether the input
+holds more than one cluster, as the record of its initial conditions counts them.
+Raises an `ArgumentError` when `N` or `NNBOPT` cannot be read, an error when the
+span is not given and the file has no `TCRIT`.
 
 # Example
 ```julia
@@ -356,7 +375,7 @@ function estimate_cost(
     cfg::Nbody6Config,
     inp_path::AbstractString;
     span_nb::Union{Nothing,Real} = nothing,
-    merger::Bool = cfg.merger.enabled,
+    merger::Bool = _multi_cluster(cfg, inp_path),
 )::CostEstimate
     sizes = _input_sizes(inp_path)
     sizes === nothing && throw(ArgumentError("cost: N and NNBOPT could not be read from $inp_path"))

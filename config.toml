@@ -197,6 +197,6 @@ sbatch          = "sbatch"      # nonempty
 [cost]
 enabled       = true            # estimate wall time, segments and disk at every engine launch
 table         = []              # rows [N, s_per_nb]; [] = built-in table (one H200 NVL device, 8 host threads); ≥ 2 rows, increasing N
-merger_factor = 2.0             # > 0; rate factor of a two-cluster configuration
+merger_factor = 2.0             # > 0; rate factor of a configuration of more than one cluster
 budget_hours  = 0.0             # h; ≥ 0; 0 = no check
 on_exceed     = "warn"          # one of: "warn" | "refuse"
