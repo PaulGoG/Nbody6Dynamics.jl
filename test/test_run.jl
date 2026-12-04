@@ -1320,6 +1320,33 @@ end
         head *
         "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0 /\n&INDATA NBIN0=25 /\n",
     ) == (n = 1000, nnbopt = 40, nbin0 = 25)
+    # NBIN0 is searched in its own group, as gfortran's reader takes the group: the header
+    # an `&` or `\$` behind any character, the end a `/`, `&END` or `\$END` whatever follows
+    # the END, of two entries the last. The expectations are those of gfortran 16.2.1 on
+    # these inputs, read as the engine reads them (LEVEL = '0': &INDATA behind &ININPUT)
+    level0 = head * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0,LEVEL='0' /\n"
+    glued =
+        "nbin0 = 9 in the notes\nx&INNBODY6 KSTART=1 /\n" *
+        "x&ININPUT N=1000,NNBOPT=40,TCRIT=5.0,LEVEL='0' /\nx&INDATA NBIN0=25 /\n"
+    for (text, nbin0) in (
+        (glued, 25),
+        ("files in \$HOME, nbin0 = 9\n" * level0 * "&INDATA NBIN0=25 /\n", 25),
+        (level0 * "&INDATA BODY1=20.0, ! NBIN0=9\nNBIN0=25 /\n", 25),
+        (level0 * "&INDATA NBIN0=25,BODY1=20.0,NBIN0=30 /\n", 30),
+        (level0 * "&INDATA NBIN0=1*25 /\n", 25),
+        ("Binaries: NBIN0 in &INDATA (below)\n" * level0 * "&INDATA NBIN0=25 /\n", 25),
+        (level0 * "&INDATA(old) NBIN0=9 /\n&INDATA NBIN0=25 /\n", 25),
+        (level0 * "&INDATA BODY1=20.0 /\nNBIN0=9\n", 0),
+        (level0 * "&INDATA BODY1=20.0 /\n&INSCALE Q=0.5 /\nNBIN0=9\n", 0),
+        (level0 * "&INDATA BODY1=20.0 &END\nNBIN0=9\n", 0),
+        (level0 * "&INDATA BODY1=20.0 &ENDDATA\nNBIN0=9\n", 0),
+        (level0 * "NBIN0=9\n", 0),
+    )
+        @test sizes_of(text) == (n = 1000, nnbopt = 40, nbin0 = nbin0)
+    end
+    @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nTCRIT=5.0 &ENDINPUT\nnnbopt=3\n") === nothing
+    @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nN=2000,NNBOPT=40,TCRIT=5.0 /\n") ==
+          (n = 2000, nnbopt = 40, nbin0 = 0)
     # a subscript no integer holds is a refusal like the others, not another error
     @test sizes_of(head * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0,KZ(99999999999999999999)=1 /\n") ==
           (n = 1000, nnbopt = 40, nbin0 = 0)

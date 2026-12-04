@@ -508,21 +508,51 @@ function _ininput_values(
 end
 
 """
+    _group_region(code, group, from) -> Union{Nothing,UnitRange{Int}}
+
+The namelist group `group` in the comment-free input text `code`
+([`_namelist_code`](@ref)), searched from index `from` as the compiler's reader
+searches it: the header is an `&` or `\$` with the group name behind it, in either
+case of the letters, at any position and followed by a separator; the group ends at
+the first `/`, `&END` or `\$END` behind the header, whatever follows the `END`.
+`nothing` without such a header.
+"""
+function _group_region(
+    code::AbstractString,
+    group::AbstractString,
+    from::Integer,
+)::Union{Nothing,UnitRange{Int}}
+    own = findnext(Regex("[&\\\$]" * group * "(?=[\\s,;/]|\$)", "i"), code, from)
+    own === nothing && return nothing
+    closing = findnext(r"/|[&$]END"i, code, last(own))
+    return first(own):(closing === nothing ? lastindex(code) : first(closing))
+end
+
+"""
     _input_entry(text, source, name) -> Union{Nothing,String}
 
 Text of the value of the variable `name` (in capitals) in the engine input `text`,
 `nothing` when the input does not set it. A number of the `&ININPUT` group is the
 one the engine's READ assigns, when the input is of the forms the package reads
-([`_ininput_values`](@ref)). Otherwise, and for the variables of the groups that are
-read at the first start only (`NBIN0` of `&INDATA`), it is the first `name=` followed
-by a number outside comments ([`_namelist_code`](@ref)), in either case of the
-letters. For a number of `&ININPUT` that search covers the group, from its header
-to the first `/`, `&END` or `\$END` behind it; for another name it starts at the
-first group of the file, an `&` or `\$` at the start of a line or behind a blank
-that a letter follows. A note before the groups is not read, nor what stands
-behind the end of `&ININPUT`, which the engine does not assign either. The search
-knows no quotes: a `/` inside a string ends the group for it, and the number is
-then not found.
+([`_ininput_values`](@ref)). Otherwise, and for `NBIN0` of `&INDATA`, which is read
+at the first start only, it is the last `name=` followed by a number in the group
+of the variable ([`_group_region`](@ref); a namelist READ assigns in the order of
+the entries, and a repeat count `1*` before the number is passed over), in either
+case of the letters. `&ININPUT` is the first group of that name in the file,
+`&INDATA` the first one behind the end of `&ININPUT`, as the engine's READs follow
+one another. Nothing outside the group is read: no note before the groups, no other
+group, nothing behind the end of the group. A variable of another group is the first
+such entry from the first group header of the file on, an `&` or `\$` at the start of
+a line or behind a blank that a letter follows.
+
+Three things the search does not follow. It knows no quotes: a `/` inside a string
+ends the group for it, and the number is then not found. It does not read the
+group: an entry behind an error of the group (a name the group does not hold) is
+returned, though the reader stops before it. And it follows the order of the
+engine's READs no further than above: a note that names `&ININPUT` before the groups
+is taken for the group, and the engine reaches `&INDATA` only when the three stellar
+groups stand before it or `LEVEL` is `'0'`, leaving `NBIN0` unassigned otherwise,
+where this search still returns the number of the group.
 """
 function _input_entry(
     text::AbstractString,
@@ -535,15 +565,17 @@ function _input_entry(
         values === nothing || return get(values, name, nothing)
     end
     code = _namelist_code(text)
-    own = of_input ? findfirst(r"[&$]ININPUT\b"i, code) : nothing
-    region = if own === nothing
-        SubString(code, first(something(findfirst(r"(?<![^\s])[&$][A-Za-z]", code), 1:1)))
-    else
-        closing = findnext(r"/|[&$]END\b"i, code, last(own))
-        SubString(code, first(own), closing === nothing ? lastindex(code) : first(closing))
+    entry = Regex("\\b" * name * "\\s*=\\s*(?:[0-9]+\\s*\\*\\s*)?([0-9.eEdD+-]+)", "i")
+    if !(of_input || name == "NBIN0")
+        opening = findfirst(r"(?<![^\s])[&$][A-Za-z]", code)
+        m = match(entry, code, opening === nothing ? 1 : first(opening))
+        return m === nothing ? nothing : String(something(m.captures[1]))
     end
-    m = match(Regex("\\b" * name * "\\s*=\\s*([0-9.eEdD+-]+)", "i"), region)
-    return m === nothing ? nothing : String(something(m.captures[1]))
+    own = _group_region(code, "ININPUT", 1)
+    own === nothing || of_input || (own = _group_region(code, "INDATA", last(own)))
+    own === nothing && return nothing
+    entries = collect(eachmatch(entry, SubString(code, first(own), last(own))))
+    return isempty(entries) ? nothing : String(something(last(entries).captures[1]))
 end
 
 """
