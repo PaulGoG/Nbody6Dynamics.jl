@@ -16,6 +16,7 @@
 # every entry point selects the same phases from the same flags.
 
 include(joinpath(@__DIR__, "activate.jl"))
+include(joinpath(@__DIR__, "cli.jl"))
 
 using CairoMakie   # loads the figure routines (package extension)
 using Nbody6Dynamics
@@ -29,8 +30,8 @@ function main()
     positional = filter(!startswith("--"), ARGS)
     run_id = ""
     for opt in options
-        if startswith(opt, "--run-id=")
-            run_id = opt[(length("--run-id=") + 1):end]
+        if (v = option_value(opt, "run-id")) !== nothing
+            run_id = v
         else
             println(stderr, "usage: run_setup.jl [config.toml] [--run-id=<id>]")
             exit(2)

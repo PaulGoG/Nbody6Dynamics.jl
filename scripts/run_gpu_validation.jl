@@ -20,6 +20,7 @@
 # any stage failed.
 
 include(joinpath(@__DIR__, "activate.jl"))
+include(joinpath(@__DIR__, "cli.jl"))
 
 using Nbody6Dynamics
 using TOML
@@ -42,9 +43,6 @@ end
 
 parse_ints(s) = [parse(Int, x) for x in split(s, ',')]
 
-"""Value of `--name=value` in `arg`, or `nothing` when `arg` is another option."""
-option(arg, name) = startswith(arg, "--$name=") ? arg[(length(name) + 4):end] : nothing
-
 # Only the options given on the command line are forwarded, so the defaults
 # are those of `run_gpu_validation` and stated nowhere else.
 function main()
@@ -54,21 +52,21 @@ function main()
             kwargs[:dry_run] = true
         elseif a == "--stop-on-failure"
             kwargs[:stop_on_failure] = true
-        elseif (v = option(a, "stages")) !== nothing
+        elseif (v = option_value(a, "stages")) !== nothing
             kwargs[:stages] = Symbol.(split(v, ','))
-        elseif (v = option(a, "n")) !== nothing
+        elseif (v = option_value(a, "n")) !== nothing
             kwargs[:bench_n] = parse_ints(v)
-        elseif (v = option(a, "threads")) !== nothing
+        elseif (v = option_value(a, "threads")) !== nothing
             kwargs[:bench_threads] = parse_ints(v)
-        elseif (v = option(a, "gpus")) !== nothing
+        elseif (v = option_value(a, "gpus")) !== nothing
             kwargs[:bench_gpu_lists] = [parse_ints(l) for l in split(v, ';')]
-        elseif (v = option(a, "tcrit")) !== nothing
+        elseif (v = option_value(a, "tcrit")) !== nothing
             kwargs[:bench_tcrit] = parse(Float64, v)
-        elseif (v = option(a, "max-retries")) !== nothing
+        elseif (v = option_value(a, "max-retries")) !== nothing
             kwargs[:max_retries] = parse(Int, v)
-        elseif (v = option(a, "retry-stages")) !== nothing
+        elseif (v = option_value(a, "retry-stages")) !== nothing
             kwargs[:retry_stages] = Symbol.(split(v, ','))
-        elseif (v = option(a, "retry-signals")) !== nothing
+        elseif (v = option_value(a, "retry-signals")) !== nothing
             kwargs[:retry_signals] = parse_ints(v)
         else
             usage()

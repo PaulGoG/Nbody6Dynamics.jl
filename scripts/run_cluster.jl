@@ -23,6 +23,7 @@
 # request and the restart input as cluster/restart_preview.{toml,inp}.
 
 include(joinpath(@__DIR__, "activate.jl"))
+include(joinpath(@__DIR__, "cli.jl"))
 
 using CairoMakie   # loads the figure routines (package extension)
 using Nbody6Dynamics
@@ -32,10 +33,6 @@ const USAGE = """
            julia scripts/run_cluster.jl <run_dir> --restart [--dump=<file>]
                  [--t-end=<NB> | --t-end-myr=<Myr> | --tcrit-extra=<NB>] [--kz=<i>:<v>,...]
                  [--engine=backend] [--dry-run]"""
-
-function _option_value(opt::AbstractString, name::AbstractString)
-    return opt[(length(name) + 2):end]   # "--name=" prefix
-end
 
 function _parse_kz(text::AbstractString)::Dict{Int,Int}
     kz = Dict{Int,Int}()
@@ -64,18 +61,18 @@ function main()
             dry_run = true
         elseif opt == "--restart"
             restart = true
-        elseif startswith(opt, "--run-id=")
-            run_id = _option_value(opt, "run-id")
-        elseif startswith(opt, "--dump=")
-            dump = _option_value(opt, "dump")
-        elseif startswith(opt, "--t-end=")
-            t_end = parse(Float64, _option_value(opt, "t-end"))
-        elseif startswith(opt, "--t-end-myr=")
-            t_end_myr = parse(Float64, _option_value(opt, "t-end-myr"))
-        elseif startswith(opt, "--tcrit-extra=")
-            tcrit_extra = parse(Float64, _option_value(opt, "tcrit-extra"))
-        elseif startswith(opt, "--kz=")
-            kz = _parse_kz(_option_value(opt, "kz"))
+        elseif (v = option_value(opt, "run-id")) !== nothing
+            run_id = v
+        elseif (v = option_value(opt, "dump")) !== nothing
+            dump = v
+        elseif (v = option_value(opt, "t-end")) !== nothing
+            t_end = parse(Float64, v)
+        elseif (v = option_value(opt, "t-end-myr")) !== nothing
+            t_end_myr = parse(Float64, v)
+        elseif (v = option_value(opt, "tcrit-extra")) !== nothing
+            tcrit_extra = parse(Float64, v)
+        elseif (v = option_value(opt, "kz")) !== nothing
+            kz = _parse_kz(v)
         elseif opt == "--engine=backend"
             engine = :backend
         else

@@ -13,6 +13,7 @@
 # or `--models` writes into a temporary directory, which it prints, unless `--out`
 # names another one.
 include(joinpath(@__DIR__, "activate.jl"))
+include(joinpath(@__DIR__, "cli.jl"))
 
 using Nbody6Dynamics
 using StableRNGs, Statistics, LinearAlgebra, Printf, Dates, TOML
@@ -420,20 +421,20 @@ function parse_args(args)
     out = ""
     narrowed = quick
     for a in args
-        if startswith(a, "--n=")
-            grid = parse.(Int, split(a[5:end], ","))
+        if (v = option_value(a, "n")) !== nothing
+            grid = parse.(Int, split(v, ","))
             narrowed = true
-        elseif startswith(a, "--reps=")
-            k = parse(Int, a[8:end])
+        elseif (v = option_value(a, "reps")) !== nothing
+            k = parse(Int, v)
             reps = Dict(n => k for n in grid)
             narrowed = true
-        elseif startswith(a, "--models=")
-            models = String.(split(a[10:end], ","))
+        elseif (v = option_value(a, "models")) !== nothing
+            models = String.(split(v, ","))
             all(m -> m in MODELS, models) ||
                 throw(ArgumentError("unknown model in $(models); known: $(MODELS)"))
             narrowed = true
-        elseif startswith(a, "--out=")
-            out = a[7:end]
+        elseif (v = option_value(a, "out")) !== nothing
+            out = v
         elseif a != "--quick"
             throw(ArgumentError("unknown argument $a"))
         end

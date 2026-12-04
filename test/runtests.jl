@@ -91,6 +91,7 @@ end
     include("test_resume.jl")
     include("test_cost.jl")
     include("test_cluster.jl")
+    include("test_scripts.jl")
     include("test_io.jl")
     include("test_fortran_format.jl")
     include("test_events_dynamics.jl")

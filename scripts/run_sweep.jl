@@ -17,6 +17,7 @@
 # that continues it.
 
 include(joinpath(@__DIR__, "activate.jl"))
+include(joinpath(@__DIR__, "cli.jl"))
 
 using CairoMakie   # loads the figure routines (package extension)
 using Nbody6Dynamics
@@ -36,8 +37,8 @@ function main()
             dry_run = true
         elseif opt == "--resume"
             resume = true
-        elseif startswith(opt, "--sweep-dir=")
-            sweep_dir = opt[(length("--sweep-dir=") + 1):end]
+        elseif (v = option_value(opt, "sweep-dir")) !== nothing
+            sweep_dir = v
         else
             println(stderr, usage)
             exit(2)

@@ -387,6 +387,7 @@ Nbody6Dynamics/
 │   ├── run_verif_suite.jl           # Three-target verification suite
 │   ├── calibrate_estimators.jl      # Bias and variance of every estimator on the static models versus N → assets/calibration/
 │   ├── run_gpu_validation.jl        # CLI wrapper: logged validation stages of a CUDA host
+│   ├── cli.jl                       # Option parsing shared by the entry scripts
 │   ├── activate.jl                  # Activates the script environment (package + CairoMakie)
 │   └── Project.toml                 # Script environment: the package and its figure backend
 ├── test/
@@ -397,6 +398,7 @@ Nbody6Dynamics/
 │   ├── test_run.jl                  # Run IDs, machine identity, watchdogs, restarts, provenance
 │   ├── test_resume.jl               # Dump completeness, dump selection, the join on synthetic run directories
 │   ├── test_cluster.jl              # Job script rendering, submission chains against a stand-in sbatch, segments and ledger
+│   ├── test_scripts.jl              # Option parsing of the entry scripts
 │   ├── test_cost.jl                 # Rate table, estimate arithmetic, input reader, launch-time budget check
 │   ├── test_io.jl                   # Readers: conf.3, out1000, lagr.7, esc.11, sev.83, bev.82, fixtures
 │   ├── test_fortran_format.jl       # Fixed-width reads of formatted records
