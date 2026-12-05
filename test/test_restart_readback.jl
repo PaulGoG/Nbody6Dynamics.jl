@@ -3,11 +3,11 @@
 #
 # The restart input is written for the namelist reader of the compiler that built the engine,
 # and the package edits it without that reader at hand (`_restart_inp_text`). Here the reader
-# judges. The names and kinds of the variables are taken from the engine source (its NAMELIST
-# statements, type declarations and implicit typing) and compared with the lists of the
-# package; from the source's lists a Fortran program is written that makes the five READs of
-# a restart, one behind the other as the engine does, and prints every variable; it is built
-# with the compiler of the engine build. An input the package accepts must be one that this
+# judges. The names and kinds of the namelist variables are asked of that compiler, in the
+# units of the engine source that read them, and compared with the lists of the package;
+# from these lists a Fortran program is written that makes the five READs of a restart, one
+# behind the other as the engine does, and prints every variable; it is built with the
+# compiler of the engine build. An input the package accepts must be one that this
 # program reads without an error in INNBODY6 and ININPUT (a stellar group may be absent, which
 # fails its READ; the restart input must then fail alike), the numbers the package takes from
 # its &ININPUT group for the engine limits and the cost estimate must be those the program
@@ -33,13 +33,17 @@ using Printf: @sprintf
     # 1. The variable lists of the package are those of the engine source, names and kinds,
     # as the compiler of the engine build takes them. The unit that reads a group is cut
     # behind its NAMELIST statement, where the types of the group's variables are settled
-    # (a member has its type from the statements before it or from the implicit rule), made
-    # a main program, and continued by one call per name of the package to a generic
-    # procedure that prints type and kind, and by a namelist WRITE, in which the compiler
-    # names the members of the group. The probe is compiled by the command `make` gives for
-    # the unit's own file: preprocessor, include path, source form and default kinds are
-    # those of the build. A source this cut does not fit fails to compile, and fails the test.
+    # (a member has its type from the statements before it or from the implicit rule, and
+    # the compiler refuses a declaration behind it), made a main program, and continued by
+    # one call per name of the package to a generic procedure that prints type, kind and
+    # extent, and by a namelist WRITE, in which the compiler names the members of the group.
+    # The probe is compiled with the words of the command `make` gives for the unit's own
+    # file, the directory of that file first on the include path as for the file itself:
+    # preprocessor, include path, source form and default kinds are those of the build. A
+    # source this cut does not fit (an automatic array before the NAMELIST statement, a
+    # group named by two NAMELIST statements) fails the test.
     build_dir = joinpath(engine_tree, "build")
+    makefile = joinpath(build_dir, "Makefile")
     probe_dir = mktempdir()
     module_path = joinpath(probe_dir, "kindprobe.f90")
     # the generic procedure: one specific per type, kind and rank; it also gives the
@@ -57,13 +61,14 @@ using Printf: @sprintf
 
             push!(specifics, "p$(t)r$(r)")
             width = class == "character" ? "len(x)" : "kind(x)"
+            extent = isempty(shape) ? "0" : "size(x)"
             push!(
                 bodies,
                 """
                     subroutine p$(t)r$(r)(label, x)
                         character(len=*), intent(in) :: label
                         $declaration, intent(inout) :: x$shape
-                        print '(a,1x,a,1x,i0)', label, '$class', $width
+                        print '(a,1x,a,1x,i0,1x,i0)', label, '$class', $width, $extent
                         $reset
                     end subroutine p$(t)r$(r)
                 """,
@@ -78,15 +83,18 @@ using Printf: @sprintf
             "end module kindprobe\n",
         )
     end
+    # a line that holds no statement text: blank, a comment (`*`, `C`, `D` or `!` in column
+    # 1, or `!` as its first character) or a preprocessor line
+    no_statement(line) = isempty(strip(line)) || occursin(r"^[*cCdD!#]|^\s*!", line)
     # the last line of the fixed-form statement that starts at line `k`: its continuation
-    # lines (a character other than a blank or `0` in column 6), comment and blank lines
-    # between them passed over
+    # lines (a character other than a blank or `0` in column 6), the lines without statement
+    # text between them passed over
     function statement_end(lines, k)
         last_line = k
         for j in (k + 1):length(lines)
             if occursin(r"^     [^ 0]", lines[j])
                 last_line = j
-            elseif !(isempty(strip(lines[j])) || occursin(r"^[*cC!]", lines[j]))
+            elseif !no_statement(lines[j])
                 break
             end
         end
@@ -95,12 +103,21 @@ using Printf: @sprintf
     # What the compiler makes of `group` in the unit of `file` that reads it: whether the
     # probe was built, the members of the group, and of every name of the package its kind
     # (`:integer` the default integer, on which the bound of 32 bits rests, `:real` REAL*8,
-    # `:string` a single character; anything else a kind no list of the package holds)
+    # `:string` a single character; anything else a kind no list of the package holds) and
+    # its extent (0 for a scalar)
     function probe(file, group)
-        failed = (; built = false, members = Set{String}(), kinds = Dict{String,Symbol}())
+        failed = (;
+            built = false,
+            members = Set{String}(),
+            kinds = Dict{String,Symbol}(),
+            extents = Dict{String,Int}(),
+        )
         lines = split(source("src", "Main", file), '\n')
         opening = Regex("^\\s+namelist\\s*/\\s*" * group * "\\s*/", "i")
         k_namelist = findall(l -> occursin(opening, l), lines)
+        # one NAMELIST statement for the group: a second one would add members behind the cut
+        named = Regex("/\\s*" * group * "\\s*/", "i")
+        count(l -> !no_statement(l) && occursin(named, l), lines) == 1 || return failed
         length(k_namelist) == 1 || return failed
         k_unit =
             findlast(l -> occursin(r"^\s+(?:program|subroutine)\b"i, l), lines[1:only(k_namelist)])
@@ -112,6 +129,9 @@ using Printf: @sprintf
             source_path,
             join(
                 [
+                    # the preprocessor lines of the file above the unit, whose definitions
+                    # and conditions the unit is compiled under
+                    filter(startswith("#"), lines[1:(k_unit - 1)])
                     "      PROGRAM KPMAIN"
                     "      USE KINDPROBE"
                     lines[(statement_end(lines, k_unit) + 1):statement_end(
@@ -133,52 +153,67 @@ using Printf: @sprintf
         words =
             filter(w -> !(w in ("-c", "-o", object)) && !endswith(w, file), split(only(commands)))
         # compiled in the probe directory, where the module file is then written: the include
-        # paths of the command, relative to the build directory, are made absolute
+        # paths of the command, relative to the build directory, are made absolute, behind
+        # the directory of the unit's file, which the compiler searches first for that file
         words = map(words) do w
             relative = startswith(w, "-I") && length(w) > 2 && !isabspath(w[3:end])
             return relative ? "-I" * normpath(joinpath(build_dir, w[3:end])) : String(w)
         end
+        own_directory = "-I" * joinpath(engine_tree, "src", "Main")
         exe = joinpath(probe_dir, "probe_$tag")
-        build = Cmd(`$words -o $exe $module_path $source_path`; dir = probe_dir)
+        build = Cmd(
+            `$(first(words)) $own_directory $(words[2:end]) -o $exe $module_path $source_path`;
+            dir = probe_dir,
+        )
         success(
             pipeline(build; stdout = devnull, stderr = joinpath(probe_dir, "probe_$tag.log")),
         ) || return failed
         parts = split(read(`$exe`, String), "#NML\n")
         length(parts) == 2 || return failed
         kinds = Dict{String,Symbol}()
+        extents = Dict{String,Int}()
         for line in split(parts[1], '\n'; keepempty = false)
-            label, class, width = split(line)
+            label, class, width, extent = split(line)
             kinds[label] =
                 (class, width) == ("integer", "4") ? :integer :
                 (class, width) == ("real", "8") ? :real :
                 (class, width) == ("character", "1") ? :string : Symbol(class, width)
+            extents[label] = parse(Int, extent)
         end
         members = Set(
             uppercase(String(something(m.captures[1]))) for
             m in eachmatch(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*="m, parts[2])
         )
-        return (; built = true, members, kinds)
+        return (; built = true, members, kinds, extents)
     end
     file_of(group) = group == "INNBODY6" ? "nbody6.F" : "input.F"
+    # Part 2 writes its reader from the lists of the package, which the probes show to be
+    # the compiler's; without `make` or the compiler neither part judges
     engine_kinds = Dict(g => nd._namelist_kinds(g) for g in groups)
-    if Sys.which("make") === nothing || !isfile(joinpath(build_dir, "Makefile"))
-        @info "No `make` or no Makefile of the engine build: the variable lists of the " *
-              "package are not compared with the engine source"
-        @test_skip isfile(joinpath(build_dir, "Makefile"))
+    compiler_name = isfile(makefile) ? match(r"^FC\s*=\s*(\S+)"m, read(makefile, String)) : nothing
+    if Sys.which("make") === nothing ||
+       compiler_name === nothing ||
+       Sys.which(String(something(compiler_name.captures[1]))) === nothing
+        @info "No `make`, no Makefile of the engine build or its compiler not on the PATH: " *
+              "the variable lists of the package are not compared with the engine source"
+        @test_skip compiler_name !== nothing
     else
         engine = Dict(g => probe(file_of(g), g) for g in groups)
         for group in groups
             @test engine[group].built
             @test engine[group].members == Set(keys(nd._namelist_kinds(group)))
             @test engine[group].kinds == nd._namelist_kinds(group)
+            # the options KZ are the one array, of the extent the package bounds a subscript by
+            @test engine[group].extents ==
+                  Dict(name => (name == "KZ" ? nd._KZ_SIZE : 0) for name in engine[group].members)
         end
         # The READ of &ININPUT at a restart is that of MODIFY: the same variables, typed alike
         modify = probe("modify.F", "ININPUT")
         @test modify.built
         @test modify.members == engine["ININPUT"].members
         @test modify.kinds == engine["ININPUT"].kinds
+        @test modify.extents == engine["ININPUT"].extents
     end
-    @test occursin("KZ($(nd._KZ_SIZE))", source("include", "common6.h"))
     @test allunique(vcat((collect(keys(engine_kinds[g])) for g in groups)...))
 
     # 2. The reader, built with the compiler of the engine build (`FC` of its Makefile)
