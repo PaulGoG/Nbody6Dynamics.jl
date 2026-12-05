@@ -512,20 +512,21 @@ end
 
 The namelist group `group` in the comment-free input text `code`
 ([`_namelist_code`](@ref)), searched from index `from` as the compiler's reader
-searches it: the header is an `&` or `\$` with the group name behind it, in either
-case of the letters, at any position and followed by a separator; the group ends at
-the first `/`, `&END` or `\$END` behind the header, whatever follows the `END`.
-`nothing` without such a header.
+searches it ([`_find_group`](@ref)): the header is an `&` or `\$` with the group
+name behind it, in either case of the letters, at any position and followed by a
+separator; the group ends at the first `/`, `&END` or `\$END` behind the header,
+whatever follows the `END`. `nothing` without such a header.
 """
 function _group_region(
     code::AbstractString,
     group::AbstractString,
     from::Integer,
 )::Union{Nothing,UnitRange{Int}}
-    own = findnext(Regex("[&\\\$]" * group * "(?=[\\s,;/]|\$)", "i"), code, from)
-    own === nothing && return nothing
-    closing = findnext(r"/|[&$]END"i, code, last(own))
-    return first(own):(closing === nothing ? lastindex(code) : first(closing))
+    found = _find_group(code, uppercase(group), from)
+    found === nothing && return nothing
+    opening, behind = found
+    closing = behind > lastindex(code) ? nothing : findnext(r"/|[&$]END"i, code, behind)
+    return opening:(closing === nothing ? lastindex(code) : first(closing))
 end
 
 """
@@ -539,8 +540,8 @@ at the first start only, it is the last `name=` followed by a number in the grou
 of the variable ([`_group_region`](@ref); a namelist READ assigns in the order of
 the entries, and a repeat count `1*` before the number is passed over), in either
 case of the letters. `&ININPUT` is the first group of that name in the file,
-`&INDATA` the first one behind the end of `&ININPUT`, as the engine's READs follow
-one another. Nothing outside the group is read: no note before the groups, no other
+`&INDATA` the first one below the line on which `&ININPUT` ends, as the engine's
+READs follow one another. Nothing outside the group is read: no note before the groups, no other
 group, nothing behind the end of the group. A variable of another group is the first
 such entry from the first group header of the file on, an `&` or `\$` at the start of
 a line or behind a blank that a letter follows.
@@ -565,14 +566,19 @@ function _input_entry(
         values === nothing || return get(values, name, nothing)
     end
     code = _namelist_code(text)
-    entry = Regex("\\b" * name * "\\s*=\\s*(?:[0-9]+\\s*\\*\\s*)?([0-9.eEdD+-]+)", "i")
+    # a value with its repeat count passed over; `r*` without a value is a null value
+    entry = Regex("\\b" * name * "\\s*=\\s*(?:[0-9]+\\s*\\*\\s*)?([0-9.eEdD+-]++)(?!\\s*\\*)", "i")
     if !(of_input || name == "NBIN0")
         opening = findfirst(r"(?<![^\s])[&$][A-Za-z]", code)
         m = match(entry, code, opening === nothing ? 1 : first(opening))
         return m === nothing ? nothing : String(something(m.captures[1]))
     end
     own = _group_region(code, "ININPUT", 1)
-    own === nothing || of_input || (own = _group_region(code, "INDATA", last(own)))
+    if own !== nothing && !of_input
+        # the READ of the next group starts on the line below the end of this one
+        below = findnext('\n', code, last(own))
+        own = below === nothing ? nothing : _group_region(code, "INDATA", below)
+    end
     own === nothing && return nothing
     entries = collect(eachmatch(entry, SubString(code, first(own), last(own))))
     return isempty(entries) ? nothing : String(something(last(entries).captures[1]))

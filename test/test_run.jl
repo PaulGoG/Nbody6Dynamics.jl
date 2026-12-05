@@ -1336,6 +1336,12 @@ end
         (level0 * "&INDATA NBIN0=1*25 /\n", 25),
         ("Binaries: NBIN0 in &INDATA (below)\n" * level0 * "&INDATA NBIN0=25 /\n", 25),
         (level0 * "&INDATA(old) NBIN0=9 /\n&INDATA NBIN0=25 /\n", 25),
+        # a null value; a group on the line on which &ININPUT ends, where the next READ
+        # does not start; a header the reader's search uses up
+        (level0 * "&INDATA NBIN0=1* /\n", 0),
+        (head * "&ININPUT N=1000,NNBOPT=40,TCRIT=5.0,LEVEL='0' / &INDATA NBIN0=25 /\n", 0),
+        (level0 * "&&INDATA NBIN0=25 /\n", 0),
+        (level0 * "&IN&INDATA NBIN0=25 /\n", 0),
         (level0 * "&INDATA BODY1=20.0 /\nNBIN0=9\n", 0),
         (level0 * "&INDATA BODY1=20.0 /\n&INSCALE Q=0.5 /\nNBIN0=9\n", 0),
         (level0 * "&INDATA BODY1=20.0 &END\nNBIN0=9\n", 0),
