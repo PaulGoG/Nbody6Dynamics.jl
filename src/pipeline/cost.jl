@@ -338,16 +338,16 @@ function estimate_cost(
 end
 
 """
-    _multi_cluster(cfg, inp_path) -> Bool
+    _multi_cluster(cfg, record_dir) -> Bool
 
-Whether the engine input `inp_path` holds a configuration of more than one cluster,
-the case `cost.merger_factor` applies to. A generated input has the record of its
-initial conditions beside it (`merger_ic.toml`), whose `cluster_blocks` has one entry
-per cluster: a single cluster generated through the merger stage is not a merger.
-Without a readable record the answer is `cfg.merger.enabled`.
+Whether the engine input of the directory `record_dir` holds a configuration of more
+than one cluster, the case `cost.merger_factor` applies to. A generated input has the
+record of its initial conditions beside it (`merger_ic.toml`), whose `cluster_blocks`
+has one entry per cluster: a single cluster generated through the merger stage is not
+a merger. Without a readable record the answer is `cfg.merger.enabled`.
 """
-function _multi_cluster(cfg::Nbody6Config, inp_path::AbstractString)::Bool
-    record = joinpath(dirname(inp_path), "merger_ic.toml")
+function _multi_cluster(cfg::Nbody6Config, record_dir::AbstractString)::Bool
+    record = joinpath(record_dir, "merger_ic.toml")
     isfile(record) || return cfg.merger.enabled
     parsed = TOML.tryparsefile(record)
     blocks = parsed isa AbstractDict ? get(parsed, "cluster_blocks", nothing) : nothing
@@ -355,7 +355,8 @@ function _multi_cluster(cfg::Nbody6Config, inp_path::AbstractString)::Bool
 end
 
 """
-    estimate_cost(cfg, inp_path; span_nb = nothing, merger = _multi_cluster(cfg, inp_path))
+    estimate_cost(cfg, inp_path; span_nb = nothing,
+                  merger = _multi_cluster(cfg, dirname(inp_path)))
         -> CostEstimate
 
 [`estimate_cost`](@ref) for the engine input file `inp_path`: `N` and
@@ -375,7 +376,7 @@ function estimate_cost(
     cfg::Nbody6Config,
     inp_path::AbstractString;
     span_nb::Union{Nothing,Real} = nothing,
-    merger::Bool = _multi_cluster(cfg, inp_path),
+    merger::Bool = _multi_cluster(cfg, dirname(inp_path)),
 )::CostEstimate
     sizes = _input_sizes(inp_path)
     sizes === nothing && throw(ArgumentError("cost: N and NNBOPT could not be read from $inp_path"))
@@ -412,10 +413,13 @@ function _input_value(inp_path::AbstractString, name::AbstractString)::Union{Not
 end
 
 """
-    _launch_cost_estimate(cfg, input_path, span) -> Union{Nothing,CostEstimate}
+    _launch_cost_estimate(cfg, input_path, span; record_dir = dirname(input_path))
+        -> Union{Nothing,CostEstimate}
 
 The cost estimate of an engine launch from `input_path` over `span` N-body
-time units (`nothing`: the input's `TCRIT`), logged in one line. `nothing`
+time units (`nothing`: the input's `TCRIT`), logged in one line. `record_dir` is
+the directory with the record of the run's initial conditions
+([`_multi_cluster`](@ref)), to be given when the input is a copy elsewhere. `nothing`
 when `cfg.cost.enabled` is false, and when the estimate cannot be made from
 the input (logged as a warning; a launch is never aborted for it). An
 estimate beyond `cost.budget_hours` raises an `ArgumentError` with
@@ -424,11 +428,12 @@ estimate beyond `cost.budget_hours` raises an `ArgumentError` with
 function _launch_cost_estimate(
     cfg::Nbody6Config,
     input_path::AbstractString,
-    span::Union{Nothing,Real},
+    span::Union{Nothing,Real};
+    record_dir::AbstractString = dirname(input_path),
 )::Union{Nothing,CostEstimate}
     cfg.cost.enabled || return nothing
     estimate = try
-        estimate_cost(cfg, input_path; span_nb = span)
+        estimate_cost(cfg, input_path; span_nb = span, merger = _multi_cluster(cfg, record_dir))
     catch e
         e isa Union{ArgumentError,ErrorException,SystemError,Base.IOError} || rethrow()
         @warn "cost: no estimate for $(basename(input_path)): $(sprint(showerror, e))"

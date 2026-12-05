@@ -161,11 +161,11 @@
             CostConfig(),
         )
         record = joinpath(dir, "merger_ic.toml")
-        @test Nbody6Dynamics._multi_cluster(merging, inp)            # no record: the stage decides
-        @test !Nbody6Dynamics._multi_cluster(cost_cfg(), inp)
+        @test Nbody6Dynamics._multi_cluster(merging, dir)            # no record: the stage decides
+        @test !Nbody6Dynamics._multi_cluster(cost_cfg(), dir)
         @test estimate_cost(merging, inp).rate_s_per_nb == 2 * cost_rate(20_000)
         write(record, "cluster_blocks = [[[1, 1638], [1639, 20000]]]\norbit_mode = \"single\"\n")
-        @test !Nbody6Dynamics._multi_cluster(merging, inp)
+        @test !Nbody6Dynamics._multi_cluster(merging, dir)
         e = estimate_cost(merging, inp)
         @test e.rate_s_per_nb == cost_rate(20_000) && !occursin("merger factor", e.basis)
         @test estimate_cost(merging, inp; merger = true).rate_s_per_nb == 2 * cost_rate(20_000)
@@ -173,12 +173,48 @@
             record,
             "cluster_blocks = [[[1, 10000]], [[10001, 20000]]]\norbit_mode = \"kepler\"\n",
         )
-        @test Nbody6Dynamics._multi_cluster(merging, inp)
+        @test Nbody6Dynamics._multi_cluster(merging, dir)
         e = estimate_cost(merging, inp)
         @test e.rate_s_per_nb == 2 * cost_rate(20_000) && occursin("merger factor", e.basis)
         write(record, "cluster_blocks = [[[1, 10000]\n")           # cut record: the stage decides
-        @test Nbody6Dynamics._multi_cluster(merging, inp)
+        @test Nbody6Dynamics._multi_cluster(merging, dir)
         rm(record)
+
+        # The estimate before a resume or a restart is made from a temporary copy of the
+        # restart input: the record is the one of the run's output directory all the same.
+        # A budget between the table's rate and twice that passes for one cluster only
+        continued = mktempdir()
+        engine = joinpath(continued, "engine", "build", "nbody6++")
+        mkpath(dirname(engine))
+        write(engine, "#!/bin/bash\n")
+        chmod(engine, 0o755)
+        out_dir = joinpath(continued, "run", "output")
+        mkpath(out_dir)
+        original = joinpath(out_dir, "merger.inp")
+        write(
+            original,
+            "&INNBODY6\nKSTART=1,TCOMP=1E+08,TCRTP0=3600 /\n\n" *
+            "&ININPUT\nN=1000, NNBOPT=50, TCRIT=2.0, DTADJ=1.0, DELTAT=1.0 /\n",
+        )
+        refusing = Nbody6Config(
+            InstallConfig(; install_dir = joinpath(continued, "engine")),
+            BuildConfig(; enable_gpu = false, enable_mpi = false, enable_hdf5 = false),
+            SimulationConfig(; binary_name = "nbody6++"),
+            PostprocessConfig(),
+            VisualizationConfig(),
+            MergerPipelineConfig(; enabled = true),
+            ClusterConfig(),
+            CostConfig(; budget_hours = 1.5 * cost_rate(1000) * 1000 / 3600, on_exceed = "refuse"),
+        )
+        write(joinpath(out_dir, "merger_ic.toml"), "cluster_blocks = [[[1, 1000]]]\n")
+        @test Nbody6Dynamics._restart_preflight(refusing, continued, original, 1000.0) === nothing
+        write(joinpath(out_dir, "merger_ic.toml"), "cluster_blocks = [[[1, 500]], [[501, 1000]]]\n")
+        @test_throws ArgumentError Nbody6Dynamics._restart_preflight(
+            refusing,
+            continued,
+            original,
+            1000.0,
+        )
 
         bad = joinpath(dir, "no_nnbopt.inp")
         write(bad, "&ININPUT\nN=20000, TCRIT=5.0 /\n")

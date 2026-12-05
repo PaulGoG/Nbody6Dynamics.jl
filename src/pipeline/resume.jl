@@ -954,7 +954,7 @@ function _restart_preflight(
         write(io, restart_text)
         close(io)
         with_logger(NullLogger()) do
-            _launch_cost_estimate(cfg, path, tcrit_extra)
+            _launch_cost_estimate(cfg, path, tcrit_extra; record_dir = dirname(original_inp))
         end
     end
     return nothing

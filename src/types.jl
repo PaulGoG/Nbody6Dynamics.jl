@@ -535,8 +535,8 @@ into the segment record, and compared with a budget.
 - `table`: rows `[N, s_per_nb]` (≥ 2 rows, strictly increasing `N`,
   positive rates) replacing the built-in table measured on one H200 NVL
   device; empty = the built-in table
-- `merger_factor`: factor applied to the rate of a two-cluster (merger)
-  configuration, whose time unit is set by the whole configuration; > 0
+- `merger_factor`: factor applied to the rate of a configuration of more than
+  one cluster, whose time unit is set by the whole configuration; > 0
 - `budget_hours`: wall-time budget of one run [h]; ≥ 0, `0` = no check
 - `on_exceed`: `"warn"` or `"refuse"` when the estimate exceeds the budget
 """
