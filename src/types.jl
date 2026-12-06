@@ -251,7 +251,7 @@ bound set.
   and under the spins the engine stored ([`bh_merger_retention`](@ref)); requires
   `gw_catalogues`
 - `gw_retention_draws`: draws of spin directions and merger phase per row; ≥ 1
-- `gw_retention_seed`: seed of these draws
+- `gw_retention_seed`: seed of these draws; ≥ 0
 - `gw_retention_metallicity`: metallicity Z of the natal spin models; finite and ≥ 0
   (the `zmet` of the run's stellar evolution, when the table is to describe that run)
 - `collision_catalogue`: write `collision_catalogue.csv` (every collision of

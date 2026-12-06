@@ -182,7 +182,7 @@ Every key below is parsed by `load_config` (`src/config.jl`). Missing keys fall 
 | `gw_observer_seed`    | Int    | `1`      | Seed of the drawn sky positions and orientation angles |
 | `gw_retention`        | Bool   | `false`  | Write `bh_merger_retention.csv`: for every merger of two black holes in the merger catalogue, the probability that the remnant stays in the cluster at the escape speed `v_esc_cluster_kms` of that merger, by Monte Carlo over spin directions and merger phase with the fits of the engine's recoil routine. One row per natal spin model (`zero`, `fuller`, `mesa`, `geneva`) and orientation (isotropic, aligned) for a first-generation merger, and one row with the spins the engine stored; a merger of a later generation in a run without recoil is flagged `upper_limit`. Needs `gw_catalogues = true` |
 | `gw_retention_draws`  | Int    | `20000`  | Draws of spin directions and merger phase per row; ≥ 1 |
-| `gw_retention_seed`   | Int    | `1`      | Seed of these draws |
+| `gw_retention_seed`   | Int    | `1`      | Seed of these draws; ≥ 0 |
 | `gw_retention_metallicity` | Float | `0.001` | Metallicity Z of the natal spin models; ≥ 0 (set it to `merger.stellar.zmet` of the run the table describes) |
 | `population_q_min`    | Float  | `0.5`    | Mass-ratio limit of the q-restricted fraction; 0 < q_min < 1 |
 | `population_m1_min`, `population_m1_max` | Float | `0.47`, `0.76` | Primary-mass window of the q-restricted fraction [M☉], by default that of Milone et al. (2012, doi:10.1051/0004-6361/201016384); 0 ≤ `m1_min < m1_max` |

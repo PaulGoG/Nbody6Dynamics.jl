@@ -20,6 +20,9 @@ entries say so.
   `confirm_segment_ended` has removed it on the caller's statement. A job waits up to a minute for the claim of
   the call that submitted it, and a job that is refused leaves a ledger row with the status `refused`. The exit
   hooks release the claims of a process that ends on SIGINT or SIGTERM; the manual says what does not release one.
+  A claim is replaced or removed for another process only while a second file, `<run_dir>.claim.break`, is held;
+  a process that dies inside those few file operations leaves it, and the run is refused until it is removed by
+  hand.
 - `:gw_remnant` events. From `v2026.07.28` the engine prints a line `GW remnant` behind the `GW recoil` line of a
   merger of two compact bodies. `read_evolution_events` reads it as a `GWEvent` with new fields (`path`,
   `kick_option`, `bh_spin_option`, `cos_theta1`, `cos_theta2`, `delta_phi`, `merger_phase`, `eta`, `v_m_kms`,
@@ -62,8 +65,11 @@ entries say so.
   spins) where an earlier tag kept it; `gw_recoil` decides the kick alone. An `&INBSE kicktype` outside −2 to 1
   stops the engine at start-up.
 - `merger.nbody6.gw_recoil` other than `"off"` is refused on an engine tag of the fork before `v2026.07.28`, and
-  so is the first launch of a hand-written input whose `&INBSE` sets a `kicktype` other than −2. A reference that
-  is no tag of the fork (a commit, a branch) cannot be placed and gives a warning.
+  so is every launch, restarts included, of an input whose `&INBSE` sets a `kicktype` other than −2 (the last
+  entry of the group, as the engine reads it). A reference that is no tag of the fork (a commit, a branch) cannot
+  be placed and gives a warning. The reference names what a new clone checks out, and an engine tree that is
+  already there is built as it stands: a recoil is therefore refused as well when the recoil routine of the tree
+  in `install.install_dir` is the old one, whatever the reference says.
 - `GWEvent` and `GWMergerRow` have more fields (above); code that builds either by position needs the new ones.
 
 ### Fixed
@@ -75,9 +81,19 @@ entries say so.
   passes) and lists those of two compact bodies with the channel `:collision`; generations count over both
   files. In a run of 6 000 stars with one merger of two black holes the catalogue had no row and has one now.
 - `trigger_kind` of the merger catalogue was `:unknown` for an inspiral that ran into the engine's coalescence
-  test: the engine tests behind the last decay it applied, so the last decay record can lie above the test (25.2
-  Schwarzschild radii for a circular pair of 30 + 20 M☉ against the test's 25). Such a merger is now `:inspiral`,
-  when the Peters time of its last decay record ends before the merger record.
+  test. The catalogue compared a(1 − e) of the last decay record with 25 Schwarzschild radii, which for a
+  circular pair of 30 + 20 M☉ is 25.2; the engine tests the pericentre behind the decay step, which the record
+  prints (24.99). `:q25rs` is now decided on that pericentre as well, and a new class `:inspiral` marks a merger
+  whose last decay record meets neither test but has a Peters time that ends before the merger record.
+- Times of the engine log are printed to six digits and were compared exactly with the times of the merger and
+  escape records, which have more: a decay line rounded up beyond the merger record was not taken as its trigger
+  state, and `flag_kept_in_sim` matched the two escape times of a pair to 10⁻⁶, which half of the true matches
+  miss. Both comparisons allow for the printed precision now.
+- `generation` of the merger catalogue undercounted when a remnant kept the other of its two names: after the
+  mergers (1, 2) and (1, 3), a merger (3, 4) had generation 2. The remnant carries the mergers of both bodies
+  under either name.
+- Without a `GW remnant:` line, `spin1` and `spin2` of the merger catalogue were the spins of the recoil line in
+  the order of that line; they are given by its names now.
 - `flag_kept_in_sim` of the escaped-binary catalogue was `true` for every escaping pair, removed by the engine
   or not: it looked for a component name in `esc.11`, where the engine lists a removed pair under the name of
   its centre of mass. A record under that name (`name_cm` of the escape line) now counts.
@@ -88,7 +104,8 @@ entries say so.
   recorded with the status `span_end` (the run's end time being `TCRIT` of the original input or the later end of
   an earlier restart; the time reached is read from the `END RUN` line), and `resume_run`, `resume_pipeline`, the
   sweep re-entry and the job chain continue the run from the dump the segment ended on, without a repeated
-  interval. Records written before keep their status.
+  interval. The engine ends a run at the first adjustment beyond `TCRIT − 20 DTMIN`; a restart that reached that
+  adjustment has completed the run. Records written before keep their status.
 
 ## [0.12.1] — 2026-12-06
 

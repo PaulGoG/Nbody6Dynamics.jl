@@ -357,6 +357,18 @@ using StableRNGs: StableRNG
             ),
         )
         @test other.flag_kept_in_sim
+        # the two escape times are printed to six digits each: equal within 2×10⁻⁵
+        at(t_myr) = only(
+            nd.escaped_binary_catalogue(
+                evlog;
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                escapers = [EscaperRecord(t_myr, 50.0, 0.0, 10.0, 14, 10007, 0.0, 0.0)],
+            ),
+        )
+        @test !at(250.5 * tstar * (1 + 8.0e-6)).flag_kept_in_sim
+        @test at(250.5 * tstar * (1 + 1.0e-4)).flag_kept_in_sim
         evlog.escape[end] = as_logged
         x = only(
             nd.escaped_binary_catalogue(
@@ -677,6 +689,116 @@ using StableRNGs: StableRNG
         pop!(evlog.gw)
         push!(evlog.gw, near(1e-7, 0.5))
         @test merged_at(301.0).trigger_kind === :unknown
+        pop!(evlog.gw)
+
+        # The engine's own test is on the pericentre behind the decay step, which the record
+        # prints with the Schwarzschild radius: 24.99 of them here, where a(1 − e) is above 25
+        push!(
+            evlog.gw,
+            GWEvent(;
+                (
+                    k => getfield(near(1.3e-10, 0.0), k) for
+                    k in fieldnames(GWEvent) if !(k in (:qperi_nb, :rschw_nb))
+                )...,
+                qperi_nb = 24.99 * 4.8e-12,
+                rschw_nb = 4.8e-12,
+            ),
+        )
+        @test merged_at(300.0).trigger_kind === :q25rs
+        pop!(evlog.gw)
+        # A decay line prints six digits of its time: at 300.001 it is the last state of a
+        # merger recorded at 300.0006, not a record behind it
+        push!(
+            evlog.gw,
+            GWEvent(;
+                (
+                    k => getfield(near(1.3e-10, 0.0), k) for
+                    k in fieldnames(GWEvent) if k !== :time_nb
+                )...,
+                time_nb = 300.001,
+            ),
+        )
+        rounded_up = merged_at(300.0006)
+        @test rounded_up.trigger_kind === :inspiral && isfinite(rounded_up.a_trigger_au)
+        pop!(evlog.gw)
+        # a chain coalescence of coal.24 stays one, whatever the last decay record says
+        push!(evlog.gw, near(1.3e-10, 0.0))
+        chain_record = CoalescenceRecord(;
+            (
+                k => getfield(coal(300.0, 51, 52), k) for
+                k in fieldnames(CoalescenceRecord) if k !== :channel
+            )...,
+            channel = :chain,
+        )
+        @test only(
+            nd.gw_merger_catalogue(
+                evlog,
+                [chain_record],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+            ),
+        ).trigger_kind === :chain
+        pop!(evlog.gw)
+        # Generations: the remnant carries the mergers of both bodies under either name
+        tree(records) = [
+            m.generation for m in nd.gw_merger_catalogue(
+                evlog,
+                CoalescenceRecord[],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                collisions = records,
+            )
+        ]
+        @test tree([
+            collision(100.0, 61, 62),
+            collision(200.0, 61, 63),
+            collision(300.0, 63, 64),
+        ]) == [1, 2, 3]
+        @test tree([
+            collision(100.0, 61, 62),
+            collision(150.0, 63, 64),
+            collision(200.0, 61, 63),
+            collision(300.0, 63, 65),
+        ]) == [1, 1, 3, 4]
+        # Escape times are printed to six digits: one at the time of the merger can lie just
+        # below it, and one at the time of the next merger belongs to that one
+        @test escape_of([coal(700.0004, 21, 22)], [gone(700.0, 21, 47.7)]) == [700.0 * tstar]
+        times = escape_of([coal(700.0, 21, 22), coal(900.0004, 21, 30)], [gone(900.0, 21, 70.0)])
+        @test isnan(times[1]) && times[2] == 900.0 * tstar
+        # Without a remnant line the spins of the recoil line go to its names
+        push!(
+            evlog.gw,
+            GWEvent(;
+                line = 9,
+                interval = 1,
+                time_nb = 800.0,
+                kind = :gw_recoil,
+                name1 = 72,
+                name2 = 71,
+                kstar1 = 14,
+                kstar2 = 14,
+                m1_msun = 20.0,
+                m2_msun = 30.0,
+                spin1 = 0.2,
+                spin2 = 0.9,
+                v_kick_kms = 50.0,
+            ),
+        )
+        by_name = only(
+            nd.gw_merger_catalogue(
+                evlog,
+                [coal(800.0, 71, 72)],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+            ),
+        )
+        @test (by_name.spin1, by_name.spin2) == (0.9, 0.2)
         pop!(evlog.gw)
 
         # a run whose mergers all went through CMBODY has no row without the collision records

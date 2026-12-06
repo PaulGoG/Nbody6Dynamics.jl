@@ -615,6 +615,8 @@ function _validate_estimators(pp::PostprocessConfig)
     )
     pp.gw_retention_draws ≥ 1 ||
         _config_error("postprocess.gw_retention_draws", "must be ≥ 1; got $(pp.gw_retention_draws)")
+    pp.gw_retention_seed ≥ 0 ||
+        _config_error("postprocess.gw_retention_seed", "must be ≥ 0; got $(pp.gw_retention_seed)")
     (isfinite(pp.gw_retention_metallicity) && pp.gw_retention_metallicity ≥ 0) || _config_error(
         "postprocess.gw_retention_metallicity",
         "must be finite and ≥ 0; got $(pp.gw_retention_metallicity)",

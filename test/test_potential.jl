@@ -131,6 +131,9 @@ end
     @test v ≈ sqrt(8.0) && t_used == 2.0
     @test all(isnan, provider(0.5, origin, (0, 0)))
     @test all(isnan, snapshot_cluster_escape(Snapshot[])(1.0, origin, (0, 0)))
+    # the header holds the time as a Float32: a snapshot at 0.3 is the one of a merger at 0.3
+    @test Float64(Float32(0.3)) > 0.3
+    @test snapshot_cluster_escape([pair_at(0.3, 1.0)])(0.3, origin, (0, 0))[1] ≈ 2.0
 
     # The pipeline gives the catalogue no provider when the units of the stdout capture are not
     # those of the snapshots (a capture without them has a length and a velocity unit of 1)
