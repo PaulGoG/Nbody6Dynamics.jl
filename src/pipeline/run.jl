@@ -508,25 +508,31 @@ function _ininput_values(
 end
 
 """
-    _group_region(code, group, from) -> Union{Nothing,UnitRange{Int}}
+    _group_region(text, group, from) -> Union{Nothing,@NamedTuple{stop::Int,body::String}}
 
-The namelist group `group` in the comment-free input text `code`
-([`_namelist_code`](@ref)), searched from index `from` as the compiler's reader
-searches it ([`_find_group`](@ref)): the header is an `&` or `\$` with the group
-name behind it, in either case of the letters, at any position and followed by a
-separator; the group ends at the first `/`, `&END` or `\$END` behind the header,
-whatever follows the `END`. `nothing` without such a header.
+The namelist group `group` in the engine input `text`, searched from index `from` as
+the compiler's reader searches it ([`_find_group`](@ref), which reads the text with
+its comments: the `!` of `&! …` starts none): the header is an `&` or `\$` with the
+group name behind it, in either case of the letters, at any position and followed by
+a separator. `body` is the text behind the header name without its comments, to the
+end of the group, the first `/`, `&END` or `\$END` whatever follows the `END`, with
+that character; `stop` is the index of that character in `text`, the last index of
+`text` for a group that is not closed. `nothing` without such a header.
 """
 function _group_region(
-    code::AbstractString,
+    text::AbstractString,
     group::AbstractString,
     from::Integer,
-)::Union{Nothing,UnitRange{Int}}
-    found = _find_group(code, uppercase(group), from)
+)::Union{Nothing,@NamedTuple{stop::Int,body::String}}
+    found = _find_group(text, uppercase(group), from)
     found === nothing && return nothing
-    opening, behind = found
-    closing = behind > lastindex(code) ? nothing : findnext(r"/|[&$]END"i, code, behind)
-    return opening:(closing === nothing ? lastindex(code) : first(closing))
+    behind = found[2]
+    behind > lastindex(text) && return (stop = lastindex(text), body = "")
+    # behind the header a `!` starts a comment; blanks of the same length keep the indices
+    rest = replace(SubString(text, behind), r"![^\n]*" => comment -> " "^ncodeunits(comment))
+    closing = findfirst(r"/|[&$]END"i, rest)
+    stop = closing === nothing ? lastindex(rest) : first(closing)
+    return (stop = behind - 1 + stop, body = String(SubString(rest, 1, stop)))
 end
 
 """
@@ -538,22 +544,29 @@ one the engine's READ assigns, when the input is of the forms the package reads
 ([`_ininput_values`](@ref)). Otherwise, and for `NBIN0` of `&INDATA`, which is read
 at the first start only, it is the last `name=` followed by a number in the group
 of the variable ([`_group_region`](@ref); a namelist READ assigns in the order of
-the entries, and a repeat count `1*` before the number is passed over), in either
-case of the letters. `&ININPUT` is the first group of that name in the file,
-`&INDATA` the first one below the line on which `&ININPUT` ends, as the engine's
-READs follow one another. Nothing outside the group is read: no note before the groups, no other
-group, nothing behind the end of the group. A variable of another group is the first
-such entry from the first group header of the file on, an `&` or `\$` at the start of
-a line or behind a blank that a letter follows.
+the entries), in either case of the letters. A number is a decimal constant with a
+digit in it, with a repeat count `r*` directly before it or none, and with a
+separator behind it: a blank, a line end, a comma, a semicolon, the `/` of the group
+or the end of the text. A name without such a number is no entry, as for the reader:
+a null value (`NBIN0=,`, `NBIN0=1*` before the next name) leaves the variable as it
+was, and so does a number with the `&END` of the group directly behind it.
+`&ININPUT` is the first group of that name the reader finds, `&INDATA` the first one
+below the line on which `&ININPUT` ends, as the engine's READs follow one another.
+Nothing outside the group is read: no note before the groups, no other group,
+nothing behind the end of the group. A variable of another group is the first such
+entry from the first group header of the file on, an `&` or `\$` at the start of a
+line or behind a blank that a letter follows, in the text without its comments
+([`_namelist_code`](@ref)).
 
-Three things the search does not follow. It knows no quotes: a `/` inside a string
-ends the group for it, and the number is then not found. It does not read the
-group: an entry behind an error of the group (a name the group does not hold) is
-returned, though the reader stops before it. And it follows the order of the
-engine's READs no further than above: a note that names `&ININPUT` before the groups
-is taken for the group, and the engine reaches `&INDATA` only when the three stellar
-groups stand before it or `LEVEL` is `'0'`, leaving `NBIN0` unassigned otherwise,
-where this search still returns the number of the group.
+Three things the search does not follow. It knows no quotes: a `/` or a `!` inside
+a string ends the group or starts a comment for it, and the number is then not
+found. It does not read the group: an entry behind an error of the group (a name the
+group does not hold, a value the reader refuses) is returned, though the reader
+stops before it. And it follows the order of the engine's READs no further than
+above: a note that names `&ININPUT` before the groups is taken for the group, and
+the engine reaches `&INDATA` only when the three stellar groups stand before it or
+`LEVEL` is `'0'`, leaving `NBIN0` unassigned otherwise, where this search still
+returns the number of the group.
 """
 function _input_entry(
     text::AbstractString,
@@ -565,22 +578,27 @@ function _input_entry(
         values = _ininput_values(text, source)
         values === nothing || return get(values, name, nothing)
     end
-    code = _namelist_code(text)
-    # a value with its repeat count passed over; `r*` without a value is a null value
-    entry = Regex("\\b" * name * "\\s*=\\s*(?:[0-9]+\\s*\\*\\s*)?([0-9.eEdD+-]++)(?!\\s*\\*)", "i")
+    # a number with a digit, its repeat count passed over, a separator behind it
+    entry = Regex(
+        "\\b" *
+        name *
+        raw"\s*=\s*(?:[0-9]+\*)?([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?)(?=[\s,;/]|$)",
+        "i",
+    )
     if !(of_input || name == "NBIN0")
+        code = _namelist_code(text)
         opening = findfirst(r"(?<![^\s])[&$][A-Za-z]", code)
         m = match(entry, code, opening === nothing ? 1 : first(opening))
         return m === nothing ? nothing : String(something(m.captures[1]))
     end
-    own = _group_region(code, "ININPUT", 1)
+    own = _group_region(text, "ININPUT", 1)
     if own !== nothing && !of_input
         # the READ of the next group starts on the line below the end of this one
-        below = findnext('\n', code, last(own))
-        own = below === nothing ? nothing : _group_region(code, "INDATA", below)
+        below = findnext('\n', text, own.stop)
+        own = below === nothing ? nothing : _group_region(text, "INDATA", below)
     end
     own === nothing && return nothing
-    entries = collect(eachmatch(entry, SubString(code, first(own), last(own))))
+    entries = collect(eachmatch(entry, own.body))
     return isempty(entries) ? nothing : String(something(last(entries).captures[1]))
 end
 

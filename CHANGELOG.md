@@ -18,10 +18,14 @@ entries say so.
   compiler's reader takes that group: its header behind any character, its end at `/`, `&END` or `$END` whatever
   follows the `END`, of two entries the last, `&INDATA` behind the end of `&ININPUT`. `NBIN0` was searched from
   the first group header to the end of the file before, so an entry behind the `/` of `&INDATA` was taken, and
-  in 0.12.0 a note before the groups too when every header followed another character. The docstring of the
-  search names what it still does not follow: quotes, an error inside the group, and the stellar groups between
-  the two (an `&INDATA` the engine does not reach, because they are missing at a level other than `'0'`, gives
-  its `NBIN0` all the same).
+  in 0.12.0 a note before the groups too when every header followed another character. A value is now a number
+  with a digit in it and a separator behind it: a name left without a value before a name in `E` or `D`
+  (`NBIN0=1* EPOCH0=0.0`) gave that letter as the number, which lost `NBIN0`, refused `N` or failed the cost
+  estimate, and a number with the `&END` of its group glued to it was taken although the reader does not assign
+  it. The group is searched in the text with its comments, as the reader does, for which the `!` of `&! …`
+  starts none. The docstring of the search names what it still does not follow: quotes, an error inside the
+  group, and the stellar groups between the two (an `&INDATA` the engine does not reach, because they are
+  missing at a level other than `'0'`, gives its `NBIN0` all the same).
 - The cost estimate of a launch charged `cost.merger_factor` to every input the merger stage had generated, a
   single cluster included: its estimated wall time, the rate logged in `RUN_INFO.toml` and the budget check were
   twice the table's, and a budget set from a measured rate refused the launch under `on_exceed = "refuse"`. The
