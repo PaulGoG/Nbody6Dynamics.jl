@@ -216,6 +216,33 @@
             @test_logs (:warn, r"is no tag of the engine fork") check("da6cc04", recoil)
             @test_logs (:warn, r"is no tag of the engine fork") check("", recoil)
         end
+        # the input as it is launched: kicktype of &INBSE, in any case of the letters, −2
+        # when it is not set
+        dir = mktempdir()
+        input(group) = (
+            p = joinpath(dir, "in.inp");
+            write(
+                p,
+                "&INNBODY6 KSTART=1 /\n&ININPUT N=100,NNBOPT=10,TCRIT=1.0,Level='C' /\n" *
+                "&INSSE /\n" *
+                group *
+                "\n&INCOLL /\n",
+            );
+            p
+        )
+        check_input = Nbody6Dynamics._check_recoil_input
+        @test check_input(input("&INBSE /"), "v2026.07.27") === nothing
+        @test check_input(input("&INBSE kicktype=-2 /"), "v2026.07.27") === nothing
+        @test_throws r"kicktype = 1 in in\.inp needs the engine fork at v2026\.07\.28" check_input(
+            input("&INBSE bhspinfl=5,kicktype=1 /"),
+            "v2026.07.27",
+        )
+        @test_throws ArgumentError check_input(input("&INBSE KICKTYPE = 0 /"), "v2026.07.20")
+        @test_logs check_input(input("&INBSE kicktype=1 /"), "v2026.07.28")
+        @test_logs (:warn, r"is no tag of the engine fork") check_input(
+            input("&INBSE kicktype=-1 /"),
+            "main",
+        )
     end
 
     @testset "Engine amendments carried by the fork are not rewritten" begin

@@ -939,6 +939,8 @@ function _execute_simulation(
     binary = _find_binary(src_dir, sim.binary_name, cfg.build)
     # A restart takes its sizes from the dump, which the same build wrote.
     is_restart || _check_engine_limits(input_path, _engine_limits(src_dir))
+    # A recoil needs the engine tag with the corrected routine, whoever wrote the input
+    is_restart || _check_recoil_input(input_path, cfg.install.ref)
     # Known at the first launch, not when the run is to be continued
     refusal = is_restart ? "" : _restart_refusal(input_path)
     isempty(refusal) ||
@@ -1633,20 +1635,39 @@ and left the remnant with the summed mass. A reference that is no tag of the for
 """
 function _check_recoil_engine(ref::AbstractString, gw_recoil::AbstractString)
     gw_recoil == "off" && return nothing
+    return _check_recoil_tag(ref, "merger.nbody6.gw_recoil = \"$gw_recoil\"")
+end
+
+"""
+    _check_recoil_input(inp_path, ref)
+
+[`_check_recoil_engine`](@ref) for the engine input `inp_path` as it is launched: the
+`kicktype` of its `&INBSE` group ([`_input_entry`](@ref); −2, the engine's default,
+when the input does not set it). The check of every first launch, whoever wrote the
+input.
+"""
+function _check_recoil_input(inp_path::AbstractString, ref::AbstractString)
+    entry = _input_entry(read(inp_path, String), inp_path, "KICKTYPE")
+    kicktype = entry === nothing ? nothing : tryparse(Int, entry)
+    (kicktype === nothing || kicktype == -2) && return nothing
+    return _check_recoil_tag(ref, "kicktype = $kicktype in $(basename(inp_path))")
+end
+
+"""The refusal or the warning of [`_check_recoil_engine`](@ref) for the setting `what` (in words) on the engine reference `ref`."""
+function _check_recoil_tag(ref::AbstractString, what::AbstractString)
     n = _fork_tag_number(ref)
     if n === nothing
-        @warn "merger.nbody6.gw_recoil = \"$gw_recoil\": install.ref = \"$ref\" is no tag of the " *
-              "engine fork (v2026.07.N), so it cannot be told whether its recoil routine is the " *
-              "one of $(_RECOIL_ENGINE_TAG); the routine of the earlier tags is not to be used"
+        @warn "$what: install.ref = \"$ref\" is no tag of the engine fork (v2026.07.N), so it " *
+              "cannot be told whether its recoil routine is the one of $(_RECOIL_ENGINE_TAG); " *
+              "the routine of the earlier tags is not to be used"
     elseif n < something(_fork_tag_number(_RECOIL_ENGINE_TAG))
         throw(
             ArgumentError(
-                "merger.nbody6.gw_recoil = \"$gw_recoil\" needs the engine fork at " *
-                "$(_RECOIL_ENGINE_TAG) or later; install.ref is \"$ref\". The recoil routine of " *
-                "the earlier tags exchanged the spins of unequal masses, reset a spin of zero to " *
-                "0.5, drew angles from a generator that a restart does not restore, and left the " *
-                "remnant with the summed mass. Set install.ref and rebuild the engine, or run " *
-                "with gw_recoil = \"off\"",
+                "$what needs the engine fork at $(_RECOIL_ENGINE_TAG) or later; install.ref is " *
+                "\"$ref\". The recoil routine of the earlier tags exchanged the spins of unequal " *
+                "masses, reset a spin of zero to 0.5, drew angles from a generator that a restart " *
+                "does not restore, and left the remnant with the summed mass. Set install.ref and " *
+                "rebuild the engine, or run without a recoil (gw_recoil = \"off\", kicktype = -2)",
             ),
         )
     end
