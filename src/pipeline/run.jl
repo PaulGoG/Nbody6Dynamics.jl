@@ -531,7 +531,8 @@ function _group_region(
     # behind the header a `!` starts a comment; blanks of the same length keep the indices
     rest = replace(SubString(text, behind), r"![^\n]*" => comment -> " "^ncodeunits(comment))
     closing = findfirst(r"/|[&$]END"i, rest)
-    stop = closing === nothing ? lastindex(rest) : first(closing)
+    closing === nothing && return (stop = lastindex(text), body = rest)
+    stop = first(closing)
     return (stop = behind - 1 + stop, body = String(SubString(rest, 1, stop)))
 end
 

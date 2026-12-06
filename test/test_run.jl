@@ -1387,6 +1387,10 @@ end
           (n = 1000, nnbopt = 40, nbin0 = 25)
     write(as_read, commented * ",DTADJ=0.5,DTADJ=1* DELTAT=1.0 /\n&INDATA NBIN0=25 /\n")
     @test Nbody6Dynamics._input_value(as_read, "DTADJ") == 0.5
+    # a group that is not closed ends with the text, also behind a comment in other letters
+    @test sizes_of(commented * " ! Sterne: é") == (n = 1000, nnbopt = 40, nbin0 = 0)
+    @test sizes_of(level0 * "&INDATA NBIN0=25 ! Doppelsterne: é") ==
+          (n = 1000, nnbopt = 40, nbin0 = 25)
     @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nTCRIT=5.0 &ENDINPUT\nnnbopt=3\n") === nothing
     @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nN=2000,NNBOPT=40,TCRIT=5.0 /\n") ==
           (n = 2000, nnbopt = 40, nbin0 = 0)
