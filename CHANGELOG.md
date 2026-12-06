@@ -4,6 +4,59 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Added
+
+- A launch claim. Every call that starts, continues or settles a run holds the file `<run_dir>.claim`, created
+  exclusively, from its first reading of the run to its return: `run_pipeline`, `run_simulation` and `submit_run`
+  with a run id, `resume_run`, `restart_simulation`, `resume_pipeline`, `restart_pipeline`, the worker of a sweep
+  point, `cluster_segment`, `submit_restart`, `confirm_segment_ended`, and the post-processing phases for the run
+  they write to. Between the reading of a run's record and the segment record of the engine that is then started
+  lie seconds for a resume and minutes for a sweep point that generates its initial conditions first; a second
+  driver that reached the run in that time found it resumable too, and two engines wrote into one output
+  directory. The second process is now refused with the holder's pid, host and entry point. A claim of this host
+  whose process has ended (pid and start time) is replaced; a claim of another host is refused until
+  `confirm_segment_ended` has removed it on the caller's statement. A job waits up to a minute for the claim of
+  the call that submitted it, and a job that is refused leaves a ledger row with the status `refused`. The exit
+  hooks release the claims of a process that ends on SIGINT or SIGTERM; the manual says what does not release one.
+- `:gw_remnant` events. From `v2026.07.28` the engine prints a line `GW remnant` behind the `GW recoil` line of a
+  merger of two compact bodies. `read_evolution_events` reads it as a `GWEvent` with new fields (`path`,
+  `kick_option`, `bh_spin_option`, `cos_theta1`, `cos_theta2`, `delta_phi`, `merger_phase`, `eta`, `v_m_kms`,
+  `v_perp_kms`, `v_par_kms`, `v_fit_kms`, `m_remnant_msun`, `chi_remnant`, `mass_radiated_msun`), and the merger
+  catalogue gains `chi_remnant`, `mass_radiated_msun`, `kick_option` and `bh_spin_option`, with the spins of its
+  two names taken from that line. Runs of earlier tags have no such line; the columns are absent then.
+- A restart request (`cluster/restart.toml`) records the number of segments of the run it was written for, and a
+  job that finds another number marks the request `refused` instead of consuming it.
+
+### Changed
+
+- Engine pin `v2026.07.28` (fork): the recoil routine of a compact merger is corrected. Before, the spins of
+  unequal masses could reach the fit exchanged, a spin of zero was reset to 0.5, an angle was converted with
+  π = 3, three of the random angles came from a generator that the input does not seed and a dump does not hold,
+  and the remnant kept the summed mass. Now the spins are taken as stored, heavier body first, the six draws per
+  merger come from the engine's seeded generator, the remnant spin is the generic-spin fit of Hofmann, Barausse &
+  Rezzolla (2016, DOI 10.3847/2041-8205/825/2/L19) and the remnant mass the fit of Jiménez-Forteza et al. (2017,
+  DOI 10.1103/PhysRevD.95.064024) on the aligned spin components. The mass and the spin of the remnant of two
+  black holes follow the fits under every `gw_recoil`, `"off"` included, so a run on this tag loses the radiated
+  mass at each such merger (4.5 % of the summed mass for a mass ratio 2:3 without spins) where an earlier tag
+  kept it; `gw_recoil` decides the kick alone. An `&INBSE kicktype` outside −2 to 1 stops the engine at start-up.
+- `merger.nbody6.gw_recoil` other than `"off"` is refused on an engine tag of the fork before `v2026.07.28`, and
+  so is the first launch of a hand-written input whose `&INBSE` sets a `kicktype` other than −2. A reference that
+  is no tag of the fork (a commit, a branch) cannot be placed and gives a warning.
+- `GWEvent` and `GWMergerRow` have more fields (above); code that builds either by position needs the new ones.
+
+### Fixed
+
+- A restart for a span that ends before the run's end time no longer ends the run. The engine prints `END RUN`
+  at the end of the span it was given, and that line was the whole test: `restart_pipeline` post-processed and
+  stamped the run, `resume_run` found nothing to resume, a re-entered sweep counted the point as done and a job
+  chain stopped, although the manual says that a shorter restart does not shorten the run. Such a segment is now
+  recorded with the status `span_end` (the run's end time being `TCRIT` of the original input or the later end of
+  an earlier restart; the time reached is read from the `END RUN` line), and `resume_run`, `resume_pipeline`, the
+  sweep re-entry and the job chain continue the run from the dump the segment ended on, without a repeated
+  interval. Records written before keep their status.
+
 ## [0.12.1] — 2026-12-06
 
 ### Fixed

@@ -214,9 +214,10 @@
     @testset "GW recoil and GW remnant of fork v2026.07.28" begin
         # The two lines kickGW.f printed for a planted pair of 30 + 20 M☉ without spins (scratch
         # build of the fork, roadmap 9.15). The values asserted are those of the fits for that
-        # pair: mass-asymmetry kick 107.385 km/s, remnant mass 47.76156 M☉ and spin 0.66387
-        # (Lousto et al. 2012, Jiménez-Forteza et al. 2017, Hofmann et al. 2016), not read off
-        # the lines by this reader
+        # pair: mass-asymmetry kick 107.385 km/s, radiated fraction 0.0447692708 of the summed
+        # mass (η = 0.24, no spins) and remnant spin 0.66387 (Lousto et al. 2012,
+        # Jiménez-Forteza et al. 2017, Hofmann et al. 2016), not read off the lines by this
+        # reader. The masses are those the engine carried, 30.000012 + 20.000008 M☉
         recoil =
             " GW recoil:     TIME[NB] I12 N12 K12   1.598632812E+00         3         4         1" *
             "         2  14  14   2 TIME[Myr] M012[M*] M12[M*]   1.36505E+00  3.00000E+01  2.0000" *
@@ -257,7 +258,7 @@
         @test isapprox(g.v_m_kms, vm; rtol = 1e-5)
         @test g.v_perp_kms == 0.0 && g.v_par_kms == 0.0
         @test g.v_fit_kms == g.v_m_kms && g.v_kick_kms == g.v_fit_kms
-        @test isapprox(g.m_remnant_msun, 47.76156; rtol = 1e-7)
+        @test isapprox(g.m_remnant_msun, (g.m1_msun + g.m2_msun) * (1 - 0.0447692708); rtol = 1e-7)
         @test isapprox(g.chi_remnant, 0.66387; atol = 5e-6)
         @test isapprox(g.mass_radiated_msun, g.m1_msun + g.m2_msun - g.m_remnant_msun; rtol = 1e-5)
         @test !g.overflow && !r.overflow
