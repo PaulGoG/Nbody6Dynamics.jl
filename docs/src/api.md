@@ -495,6 +495,18 @@ gw_observer_catalogue
 write_gw_observer_catalogue
 ```
 
+## Black-Hole Merger Remnants
+
+```@docs
+bh_remnant_mass
+bh_remnant_spin
+bh_recoil
+bh_merger_remnant
+BH_NATAL_SPIN_MODELS
+bh_natal_spin
+bh_retention_probability
+```
+
 ## Rotating King Model
 
 ```@docs

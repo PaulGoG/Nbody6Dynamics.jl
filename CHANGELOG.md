@@ -28,6 +28,14 @@ entries say so.
   two names taken from that line. Runs of earlier tags have no such line; the columns are absent then.
 - A restart request (`cluster/restart.toml`) records the number of segments of the run it was written for, and a
   job that finds another number marks the request `refused` instead of consuming it.
+- The fits of a black-hole merger as package functions: `bh_remnant_mass` (Jiménez-Forteza et al. 2017,
+  DOI 10.1103/PhysRevD.95.064024), `bh_remnant_spin` (Hofmann, Barausse & Rezzolla 2016,
+  DOI 10.3847/2041-8205/825/2/L19), `bh_recoil` (Lousto et al. 2012, DOI 10.1103/PhysRevD.85.084015) and
+  `bh_merger_remnant`, which takes the masses, the spins and the angles as the engine's `GW remnant:` line prints
+  them and returns what that line holds. `bh_natal_spin` gives the natal spin of the models `:zero`, `:fuller`,
+  `:mesa` and `:geneva` as the engine codes them, and `bh_retention_probability` the fraction of spin directions
+  and merger phases for which the recoil stays below an escape speed. The tests compare them with the engine
+  routine of `v2026.07.28` and with published values.
 
 ### Changed
 

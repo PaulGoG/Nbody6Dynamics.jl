@@ -139,6 +139,7 @@ include("analysis/binary_census.jl")
 include("analysis/gw_observables.jl")
 include("analysis/binary_population_series.jl")
 include("analysis/gw_catalogues.jl")
+include("analysis/bh_merger_remnants.jl")
 include("analysis/collision_catalogue.jl")
 include("analysis/survival.jl")
 include("analysis/imbh.jl")
@@ -1661,6 +1662,13 @@ export BinaryPairTypeRow, binary_pair_type_series, write_binary_pair_types
 export BinaryDistributionRow, binary_distribution_series, write_binary_distributions
 export CompactBinaryRow, EscapedBinaryRow, GWMergerRow, pair_class
 export compact_binary_catalogue, escaped_binary_catalogue, gw_merger_catalogue
+export bh_remnant_mass,
+    bh_remnant_spin,
+    bh_recoil,
+    bh_merger_remnant,
+    bh_natal_spin,
+    BH_NATAL_SPIN_MODELS,
+    bh_retention_probability
 export write_compact_binary_catalogue, write_escaped_binary_catalogue, write_gw_merger_catalogue
 export write_ldc_galactic_binaries,
     GWObserverRow, gw_observer_catalogue, write_gw_observer_catalogue
