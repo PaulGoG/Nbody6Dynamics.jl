@@ -78,6 +78,9 @@ entries say so.
   test: the engine tests behind the last decay it applied, so the last decay record can lie above the test (25.2
   Schwarzschild radii for a circular pair of 30 + 20 M☉ against the test's 25). Such a merger is now `:inspiral`,
   when the Peters time of its last decay record ends before the merger record.
+- `flag_kept_in_sim` of the escaped-binary catalogue was `true` for every escaping pair, removed by the engine
+  or not: it looked for a component name in `esc.11`, where the engine lists a removed pair under the name of
+  its centre of mass. A record under that name (`name_cm` of the escape line) now counts.
 - A restart for a span that ends before the run's end time no longer ends the run. The engine prints `END RUN`
   at the end of the span it was given, and that line was the whole test: `restart_pipeline` post-processed and
   stamped the run, `resume_run` found nothing to resume, a re-entered sweep counted the point as done and a job

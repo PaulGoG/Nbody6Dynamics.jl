@@ -856,7 +856,7 @@ counted from the escape.
 | `t_band_in_myr`, `t_band_out_myr` | times to the entry of f₂₂ into the band and to its exit ([`band_residence`](@ref)) | Myr |
 | `f_gw22_now_hz`, `e_now`, `a_now_au` | state at `t_now_myr` after GW decay since the escape ([`eccentricity_after`](@ref)) | Hz, —, au |
 | `t_to_merge_from_now_myr` | coalescence time of that state | Myr |
-| `flag_kept_in_sim` | `false` when esc.11 lists a component within a relative 10⁻⁶ of `t_esc_myr` (the engine removed the pair), `true` otherwise | — |
+| `flag_kept_in_sim` | `false` when esc.11 lists the pair within a relative 10⁻⁶ of `t_esc_myr` (the engine removed it), `true` otherwise. The engine writes a removed pair to esc.11 under the name of its centre of mass (`name_cm`); a record under the name of a component counts as well | — |
 | `amp_ldc22_kpc` | LDC 22-mode amplitude [`gw_amplitude_ldc`](@ref)(𝓜, f₂₂) of the escape orbit at 1 kpc | kpc |
 | `h2_avg_kpc` | orientation-averaged strain of the n = 2 harmonic, [`gw_harmonic_strain`](@ref) at 1 kpc | kpc |
 | `hc2_kpc` | characteristic strain of the n = 2 harmonic, [`gw_characteristic_strain`](@ref) at 1 kpc | kpc |
@@ -1021,9 +1021,10 @@ function escaped_binary_catalogue(
                 t_left = gw_inspiral_time(m1, m2, a_now, e_now) / _GWCAT_YR_PER_MYR
             end
         end
+        # esc.11 lists an escaping pair under the name of its centre of mass
         listed = any(
             r ->
-                (r.name == n1 || r.name == n2) &&
+                (r.name == n1 || r.name == n2 || (rec.name_cm != 0 && r.name == rec.name_cm)) &&
                 abs(r.time_myr - t_esc_myr) ≤ _GWCAT_ESC_RTOL * abs(t_esc_myr),
             escapers,
         )

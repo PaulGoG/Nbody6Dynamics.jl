@@ -328,6 +328,36 @@ using StableRNGs: StableRNG
             ),
         )
         @test !x.flag_kept_in_sim
+        # the engine lists a removed pair under the name of its centre of mass
+        as_logged = evlog.escape[end]
+        evlog.escape[end] = BinaryEscapeEvent(;
+            (
+                k => getfield(as_logged, k) for
+                k in fieldnames(BinaryEscapeEvent) if k !== :name_cm
+            )...,
+            name_cm = 10007,
+        )
+        by_cm = only(
+            nd.escaped_binary_catalogue(
+                evlog;
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                escapers = [EscaperRecord(250.5 * tstar, 50.0, 0.0, 10.0, 14, 10007, 0.0, 0.0)],
+            ),
+        )
+        @test !by_cm.flag_kept_in_sim
+        other = only(
+            nd.escaped_binary_catalogue(
+                evlog;
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                escapers = [EscaperRecord(250.5 * tstar, 50.0, 0.0, 10.0, 14, 10008, 0.0, 0.0)],
+            ),
+        )
+        @test other.flag_kept_in_sim
+        evlog.escape[end] = as_logged
         x = only(
             nd.escaped_binary_catalogue(
                 evlog;
