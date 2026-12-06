@@ -55,6 +55,25 @@
         @test depth == ("restart_pipeline", true)
         @test !isfile(nd._claim_path(run_dir))
         @test isempty(nd._HELD_CLAIMS)
+        # a run reached through a symbolic link has the same claim, before the directory
+        # exists and after
+        linked = joinpath(base, "linked_runs")
+        symlink(base, linked)
+        @test nd._claim_path(joinpath(linked, "plain")) == nd._claim_path(run_dir)
+        mkpath(run_dir)
+        alias = joinpath(base, "alias_of_plain")
+        symlink(run_dir, alias)
+        @test nd._claim_path(alias) == nd._claim_path(run_dir)
+        @test nd._claim_path(joinpath(linked, "plain")) == nd._claim_path(run_dir)
+        through_link = nd._with_launch_claim(alias; entry = "resume_run") do
+            (
+                isfile(nd._claim_path(run_dir)),
+                nd._try_launch_claim(joinpath(linked, "plain"); entry = "x"),
+            )
+        end
+        @test through_link[1] &&
+              occursin("is being started, continued or post-processed", through_link[2])
+        @test !isfile(nd._claim_path(run_dir))
         # no claim beside a directory whose parent does not exist
         orphan = joinpath(base, "absent", "run")
         @test nd._with_launch_claim(() -> 7, orphan; entry = "resume_run") == 7

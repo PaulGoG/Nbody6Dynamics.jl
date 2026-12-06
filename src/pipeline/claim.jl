@@ -3,7 +3,7 @@
 # the claim covers what lies before and behind it (the reading of the record, the initial
 # conditions, the launch, the post-processing). The file uses TOML and Dates only.
 
-"""Run directories whose launch claim this process holds, each with the depth of its nested entries."""
+"""Claim files this process holds ([`_claim_path`](@ref)), each with the depth of its nested entries."""
 const _HELD_CLAIMS = Dict{String,Int}()
 
 """Guards [`_HELD_CLAIMS`](@ref): entry points may run in several tasks of one process."""
@@ -14,8 +14,20 @@ const _HELD_CLAIMS_LOCK = ReentrantLock()
 
 File of the launch claim of `run_dir`: `<run_dir>.claim`, beside the directory, so
 that the claim can be taken before the directory exists and is not copied with it.
+Symbolic links are resolved, in the path of the directory when it exists and in the
+path of its parent otherwise: a run reached through a link has the same claim.
 """
-_claim_path(run_dir::AbstractString)::String = rstrip(abspath(run_dir), '/') * ".claim"
+function _claim_path(run_dir::AbstractString)::String
+    path = rstrip(abspath(run_dir), '/')
+    resolved = if ispath(path)
+        realpath(path)
+    elseif isdir(dirname(path))
+        joinpath(realpath(dirname(path)), basename(path))
+    else
+        path
+    end
+    return resolved * ".claim"
+end
 
 """
     _process_start(pid) -> String
@@ -235,8 +247,10 @@ end
 Remove the launch claim of `run_dir` when it is this process's own; `false` when the
 file is absent or holds another claim.
 """
-function _release_launch_claim(run_dir::AbstractString)::Bool
-    path = _claim_path(run_dir)
+_release_launch_claim(run_dir::AbstractString)::Bool = _release_claim_file(_claim_path(run_dir))
+
+"""[`_release_launch_claim`](@ref) for the claim file `path`."""
+function _release_claim_file(path::AbstractString)::Bool
     claim = _read_claim(path)
     claim === nothing && return false
     own =
@@ -266,14 +280,15 @@ function _with_launch_claim(
     entry::AbstractString,
     wait_seconds::Real = 0,
 )
-    key = rstrip(abspath(run_dir), '/')
-    isdir(dirname(key)) || return f()
+    isdir(dirname(rstrip(abspath(run_dir), '/'))) || return f()
+    # the file is named once: the directory may come into being while the claim is held
+    key = _claim_path(run_dir)
     nested = lock(_HELD_CLAIMS_LOCK) do
         held = get(_HELD_CLAIMS, key, 0) > 0
         held && (_HELD_CLAIMS[key] += 1)
         # taken under the lock: a second task of this process then finds it held
         held || (
-            _acquire_launch_claim(key; entry = entry, wait_seconds = wait_seconds);
+            _acquire_launch_claim(run_dir; entry = entry, wait_seconds = wait_seconds);
             _HELD_CLAIMS[key] = 1
         )
         held
@@ -286,7 +301,7 @@ function _with_launch_claim(
                 _HELD_CLAIMS[key] -= 1
             else
                 delete!(_HELD_CLAIMS, key)
-                _release_launch_claim(key)
+                _release_claim_file(key)
             end
         end
     end
@@ -302,7 +317,7 @@ function _release_claims_at_exit()
     # no lock: the hook may run at a safepoint inside a task that holds it
     for key in collect(keys(_HELD_CLAIMS))
         try
-            _release_launch_claim(key)
+            _release_claim_file(key)
         catch e
             e isa Union{SystemError,Base.IOError} || rethrow()
         end
