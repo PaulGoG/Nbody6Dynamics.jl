@@ -108,13 +108,14 @@ function read_fixed(
 end
 
 """
-Real of a Fortran output field: `D` exponents become `E`, and an exponent
-written without its letter (`1.08726-157`, magnitude above 99) gets one.
+Real of a Fortran field: `D` exponents become `E`, and an exponent written
+without its letter (`1.08726-157` in an output field whose magnitude exceeds
+99; `1.+3` in an input) gets one.
 """
 function _parse_fortran_real(s::AbstractString)::Float64
     t = replace(s, r"[dD]" => "E")
     if !occursin(r"[eE]", t)
-        m = match(r"^([+-]?[0-9]*\.?[0-9]+)([+-][0-9]+)$", t)
+        m = match(r"^([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+))([+-][0-9]+)$", t)
         m === nothing || (t = something(m.captures[1]) * "E" * something(m.captures[2]))
     end
     return parse(Float64, t)

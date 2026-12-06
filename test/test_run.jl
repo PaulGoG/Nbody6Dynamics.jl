@@ -1350,6 +1350,84 @@ end
     )
         @test sizes_of(text) == (n = 1000, nnbopt = 40, nbin0 = nbin0)
     end
+    # A name without a number behind it is no entry: a null value, with a count or without,
+    # also before a name in E or D, which is no exponent. The `!` of `&! …` starts no comment
+    # for the reader's search; a comment line still hides a group. A number with the `&END`
+    # of the group glued to it is not assigned, one before `/`, `;`, a comment or the end of
+    # the text is; a count and its value stand together. The expectations are those of
+    # gfortran 16.2.1 on these inputs, as above
+    for (text, nbin0) in (
+        (level0 * "&INDATA NBIN0=25, NBIN0=1* EPOCH0=0.0 /\n", 25),
+        (level0 * "&INDATA NBIN0=25, NBIN0= EPOCH0=0.0 /\n", 25),
+        (level0 * "&INDATA NBIN0=25, NBIN0=EPOCH0=0.0 /\n", 25),
+        (level0 * "&INDATA NBIN0=25, NBIN0=1* DTPLOT=1.0 /\n", 25),
+        (level0 * "&INDATA NBIN0=1* EPOCH0=0.0 /\n", 0),
+        (level0 * "&! &INDATA NBIN0=25 /\n", 25),
+        (level0 * "&IN! &INDATA NBIN0=25 /\n", 25),
+        (level0 * "\$! &INDATA NBIN0=25 /\n", 25),
+        (head * "&! &ININPUT N=1000,NNBOPT=40,TCRIT=5.0,LEVEL='0' /\n&INDATA NBIN0=25 /\n", 25),
+        (level0 * "! &INDATA NBIN0=9 /\n&INDATA NBIN0=25 /\n", 25),
+        (level0 * "&INDATA NBIN0=25&END\n", 0),
+        (level0 * "&INDATA NBIN0=25\$END\n", 0),
+        (level0 * "&INDATA NBIN0=25/\n", 25),
+        (level0 * "&INDATA NBIN0=25 ; BODY1=2.0 /\n", 25),
+        (level0 * "&INDATA NBIN0=25!c\n/\n", 25),
+        (level0 * "&INDATA NBIN0=25", 25),
+        (level0 * "&INDATA NBIN0=1 *25 /\n", 1),
+        (level0 * "&INDATA NBIN0=1* 25 /\n", 0),
+        (level0 * "&INDATA NBIN0=25x /\n", 0),
+    )
+        @test sizes_of(text) == (n = 1000, nnbopt = 40, nbin0 = nbin0)
+    end
+    # the same for the numbers of an &ININPUT that is searched (a comment inside it)
+    commented = head * "&ININPUT N=1000, ! bodies\nNNBOPT=40,TCRIT=5.0,LEVEL='0'"
+    @test sizes_of(commented * ",N=1* ETAI=0.02 /\n&INDATA NBIN0=25 /\n") ==
+          (n = 1000, nnbopt = 40, nbin0 = 25)
+    @test sizes_of(commented * ",N=2000&END\n&INDATA NBIN0=25 /\n") ==
+          (n = 1000, nnbopt = 40, nbin0 = 25)
+    write(as_read, commented * ",DTADJ=0.5,DTADJ=1* DELTAT=1.0 /\n&INDATA NBIN0=25 /\n")
+    @test Nbody6Dynamics._input_value(as_read, "DTADJ") == 0.5
+    # the forms of a real: the reader's values, `nothing` where it assigns none
+    for (form, dtadj) in (
+        ("1.", 1.0),
+        (".5", 0.5),
+        ("1D0", 1.0),
+        ("0.5d+00", 0.5),
+        ("+.5E-1", 0.05),
+        ("1.5+3", 1500.0),
+        ("1.5-3", 0.0015),
+        ("1.+3", 1000.0),
+        ("1.-3", 0.001),
+        (".5+1", 5.0),
+        ("1*1.0", 1.0),
+        ("1E", nothing),
+        ("'1.0'", nothing),
+        ("1.0_8", nothing),
+    )
+        write(as_read, commented * ",DTADJ=" * form * " /\n&INDATA NBIN0=25 /\n")
+        @test Nbody6Dynamics._input_value(as_read, "DTADJ") == dtadj
+    end
+    # A repeat count is at least one, and a form feed or a vertical tab is no white space:
+    # the reader refuses the entry and keeps what stood before it
+    write(as_read, commented * ",DTADJ=2.0,DTADJ=0*1.5 /\n&INDATA NBIN0=25 /\n")
+    @test Nbody6Dynamics._input_value(as_read, "DTADJ") == 2.0
+    for (text, nbin0) in (
+        (level0 * "&INDATA NBIN0=9,NBIN0=0*25 /\n", 9),
+        (level0 * "&INDATA NBIN0=0*25 /\n", 0),
+        (level0 * "&INDATA NBIN0=01*25 /\n", 25),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\f /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\v /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0=\f25 /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0\f=25 /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\r\n/\n", 25),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\t/\n", 25),
+    )
+        @test sizes_of(text) == (n = 1000, nnbopt = 40, nbin0 = nbin0)
+    end
+    # a group that is not closed ends with the text, also behind a comment in other letters
+    @test sizes_of(commented * " ! Sterne: é") == (n = 1000, nnbopt = 40, nbin0 = 0)
+    @test sizes_of(level0 * "&INDATA NBIN0=25 ! Doppelsterne: é") ==
+          (n = 1000, nnbopt = 40, nbin0 = 25)
     @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nTCRIT=5.0 &ENDINPUT\nnnbopt=3\n") === nothing
     @test sizes_of(noted * "&ININPUT N=1000, ! bodies\nN=2000,NNBOPT=40,TCRIT=5.0 /\n") ==
           (n = 2000, nnbopt = 40, nbin0 = 0)

@@ -46,6 +46,8 @@
     pr = Nbody6Dynamics._parse_fortran_real
     @test pr("3.31324D-01") == 0.331324
     @test pr("1.08726-157") == 1.08726e-157
+    # a mantissa that ends in its point, before an exponent without the letter (input forms)
+    @test pr("1.+3") == 1000.0 && pr("1.-3") == 0.001 && pr(".5+1") == 5.0
     @test pr("-1.5+100") == -1.5e100
     @test pr("0.58516901771347241") == 0.58516901771347241
     @test Nbody6Dynamics._fixed_int(NaN, -99) == -99
