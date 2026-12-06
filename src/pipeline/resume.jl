@@ -547,7 +547,19 @@ function _run_end_time(info::AbstractDict, original_inp::AbstractString)::Float6
 end
 
 """
-    _span_status(status, segment, t_end, t_run_end; t_end_tol = 1e-8) -> String
+    _end_slack(original_inp) -> Float64
+
+How far below its end time the engine ends a run: it tests `TTOT > TCRIT − 20 DTMIN` at an
+adjustment (`adjust.F`), so the adjustment at which a run ends can lie up to `20 DTMIN`
+of the original input before `TCRIT`. 0 when the input does not give `DTMIN`.
+"""
+function _end_slack(original_inp::AbstractString)::Float64
+    dtmin = _input_value(original_inp, "DTMIN")
+    return (dtmin === nothing || !isfinite(dtmin) || dtmin < 0) ? 0.0 : 20.0 * dtmin
+end
+
+"""
+    _span_status(status, segment, t_end, t_run_end; t_end_tol = 1e-8, end_slack = 0) -> String
 
 The status to record for a segment that the stdout capture shows as `status`:
 `"span_end"` instead of `"completed"` when the segment record `segment` is a restart
@@ -573,6 +585,7 @@ function _span_status(
     t_end::Union{Nothing,Real},
     t_run_end::Real;
     t_end_tol::Real = 1.0e-8,
+    end_slack::Real = 0.0,
 )::String
     (status == "completed" && get(segment, "kind", "") == "restart") || return String(status)
     t0 = get(segment, "t_start", nothing)
@@ -580,10 +593,18 @@ function _span_status(
     (t0 isa Real && Δt isa Real && isfinite(t_run_end)) || return "completed"
     scale = 1.0e-9 * max(1.0, abs(Float64(t_run_end)))
     Float64(t0) + Float64(Δt) < Float64(t_run_end) - scale || return "completed"
-    (t_end isa Real && isfinite(t_end) && t_end ≥ Float64(t_run_end) - scale - t_end_tol) &&
-        return "completed"
+    # the engine ends the run at the first adjustment beyond its end time less `end_slack`
+    reached = Float64(t_run_end) - Float64(end_slack) - scale - t_end_tol
+    (t_end isa Real && isfinite(t_end) && t_end ≥ reached) && return "completed"
     return "span_end"
 end
+
+"""
+Half a unit of the last of the six digits in which an `ADJUST:` line prints the time `t`
+(`1P,E15.5`): what the printed time can differ from the engine's by.
+"""
+_adjust_time_resolution(t::Real)::Float64 =
+    (t == 0 || !isfinite(t)) ? 0.0 : 0.5 * exp10(floor(log10(abs(Float64(t)))) - 5) * (1 + 1.0e-9)
 
 """
     _segment_reached(stdout_path; offset = 0) -> @NamedTuple{time::Float64, tol::Float64}
@@ -609,7 +630,7 @@ function _segment_reached(
     isfinite(ttot) && return (time = ttot, tol = 1.0e-8)
     t_adjust = _last_adjust_time(stdout_path; offset = offset)
     isnan(t_adjust) && return none
-    return (time = t_adjust, tol = 1.0e-5 * max(1.0, abs(t_adjust)))
+    return (time = t_adjust, tol = _adjust_time_resolution(t_adjust))
 end
 
 """
@@ -651,6 +672,7 @@ function _span_status(
                 reached.time,
                 _run_end_time(info, original);
                 t_end_tol = reached.tol,
+                end_slack = _end_slack(original),
             )
         end
     catch e
@@ -1334,9 +1356,9 @@ function _resume_run(
     )
     t_d = marker.time_nb
     remaining = tcrit - t_d
-    if status == "span_end" && remaining ≤ 1.0e-9 * max(1.0, abs(tcrit))
-        # The engine reached the run's end time although the record says otherwise (the
-        # time of its end was not read from the capture): nothing is left to integrate
+    if status == "span_end" && remaining ≤ _end_slack(original_inp) + 1.0e-9 * max(1.0, abs(tcrit))
+        # The engine reached the adjustment at which it ends the run (within its slack below
+        # the end time) although the record says otherwise: nothing is left to integrate
         open_end === nothing || _close_open_segment(run_dir, last, open_end)
         _close_segment(
             run_dir,

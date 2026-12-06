@@ -74,9 +74,12 @@ function run_simulation(
     #       plots/       — post-processing plots (created later)
     #       config.toml  — frozen config
     isempty(run_id) && (run_id = generate_run_id(sim.run_id_prefix))
-    run_dir = joinpath(_resolve_path(base_dir, sim.runs_dir), run_id)
+    runs_dir = _resolve_path(base_dir, sim.runs_dir)
+    run_dir = joinpath(runs_dir, run_id)
     # the directory of a given run id is tested and filled under the launch claim of the
-    # run: a job or a sweep worker that is starting the same run has no record yet
+    # run: a job or a sweep worker that is starting the same run has no record yet. The
+    # claim lies beside the run directory, so the directory of the runs is made first
+    mkpath(runs_dir)
     return _with_launch_claim(run_dir; entry = "run_simulation") do
         isfile(joinpath(run_dir, "RUN_INFO.toml")) && throw(
             ArgumentError(

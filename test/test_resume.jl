@@ -674,10 +674,43 @@ end
     late = seg("restart", 1480.0, 9.03)
     @test span_status("completed", late, 1489.0625, 1489.061) == "completed"
     @test span_status("completed", late, 1489.06, 1489.061) == "span_end"
-    @test span_status("completed", late, 1489.06, 1489.061; t_end_tol = 1.0e-5 * 1489.06) ==
+    # the precision of an ADJUST line is half a unit of the last of its six digits
+    resolution = Nbody6Dynamics._adjust_time_resolution
+    @test resolution(1489.06) ≈ 0.005 && resolution(9999.90) ≈ 0.005 && resolution(0.5) ≈ 5.0e-7
+    @test resolution(9.99991e7) ≈ 50.0 && resolution(0.0) == 0.0 && resolution(NaN) == 0.0
+    @test span_status("completed", late, 1489.06, 1489.061; t_end_tol = resolution(1489.06)) ==
           "completed"
-    @test span_status("completed", late, 1485.0, 1489.061; t_end_tol = 1.0e-5 * 1485.0) ==
+    @test span_status("completed", late, 1485.0, 1489.061; t_end_tol = resolution(1485.0)) ==
           "span_end"
+    # an adjustment a tenth before the end of a long run is not its end
+    long = seg("restart", 9000.0, 999.9)
+    @test span_status("completed", long, 9999.90, 10000.0; t_end_tol = resolution(9999.90)) ==
+          "span_end"
+    # The engine ends a run at the first adjustment beyond TCRIT − 20 DTMIN. With TCRIT =
+    # 1489.06253 off the grid of the adjustments and DTMIN = 1e-4, the adjustment at
+    # 1489.0625 is the one an uninterrupted run ends at
+    @test span_status("completed", late, 1489.0625, 1489.06253) == "span_end"
+    @test span_status("completed", late, 1489.0625, 1489.06253; end_slack = 20 * 1.0e-4) ==
+          "completed"
+    @test span_status("completed", late, 1489.0, 1489.06253; end_slack = 20 * 1.0e-4) == "span_end"
+    slack_dir = mktempdir()
+    with_dtmin = joinpath(slack_dir, "a.inp")
+    write(
+        with_dtmin,
+        """
+        &INNBODY6
+        KSTART=1, TCOMP=100.0, TCRTP0=1.0E5, isernb=40, iserreg=40, iserks=640 /
+
+        &ININPUT
+        N=1000, NFIX=1, NCRIT=10, NRAND=10000, NNBOPT=30, NRUN=1, NCOMM=10,
+        ETAI=0.02, ETAR=0.02, RS0=0.19, DTADJ=0.0625, DELTAT=1.0, TCRIT=1489.06253,
+        QE=1.0E-5, DTMIN=1.0E-04, RMIN=1.0E-03, Level='C' /
+        """,
+    )
+    @test Nbody6Dynamics._end_slack(with_dtmin) ≈ 2.0e-3
+    without_dtmin = joinpath(slack_dir, "b.inp")
+    write(without_dtmin, replace(read(with_dtmin, String), "DTMIN=1.0E-04, " => ""))
+    @test Nbody6Dynamics._end_slack(without_dtmin) == 0.0
     # every other status is kept
     for status in ("stopped", "killed", "failed", "halted", "stalled", "watchdog", "running")
         @test span_status(status, seg("restart", 4.0, 3.0), 7.0, 12.0) == status
@@ -746,7 +779,7 @@ end
     # without an END RUN line the ADJUST line stands in, at its own precision
     write(out, adjust("7.00000E+00"))
     reached = Nbody6Dynamics._segment_reached(out)
-    @test reached.time == 7.0 && reached.tol ≈ 7.0e-5
+    @test reached.time == 7.0 && reached.tol ≈ 5.0e-6
     @test span_status("completed", run_dir, 2, out) == "span_end"
     @test isnan(Nbody6Dynamics._segment_reached(joinpath(run_dir, "absent")).time)
     # behind an offset the earlier part of the capture does not count: the END RUN of an
@@ -768,6 +801,8 @@ end
     # honoured with a dump comm.1_<t>.0; END RUN is followed by a dump
     # comm.1_<end>.0, as with KZ(1) = 1.
     input=$(cat)
+    # FAKE_CLAIM_SEEN: note in that file the launch claims that lie beside the run directory
+    [ -n "$FAKE_CLAIM_SEEN" ] && ls ../.. | grep '\.claim$' > "$FAKE_CLAIM_SEEN"
     tcrit=$(printf '%s' "$input" | grep -o 'TCRIT=[0-9.]*' | head -n 1 | cut -d= -f2)
     tcrit=${tcrit%.*}
     dump() {  # dump <file> <t>: two Fortran records, the first holding the time
@@ -1677,6 +1712,51 @@ end
     )
     @test !ispath(fresh)
     rm(Nbody6Dynamics._claim_path(fresh))
+    # The engine runs under the claim also in the first run of a project, whose directory
+    # of the runs does not exist yet, and in a pipeline that generates the id of its run
+    seen = joinpath(base, "claim_seen")
+    first_cfg_path = joinpath(base, "first.toml")
+    cfg()
+    write(
+        first_cfg_path,
+        replace(read(cfg_path, String), "runs_dir = \"runs\"" => "runs_dir = \"runs_first\""),
+    )
+    first_cfg = load_config(first_cfg_path)
+    @test !ispath(joinpath(base, "runs_first"))
+    first_run = withenv(
+        "FAKE_CLAIM_SEEN" => seen,
+        "FAKE_CHECKPOINT" => nothing,
+        "FAKE_DIE_AT" => nothing,
+    ) do
+        run_simulation(first_cfg; base_dir = base)
+    end
+    @test strip(read(seen, String)) == basename(first_run) * ".claim"
+    @test !isfile(Nbody6Dynamics._claim_path(first_run))
+    rm(seen)
+    withenv("FAKE_CLAIM_SEEN" => seen, "FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        run_pipeline(first_cfg; base_dir = base)
+    end
+    piped_run = only(setdiff(readdir(joinpath(base, "runs_first")), [basename(first_run)]))
+    @test strip(read(seen, String)) == piped_run * ".claim"
+    @test isempty(filter(endswith(".claim"), readdir(joinpath(base, "runs_first"))))
+    # data named by postprocess.data_dir: the output of a run directory is claimed like the run
+    data_cfg_path = joinpath(base, "data.toml")
+    write(
+        data_cfg_path,
+        replace(
+            read(cfg_path, String),
+            "[simulation]\n" => "[simulation]\nrun_test = false\n",
+            "[postprocess]\nenabled = false" => "[postprocess]\nenabled = false\ndata_dir = \"runs/claimed/output\"",
+        ),
+    )
+    @test_throws r"post-processing: the run claimed is being started, continued or post-processed" Nbody6Dynamics._finish_pipeline(
+        load_config(data_cfg_path),
+        "",
+        base,
+        nothing,
+        String[],
+        time(),
+    )
     @test_throws r"post-processing: the run claimed is being started, continued or post-processed" Nbody6Dynamics._finish_pipeline(
         cfg(),
         claimed,

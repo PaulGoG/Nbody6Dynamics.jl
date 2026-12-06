@@ -1051,12 +1051,19 @@ function run_pipeline(
     base_dir::AbstractString = cfg.config_dir,
     run_id::AbstractString = "",
 )::Dict{Symbol,Any}
-    # A generated run id names a new directory. A given one may name the directory of a
-    # run that a job or a sweep worker is starting and that has no record yet: it is
-    # tested and filled under the launch claim of the run
+    # A pipeline that generates initial conditions or runs the engine works under the
+    # launch claim of its run from before the directory exists: the id of a new run is
+    # generated here for that, and a given one may name the directory of a run that a job
+    # or a sweep worker is starting and that has no record yet. A pipeline that only
+    # post-processes takes the claim of the run it writes to (`_finish_pipeline`)
+    if isempty(run_id) && (cfg.merger.enabled || cfg.simulation.run_test)
+        prefix = cfg.simulation.run_id_prefix
+        run_id = generate_run_id(cfg.merger.enabled ? "merger_" * prefix : prefix)
+    end
     isempty(run_id) && return _run_pipeline(cfg; base_dir, run_id)
-    run_dir = joinpath(_resolve_path(base_dir, cfg.simulation.runs_dir), run_id)
-    return _with_launch_claim(run_dir; entry = "run_pipeline") do
+    runs_dir = _resolve_path(base_dir, cfg.simulation.runs_dir)
+    mkpath(runs_dir)
+    return _with_launch_claim(joinpath(runs_dir, run_id); entry = "run_pipeline") do
         _run_pipeline(cfg; base_dir, run_id)
     end
 end
@@ -1175,9 +1182,16 @@ function _finish_pipeline(
     # The phases write the products and the completion stamp of the run: under its launch
     # claim, so that a pipeline that only post-processes (the latest run by default) does
     # not stamp a run whose segment is still running
-    isempty(run_dir) &&
+    # Data named by `postprocess.data_dir`: the `output/` of a run directory receives its
+    # products beside it and is claimed like the run; a directory of another name is no run
+    claimed = run_dir
+    if isempty(claimed) && !isempty(cfg.postprocess.data_dir)
+        data_path = rstrip(normpath(_resolve_path(base_dir, cfg.postprocess.data_dir)), ['/', '\\'])
+        basename(data_path) == "output" && (claimed = dirname(data_path))
+    end
+    isempty(claimed) &&
         return _finish_pipeline_phases(cfg, run_dir, base_dir, merger_result, phases, t_pipeline)
-    return _with_launch_claim(run_dir; entry = "post-processing") do
+    return _with_launch_claim(claimed; entry = "post-processing") do
         _finish_pipeline_phases(cfg, run_dir, base_dir, merger_result, phases, t_pipeline)
     end
 end

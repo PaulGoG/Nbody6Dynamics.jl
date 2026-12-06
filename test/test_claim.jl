@@ -112,9 +112,19 @@
         @test nd._claim_state(claim_of(run_dir)) === :ended
         @test nd._with_launch_claim(() -> claim_of(run_dir)["pid"], run_dir; entry = "x") ==
               getpid()
-        # a claim without a start time is judged by the pid alone
+        # a claim without a start time whose pid lives cannot be told from a later process
+        # with that pid: refused like a claim of another host, removed on the caller's statement
+        text = write_claim(run_dir; pid = getpid(other), started = "")
+        @test nd._claim_state(claim_of(run_dir)) === :unknown
+        @test_throws r"which cannot be checked from" nd._with_launch_claim(
+            () -> 1,
+            run_dir;
+            entry = "x",
+        )
+        @test read(nd._claim_path(run_dir), String) == text
+        @test occursin("process $(getpid(other))", nd._clear_launch_claim(run_dir))
+        @test !isfile(nd._claim_path(run_dir))
         write_claim(run_dir; pid = getpid(other), started = "")
-        @test nd._claim_state(claim_of(run_dir)) === :alive
         ended!(other)
         @test nd._claim_state(claim_of(run_dir)) === :ended
         rm(nd._claim_path(run_dir))
@@ -146,43 +156,112 @@
         )
         @test occursin("unknown process", nd._clear_launch_claim(run_dir))
 
-        # a dead claim with the file of a replacement beside it: nobody replaces it
+        # a dead claim with the file of a replacement beside it: nobody replaces the claim,
+        # and nobody but its creator removes that file
         gone = sleeper()
         gone_pid = getpid(gone)
         ended!(gone)
         text = write_claim(run_dir; pid = gone_pid, started = "1")
-        write(nd._claim_path(run_dir) * ".break", text)
-        @test_throws r"is being replaced by another process" nd._with_launch_claim(
+        breaker = nd._claim_path(run_dir) * ".break"
+        write(breaker, text)
+        @test_throws r"is being replaced by process \d+ on .* remove it by hand" nd._with_launch_claim(
             () -> 1,
             run_dir;
             entry = "resume_run",
         )
-        @test read(nd._claim_path(run_dir), String) == text
-        # the statement removes the file of the replacement; the dead claim of this host
-        # is left to the next entry point, which replaces it
-        @test !isempty(nd._clear_launch_claim(run_dir))
-        @test isfile(nd._claim_path(run_dir)) && !isfile(nd._claim_path(run_dir) * ".break")
+        @test_throws r"confirm_segment_ended: the claim of the run remote is being replaced by .* remove it by hand" nd._clear_launch_claim(
+            run_dir,
+        )
+        @test read(nd._claim_path(run_dir), String) == text && read(breaker, String) == text
+        # removed by hand: the dead claim of this host is replaced by the next entry point
+        rm(breaker)
         @test nd._clear_launch_claim(run_dir) == ""
         @test nd._with_launch_claim(() -> claim_of(run_dir)["pid"], run_dir; entry = "x") ==
               getpid()
-        @test !isfile(nd._claim_path(run_dir))
-        # the file of a replacement that a live process holds is not removed
-        live = sleeper()
-        write_claim(run_dir; host = "another-node", pid = 1, started = "1")
+        @test !isfile(nd._claim_path(run_dir)) && !isfile(breaker)
+        # The file of a replacement of another host stays as well, whatever became of its
+        # process: removed from here while that process is between its second reading of the
+        # claim and its removal, it would let two processes take the run
+        text = write_claim(run_dir; host = "another-node", pid = 1, started = "1")
         write(
-            nd._claim_path(run_dir) * ".break",
-            "host = \"$(gethostname())\"\npid = $(getpid(live))\n" *
-            "started = \"$(nd._process_start(getpid(live)))\"\ntime = \"t\"\nentry = \"x\"\n",
+            breaker,
+            "host = \"another-node\"\npid = 77\nstarted = \"5\"\ntime = \"t\"\nentry = \"x\"\n",
         )
-        @test_throws r"is being replaced by process \d+" nd._clear_launch_claim(run_dir)
-        @test isfile(nd._claim_path(run_dir)) && isfile(nd._claim_path(run_dir) * ".break")
-        ended!(live)
+        @test_throws r"is being replaced by process 77 on another-node" nd._clear_launch_claim(
+            run_dir,
+        )
+        @test read(nd._claim_path(run_dir), String) == text && isfile(breaker)
+        rm(breaker)
         @test occursin("another-node", nd._clear_launch_claim(run_dir))
-        @test !isfile(nd._claim_path(run_dir)) && !isfile(nd._claim_path(run_dir) * ".break")
+        @test !isfile(nd._claim_path(run_dir)) && !isfile(breaker)
+        @test isempty(nd._HELD_BREAKERS)
         # nothing is touched while this process itself holds the claim
         @test nd._with_launch_claim(run_dir; entry = "x") do
             (nd._clear_launch_claim(run_dir), isfile(nd._claim_path(run_dir)))
         end == ("", true)
+    end
+
+    @testset "the claim appears with its content" begin
+        # written beside the name and linked to it: no reader finds a claim half written, and
+        # of two creations one succeeds
+        path = joinpath(base, "atomic.claim")
+        @test nd._create_exclusive(path, "a = 1\n") && read(path, String) == "a = 1\n"
+        @test !nd._create_exclusive(path, "a = 2\n") && read(path, String) == "a = 1\n"
+        @test filter(startswith("atomic"), readdir(base)) == ["atomic.claim"]
+        # the form for a file system without hard links
+        other = joinpath(base, "atomic_open.claim")
+        @test nd._create_exclusive_open(other, "b = 1\n") && read(other, String) == "b = 1\n"
+        @test !nd._create_exclusive_open(other, "b = 2\n") && read(other, String) == "b = 1\n"
+    end
+
+    @testset "waiting for a claim" begin
+        run_dir = joinpath(base, "waited")
+        holder = run(`sleep 4`; wait = false)
+        write_claim(run_dir; pid = getpid(holder))
+        t0 = time()
+        @test_throws r"is being started, continued or post-processed by process" nd._with_launch_claim(
+            () -> 1,
+            run_dir;
+            entry = "x",
+            wait_seconds = 0.5,
+        )
+        @test 0.5 ≤ time() - t0 < 3.5
+        # a task that waits holds up no other run of the process
+        waiter = @async nd._with_launch_claim(() -> time(), run_dir; entry = "x", wait_seconds = 60)
+        sleep(0.3)
+        t1 = time()
+        @test nd._with_launch_claim(() -> :free, joinpath(base, "waited_other"); entry = "y") ===
+              :free
+        @test time() - t1 < 0.9
+        # the holder ends: the waiting task takes the claim of the dead process
+        taken = fetch(waiter)
+        @test 3.0 < taken - t0 < 30
+        @test !process_running(holder)
+        @test !isfile(nd._claim_path(run_dir)) && isempty(nd._HELD_CLAIMS)
+    end
+
+    @testset "a claim removed under a live process" begin
+        # confirm_segment_ended on a run in use removes the claim of a process it cannot check;
+        # an entry of that process nested in the first one finds the claim another's and stops
+        run_dir = joinpath(base, "usurped")
+        other = sleeper()
+        outcome = nd._with_launch_claim(run_dir; entry = "outer") do
+            rm(nd._claim_path(run_dir))
+            write_claim(run_dir; pid = getpid(other))
+            try
+                nd._with_launch_claim(() -> :entered, run_dir; entry = "inner")
+            catch e
+                e isa ArgumentError ? e.msg : rethrow()
+            end
+        end
+        @test occursin(
+            "the claim this process holds on the run usurped is gone or another's",
+            outcome,
+        )
+        # the outer entry leaves the other process's claim where it is
+        @test claim_of(run_dir)["pid"] == getpid(other) && isempty(nd._HELD_CLAIMS)
+        ended!(other)
+        rm(nd._claim_path(run_dir))
     end
 
     @testset "two tasks of one process" begin
