@@ -30,6 +30,10 @@ entries say so.
   single cluster included: its estimated wall time, the rate logged in `RUN_INFO.toml` and the budget check were
   twice the table's, and a budget set from a measured rate refused the launch under `on_exceed = "refuse"`. The
   factor now applies when the record of the initial conditions beside the input lists more than one cluster.
+- `paired_shift` decides equal samples without a test whatever their rounded mean. The mean of n equal numbers
+  formed as their sum over n need not return the number (ten times 0.87 gives 0.8699999999999999), and the
+  standard error around such a mean was a few 10⁻¹⁷ instead of zero, so the sample went through the test: with a
+  margin equal to the common value it came out equivalent (p = 0.007) where a shift at the margin is not.
 
 ### Changed
 

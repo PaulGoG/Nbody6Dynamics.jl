@@ -84,8 +84,12 @@ function paired_shift(d::AbstractVector{<:Real}; margin::Real, α::Real = 0.05)
         p_difference = NaN,
     )
     n ≥ 2 || return nan
-    m = sum(x) / n
-    se = sqrt(sum(abs2, x .- m) / (n - 1)) / sqrt(n)
+    # Equal samples have no scatter, and their mean is that value: the rounded sum of
+    # n equal numbers divided by n need not return it, and a standard error formed
+    # around such a mean is rounding, not scatter
+    constant = all(==(first(x)), x)
+    m = constant ? first(x) : sum(x) / n
+    se = constant ? 0.0 : sqrt(sum(abs2, x .- m) / (n - 1)) / sqrt(n)
     ν = n - 1
     tq = _student_t_quantile(1 - α, ν)
     if se == 0

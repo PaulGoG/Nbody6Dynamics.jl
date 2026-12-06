@@ -85,6 +85,17 @@ using StableRNGs: StableRNG
         @test nd.paired_shift([0.2, 0.2]; margin = 0.1).p_equivalence == 1.0
         @test nd.paired_shift([0.0, 0.0]; margin = 0.0).p_equivalence == 1.0
         @test nd.paired_shift([0.0, 0.0]; margin = 0.0).p_difference == 1.0
+        # equal samples whose rounded mean is not the value (sum(fill(0.87, 10)) / 10 is
+        # 0.8699999999999999): no scatter all the same, and at the margin not equivalent
+        for (c, n) in ((0.87, 10), (0.37, 3), (0.1, 7), (-0.87, 10))
+            r = nd.paired_shift(fill(c, n); margin = abs(c))
+            @test r.se == 0 && r.mean == c && r.ci_low == r.ci_high == c
+            @test r.p_equivalence == 1.0 && r.p_difference == 0.0
+            @test nd.paired_shift(fill(c, n); margin = 2 * abs(c)).p_equivalence == 0.0
+        end
+        # scatter at the level of rounding is scatter: the test decides
+        r = nd.paired_shift([0.87, nextfloat(0.87)]; margin = 0.5)
+        @test r.se > 0 && r.p_equivalence > 0.5
     end
 
     @testset "window mean of a difference" begin
