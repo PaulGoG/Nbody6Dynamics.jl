@@ -675,6 +675,47 @@ end
     @test span_status("completed", seg("restart", 4, 3), 7, 12.0) == "span_end"
     # a job chain goes on behind such a segment
     @test !("span_end" in Nbody6Dynamics._FINAL_STATUSES)
+    # The record and the end time are read from the run directory. A run whose input the
+    # package does not read (a comment inside &ININPUT) cannot be restarted by it: the
+    # status stays as the capture shows it, and nothing is raised
+    run_dir = mktempdir()
+    mkpath(joinpath(run_dir, "output"))
+    record(input) = write(
+        joinpath(run_dir, "RUN_INFO.toml"),
+        """
+        [run]
+        input_file = "$input"
+
+        [[segments]]
+        index = 1
+        kind = "initial"
+
+        [[segments]]
+        index = 2
+        kind = "restart"
+        t_start = 4.0
+        tcrit_extra = 3.0
+        """,
+    )
+    head = "&INNBODY6\nKSTART=1,TCOMP=1E+08,TCRTP0=3600 /\n\n"
+    write(
+        joinpath(run_dir, "output", "plain.inp"),
+        head * "&ININPUT\nN=100,NNBOPT=10,TCRIT=12.0 /\n",
+    )
+    write(
+        joinpath(run_dir, "output", "noted.inp"),
+        head * "&ININPUT\nN=100, ! bodies\nNNBOPT=10,TCRIT=12.0 /\n",
+    )
+    record("plain.inp")
+    @test span_status("completed", run_dir, 2, 7.0) == "span_end"
+    @test span_status("completed", run_dir, 1, 7.0) == "completed"
+    @test span_status("completed", run_dir, 3, 7.0) == "completed"
+    @test span_status("stopped", run_dir, 2, 7.0) == "stopped"
+    record("noted.inp")
+    @test span_status("completed", run_dir, 2, 7.0) == "completed"
+    record("absent.inp")
+    @test span_status("completed", run_dir, 2, 7.0) == "completed"
+    @test span_status("completed", mktempdir(), 2, 7.0) == "completed"
 end
 
 @testset "resume_run" begin

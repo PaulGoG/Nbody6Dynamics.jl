@@ -612,7 +612,9 @@ function _span_status(
             _span_status(status, segments[k], t_end, _run_end_time(info, original))
         end
     catch e
-        e isa Union{TOML.ParserError,ArgumentError,SystemError,Base.IOError} || rethrow()
+        # an input the package does not read is refused with an ErrorException (`_namelist_block`)
+        e isa Union{TOML.ParserError,ArgumentError,ErrorException,SystemError,Base.IOError} ||
+            rethrow()
         "completed"
     end
 end
