@@ -645,6 +645,38 @@ end
     @test !legacy["clean"] && "out1000.tail" in legacy["moved"]
 end
 
+@testset "Status of a restart for a shorter span" begin
+    span_status = Nbody6Dynamics._span_status
+    seg(kind, t0, Δt) = Dict{String,Any}("kind" => kind, "t_start" => t0, "tcrit_extra" => Δt)
+    # the span ends before the run's end time, and so does the engine
+    @test span_status("completed", seg("restart", 4.0, 3.0), 7.0, 12.0) == "span_end"
+    # a span to the run's end time, and an extension beyond it
+    @test span_status("completed", seg("restart", 4.0, 8.0), 12.0, 12.0) == "completed"
+    @test span_status("completed", seg("restart", 12.0, 3.0), 15.0, 15.0) == "completed"
+    # a first segment is never short, also when END RUN came for another reason
+    @test span_status("completed", seg("initial", 0.0, 0.0), 12.0, 12.0) == "completed"
+    @test span_status("completed", seg("initial", 0.0, 0.0), 5.0, 12.0) == "completed"
+    # a span that ends between two adjustments: the engine runs to the later one
+    @test span_status("completed", seg("restart", 10.0, 1.5), 12.0, 12.0) == "completed"
+    @test span_status("completed", seg("restart", 10.0, 1.5), 11.5, 12.0) == "span_end"
+    # no adjustment in the capture: the span decides
+    @test span_status("completed", seg("restart", 4.0, 3.0), NaN, 12.0) == "span_end"
+    @test span_status("completed", seg("restart", 4.0, 3.0), nothing, 12.0) == "span_end"
+    # times compare to 1e-9 of the end time
+    @test span_status("completed", seg("restart", 4.0, 8.0 - 1.0e-12), NaN, 12.0) == "completed"
+    @test span_status("completed", seg("restart", 4.0, 3.0), 12.0 - 1.0e-12, 12.0) == "completed"
+    # every other status is kept
+    for status in ("stopped", "killed", "failed", "halted", "stalled", "watchdog", "running")
+        @test span_status(status, seg("restart", 4.0, 3.0), 7.0, 12.0) == status
+    end
+    # a record without the two entries, an end time that is not finite, integer entries
+    @test span_status("completed", Dict{String,Any}("kind" => "restart"), 7.0, 12.0) == "completed"
+    @test span_status("completed", seg("restart", 4.0, 3.0), 7.0, NaN) == "completed"
+    @test span_status("completed", seg("restart", 4, 3), 7, 12.0) == "span_end"
+    # a job chain goes on behind such a segment
+    @test !("span_end" in Nbody6Dynamics._FINAL_STATUSES)
+end
+
 @testset "resume_run" begin
     fake_engine = raw"""
     #!/bin/bash
@@ -1407,6 +1439,74 @@ end
         3.0;
         kz = Dict(15 => 2^31),
     )
+
+    # 7e. A restart for a span short of the run's end time does not end the run
+    short = withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
+        run_simulation(cfg(); base_dir = base, run_id = "short")
+    end
+    sout = joinpath(short, "output")
+    @test info(short)["run"]["status"] == "completed"
+    withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
+        restart_simulation(short; tcrit_extra = 3.0, dump = "comm.2_4.0")
+    end
+    sinfo = info(short)
+    seg_short = sinfo["segments"][end]
+    @test sinfo["run"]["status"] == "span_end"
+    @test seg_short["status"] == "span_end"
+    @test seg_short["completed"] == false
+    @test seg_short["t_start"] == 4.0
+    @test seg_short["tcrit_extra"] == 3.0
+    @test seg_short["t_end"] == 7.0
+    @test adjust_times(joinpath(sout, "out1000")) == collect(0.0:7.0)
+    @test lagr_times(joinpath(sout, "lagr.7")) == collect(0.0:7.0)
+    @test Nbody6Dynamics._sweep_resume_state(short) == ("continue", "span_end")
+    @test Nbody6Dynamics._engine_completed(short) == false
+    # a copy whose record was left open is closed with the same status
+    open_short = joinpath(base, "runs", "open_short")
+    cp(short, open_short; force = true)
+    mark_last!(open_short; status = "running", pid = 0)
+    @test confirm_segment_ended(open_short) == "span_end"
+    @test info(open_short)["segments"][end]["reconciled"] == true
+    @test info(open_short)["run"]["status"] == "span_end"
+    withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
+        resume_run(short)
+    end
+    sinfo = info(short)
+    seg_resumed = sinfo["segments"][end]
+    @test sinfo["run"]["status"] == "completed"
+    @test length(sinfo["segments"]) == 3
+    @test seg_resumed["t_start"] == 7.0
+    @test seg_resumed["dump"] == "comm.1_7.0"
+    @test seg_resumed["tcrit_extra"] == 5.0
+    @test seg_resumed["rerun"] == false
+    @test !haskey(seg_resumed, "discarded")
+    @test adjust_times(joinpath(sout, "out1000")) == collect(0.0:12.0)
+    @test lagr_times(joinpath(sout, "lagr.7")) == collect(0.0:12.0)
+    withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
+        resume_run(short)
+    end
+    @test length(info(short)["segments"]) == 3
+    # a restart from an earlier dump to the run's end time is complete
+    withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
+        restart_simulation(short; tcrit_extra = 2.0, dump = "comm.2_10.0")
+    end
+    @test info(short)["run"]["status"] == "completed"
+    @test info(short)["segments"][end]["status"] == "completed"
+    # the pipeline form neither post-processes nor stamps
+    piped_short = joinpath(base, "runs", "piped_short")
+    cp(short, piped_short; force = true)
+    result = withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
+        restart_pipeline(piped_short; tcrit_extra = 2.0, dump = "comm.2_5.0")
+    end
+    @test isempty(result)
+    @test Nbody6Dynamics._run_status(piped_short) == "span_end"
+    @test !Nbody6Dynamics._pipeline_completed(piped_short)
+    withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
+        resume_pipeline(piped_short)
+    end
+    @test Nbody6Dynamics._run_status(piped_short) == "completed"
+    @test Nbody6Dynamics._pipeline_completed(piped_short)
+    @test adjust_times(joinpath(piped_short, "output", "out1000")) == collect(0.0:12.0)
 
     # 8. Pipeline: a stop request ends it without a stamp; resume_pipeline finishes it
     @test Nbody6Dynamics._run_status(mktempdir()) == ""
