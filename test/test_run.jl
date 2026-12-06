@@ -1396,6 +1396,9 @@ end
         ("+.5E-1", 0.05),
         ("1.5+3", 1500.0),
         ("1.5-3", 0.0015),
+        ("1.+3", 1000.0),
+        ("1.-3", 0.001),
+        (".5+1", 5.0),
         ("1*1.0", 1.0),
         ("1E", nothing),
         ("'1.0'", nothing),
@@ -1403,6 +1406,23 @@ end
     )
         write(as_read, commented * ",DTADJ=" * form * " /\n&INDATA NBIN0=25 /\n")
         @test Nbody6Dynamics._input_value(as_read, "DTADJ") == dtadj
+    end
+    # A repeat count is at least one, and a form feed or a vertical tab is no white space:
+    # the reader refuses the entry and keeps what stood before it
+    write(as_read, commented * ",DTADJ=2.0,DTADJ=0*1.5 /\n&INDATA NBIN0=25 /\n")
+    @test Nbody6Dynamics._input_value(as_read, "DTADJ") == 2.0
+    for (text, nbin0) in (
+        (level0 * "&INDATA NBIN0=9,NBIN0=0*25 /\n", 9),
+        (level0 * "&INDATA NBIN0=0*25 /\n", 0),
+        (level0 * "&INDATA NBIN0=01*25 /\n", 25),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\f /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\v /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0=\f25 /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0\f=25 /\n", 9),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\r\n/\n", 25),
+        (level0 * "&INDATA NBIN0=9,NBIN0=25\t/\n", 25),
+    )
+        @test sizes_of(text) == (n = 1000, nnbopt = 40, nbin0 = nbin0)
     end
     # a group that is not closed ends with the text, also behind a comment in other letters
     @test sizes_of(commented * " ! Sterne: é") == (n = 1000, nnbopt = 40, nbin0 = 0)
