@@ -35,12 +35,13 @@ entries say so.
   unequal masses could reach the fit exchanged, a spin of zero was reset to 0.5, an angle was converted with
   π = 3, three of the random angles came from a generator that the input does not seed and a dump does not hold,
   and the remnant kept the summed mass. Now the spins are taken as stored, heavier body first, the six draws per
-  merger come from the engine's seeded generator, the remnant spin is the generic-spin fit of Hofmann, Barausse &
-  Rezzolla (2016, DOI 10.3847/2041-8205/825/2/L19) and the remnant mass the fit of Jiménez-Forteza et al. (2017,
-  DOI 10.1103/PhysRevD.95.064024) on the aligned spin components. The mass and the spin of the remnant of two
-  black holes follow the fits under every `gw_recoil`, `"off"` included, so a run on this tag loses the radiated
-  mass at each such merger (4.5 % of the summed mass for a mass ratio 2:3 without spins) where an earlier tag
-  kept it; `gw_recoil` decides the kick alone. An `&INBSE kicktype` outside −2 to 1 stops the engine at start-up.
+  merger come from the engine's seeded generator, the remnant spin is the generic-spin fit of
+  Hofmann, Barausse & Rezzolla (2016, DOI 10.3847/2041-8205/825/2/L19) and the remnant mass the fit of
+  Jiménez-Forteza et al. (2017, DOI 10.1103/PhysRevD.95.064024) on the aligned spin components. The mass and the
+  spin of the remnant of two black holes follow the fits under every `gw_recoil`, `"off"` included, so a run on
+  this tag loses the radiated mass at each such merger (4.5 % of the summed mass for a mass ratio 2:3 without
+  spins) where an earlier tag kept it; `gw_recoil` decides the kick alone. An `&INBSE kicktype` outside −2 to 1
+  stops the engine at start-up.
 - `merger.nbody6.gw_recoil` other than `"off"` is refused on an engine tag of the fork before `v2026.07.28`, and
   so is the first launch of a hand-written input whose `&INBSE` sets a `kicktype` other than −2. A reference that
   is no tag of the fork (a commit, a branch) cannot be placed and gives a warning.
