@@ -75,19 +75,23 @@ function run_simulation(
     #       config.toml  — frozen config
     isempty(run_id) && (run_id = generate_run_id(sim.run_id_prefix))
     run_dir = joinpath(_resolve_path(base_dir, sim.runs_dir), run_id)
-    isfile(joinpath(run_dir, "RUN_INFO.toml")) && throw(
-        ArgumentError(
-            "run_simulation: $run_dir already holds a run (RUN_INFO.toml); continue it with " *
-            "resume_run or restart_simulation, or choose another run_id",
-        ),
-    )
-    out_dir = joinpath(run_dir, "output")
-    mkpath(out_dir)
+    # the directory of a given run id is tested and filled under the launch claim of the
+    # run: a job or a sweep worker that is starting the same run has no record yet
+    return _with_launch_claim(run_dir; entry = "run_simulation") do
+        isfile(joinpath(run_dir, "RUN_INFO.toml")) && throw(
+            ArgumentError(
+                "run_simulation: $run_dir already holds a run (RUN_INFO.toml); continue it " *
+                "with resume_run or restart_simulation, or choose another run_id",
+            ),
+        )
+        out_dir = joinpath(run_dir, "output")
+        mkpath(out_dir)
 
-    @info "Run ID:  $run_id"
-    @info "Run dir: $run_dir"
+        @info "Run ID:  $run_id"
+        @info "Run dir: $run_dir"
 
-    return _execute_simulation(cfg, run_dir, out_dir, input_path; base_dir = base_dir)
+        _execute_simulation(cfg, run_dir, out_dir, input_path; base_dir = base_dir)
+    end
 end
 
 # ---------------------------------------------------------------------------
@@ -760,7 +764,11 @@ regularization, `NSUB > 0`, is refused with an `ArgumentError`) is copied to
 removed when the engine exits. A restart from a dump older than the last
 moves what was written after it to `output/discarded/segment_<k>/`, as
 [`resume_run`](@ref) does; that is the call for continuing a run to its
-original end time. A last segment still recorded as `running` is refused with
+original end time. A restart whose span ends before the run's end time does not
+shorten the run: its segment is recorded as `span_end`, not `completed`, and
+`resume_run` continues it (with the input of the run: `tcrtp0` and `kz` given
+here hold for this segment's input only, the options through the dump). A last
+segment still recorded as `running` is refused with
 an `ArgumentError` while its engine is alive on this host, and when the record is
 that of another host, which cannot be checked from here
 ([`confirm_segment_ended`](@ref)); otherwise its record is closed from the stdout
@@ -1223,6 +1231,15 @@ function _execute_simulation(
                 offset = stdout_offset,
                 exit_status = _exit_status(process),
             )
+            # END RUN of a restart for a span that ends before the run's end time
+            int_status = _span_status(
+                int_status,
+                run_dir,
+                segment,
+                stdout_path;
+                offset = stdout_offset,
+                out_dir = out_dir,
+            )
             int_dump = _stop_dump(stdout_path; offset = stdout_offset)
             int_t_end = if int_status == "stopped" && !isempty(int_dump)
                 last(_dump_markers(stdout_path; offset = stdout_offset)).time_nb
@@ -1315,10 +1332,17 @@ function _execute_simulation(
             isnan(t_adjust) ? t_start_nb : t_adjust
         end
         # END RUN of a restart for a span that ends before the run's end time
-        status = _span_status(status, run_dir, Int(opening["index"]), t_adjust; out_dir = out_dir)
+        status = _span_status(
+            status,
+            run_dir,
+            Int(opening["index"]),
+            stdout_path;
+            offset = stdout_offset,
+            out_dir = out_dir,
+        )
         if killed_after_completion
             @warn "The engine printed END RUN but had not exited $(sim.exit_grace) s later; " *
-                  "terminated and recorded as completed (exit status $(_exit_status(process)))"
+                  "terminated and recorded as $(status) (exit status $(_exit_status(process)))"
         elseif stalled
             @warn "Stall watchdog: the run made no progress for $(sim.stall_timeout) s after " *
                   "start-up and was stopped (recorded as stalled; a resume is refused because the " *
@@ -2460,7 +2484,14 @@ function _stop_engines_at_exit()
             else
                 isnan(t_adjust) ? nothing : t_adjust
             end
-            status = _span_status(status, e.run_dir, e.segment, t_adjust; out_dir = e.out_dir)
+            status = _span_status(
+                status,
+                e.run_dir,
+                e.segment,
+                e.stdout_path;
+                offset = e.stdout_offset,
+                out_dir = e.out_dir,
+            )
             _close_segment(
                 e.run_dir,
                 e.segment;
@@ -2962,7 +2993,9 @@ afterwards, and a run killed in between leaves a summary that looks
 complete. This marker is what distinguishes a finished pipeline from an
 interrupted one, and [`_pipeline_completed`](@ref) is what reads it back.
 `engine_completed` states separately whether the last engine segment reached
-END RUN, since the pipeline also completes on partial output.
+the run's end (`completed` of its record: `END RUN` at the end time, not at the end
+of a restart for a shorter span), since the pipeline also completes on partial
+output.
 """
 function _stamp_pipeline_completion(
     run_dir::AbstractString,
@@ -3015,9 +3048,10 @@ end
 """
     _engine_completed(run_dir) -> Union{Nothing,Bool}
 
-Whether the last engine segment recorded in `run_dir/RUN_INFO.toml` reached
-`END RUN`. `nothing` when the summary is missing or unreadable, or lists no
-segment (a post-processing-only pipeline).
+Whether the last engine segment recorded in `run_dir/RUN_INFO.toml` reached the
+run's end: `END RUN` at the end time (a restart for a shorter span that printed
+`END RUN` is `span_end`, not completed). `nothing` when the summary is missing or
+unreadable, or lists no segment (a post-processing-only pipeline).
 """
 function _engine_completed(run_dir::AbstractString)::Union{Nothing,Bool}
     info_path = joinpath(run_dir, "RUN_INFO.toml")

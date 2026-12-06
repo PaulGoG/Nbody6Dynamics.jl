@@ -158,23 +158,115 @@
             entry = "resume_run",
         )
         @test read(nd._claim_path(run_dir), String) == text
+        # the statement removes the file of the replacement; the dead claim of this host
+        # is left to the next entry point, which replaces it
         @test !isempty(nd._clear_launch_claim(run_dir))
+        @test isfile(nd._claim_path(run_dir)) && !isfile(nd._claim_path(run_dir) * ".break")
+        @test nd._clear_launch_claim(run_dir) == ""
+        @test nd._with_launch_claim(() -> claim_of(run_dir)["pid"], run_dir; entry = "x") ==
+              getpid()
+        @test !isfile(nd._claim_path(run_dir))
+        # the file of a replacement that a live process holds is not removed
+        live = sleeper()
+        write_claim(run_dir; host = "another-node", pid = 1, started = "1")
+        write(
+            nd._claim_path(run_dir) * ".break",
+            "host = \"$(gethostname())\"\npid = $(getpid(live))\n" *
+            "started = \"$(nd._process_start(getpid(live)))\"\ntime = \"t\"\nentry = \"x\"\n",
+        )
+        @test_throws r"is being replaced by process \d+" nd._clear_launch_claim(run_dir)
+        @test isfile(nd._claim_path(run_dir)) && isfile(nd._claim_path(run_dir) * ".break")
+        ended!(live)
+        @test occursin("another-node", nd._clear_launch_claim(run_dir))
         @test !isfile(nd._claim_path(run_dir)) && !isfile(nd._claim_path(run_dir) * ".break")
+        # nothing is touched while this process itself holds the claim
+        @test nd._with_launch_claim(run_dir; entry = "x") do
+            (nd._clear_launch_claim(run_dir), isfile(nd._claim_path(run_dir)))
+        end == ("", true)
     end
 
-    @testset "waiting for a claim" begin
-        run_dir = joinpath(base, "waited")
-        holder = run(`sleep 2`; wait = false)
+    @testset "two tasks of one process" begin
+        # The claim is one of the process. Whichever task leaves last releases it
+        for first_out in (:outer, :inner)
+            run_dir = joinpath(base, "tasks_$(first_out)")
+            release_outer, release_inner = Channel{Nothing}(1), Channel{Nothing}(1)
+            inside = Channel{Symbol}(2)
+            outer = @async nd._with_launch_claim(run_dir; entry = "outer") do
+                put!(inside, :outer)
+                take!(release_outer)
+            end
+            @test take!(inside) === :outer
+            inner = @async nd._with_launch_claim(run_dir; entry = "inner") do
+                put!(inside, :inner)
+                take!(release_inner)
+            end
+            @test take!(inside) === :inner
+            @test claim_of(run_dir)["entry"] == "outer"
+            put!(first_out === :outer ? release_outer : release_inner, nothing)
+            wait(first_out === :outer ? outer : inner)
+            @test isfile(nd._claim_path(run_dir))        # the other task is still inside
+            put!(first_out === :outer ? release_inner : release_outer, nothing)
+            wait(outer)
+            wait(inner)
+            @test !isfile(nd._claim_path(run_dir)) && isempty(nd._HELD_CLAIMS)
+        end
+    end
+
+    @testset "released when the process is terminated" begin
+        # The exit hooks of the package run on SIGTERM; the claim goes with the process.
+        # (The child writes to a file: with its standard output on a pipe a Julia process
+        # that is terminated inside a wait can hang in its exit, hooks included.)
+        run_dir = joinpath(base, "terminated")
+        code = """
+            using Nbody6Dynamics
+            Nbody6Dynamics._with_launch_claim(ARGS[1]; entry = "resume_run") do
+                println("held")
+                flush(stdout)
+                sleep(120)
+            end
+            """
+        project = dirname(something(Base.active_project()))
+        out = joinpath(base, "terminated.out")
+        child = run(
+            pipeline(
+                `$(Base.julia_cmd()) --startup-file=no --project=$project -e $code $run_dir`;
+                stdout = out,
+                stderr = devnull,
+            );
+            wait = false,
+        )
+        waited(condition, seconds) = (t0 = time(); while !condition() && time() - t0 < seconds
+            sleep(0.2)
+        end; condition())
+        @test waited(() -> isfile(out) && occursin("held", read(out, String)), 120)
+        @test claim_of(run_dir)["pid"] == getpid(child)
+        kill(child, Base.SIGTERM)
+        exited = waited(() -> !process_running(child), 60)
+        exited || kill(child, Base.SIGKILL)
+        @test exited
+        @test !isfile(nd._claim_path(run_dir))
+    end
+
+    @testset "a run that cannot be continued at present" begin
+        run_dir = joinpath(base, "unsettled")
+        @test nd._unsettled_segment(run_dir) == ""
+        holder = sleeper()
         write_claim(run_dir; pid = getpid(holder))
-        @test_throws ArgumentError nd._acquire_launch_claim(run_dir; entry = "cluster_segment")
-        t0 = time()
-        nd._acquire_launch_claim(run_dir; entry = "cluster_segment", wait_seconds = 30)
-        # the holder has ended and is not collected yet: it does not count as running
-        @test 0.5 < time() - t0 < 20
-        @test claim_of(run_dir)["pid"] == getpid()
-        @test nd._release_launch_claim(run_dir)
-        @test !nd._release_launch_claim(run_dir)
-        wait(holder)
+        @test occursin(
+            r"being started, continued or post-processed by process \d+",
+            nd._unsettled_segment(run_dir),
+        )
+        ended!(holder)
+        @test nd._unsettled_segment(run_dir) == ""       # a dead claim is replaced by the next entry
+        write_claim(run_dir; host = "another-node", pid = 1, started = "1", job = "4242")
+        @test occursin(
+            r"claimed by process 1 on another-node \(Slurm job 4242\).* cannot be checked",
+            nd._unsettled_segment(run_dir),
+        )
+        rm(nd._claim_path(run_dir))
+        # a claim this process holds itself does not count
+        @test nd._with_launch_claim(() -> nd._unsettled_segment(run_dir), run_dir; entry = "x") ==
+              ""
     end
 
     @testset "the worker of a sweep point" begin

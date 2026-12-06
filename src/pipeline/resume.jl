@@ -547,54 +547,89 @@ function _run_end_time(info::AbstractDict, original_inp::AbstractString)::Float6
 end
 
 """
-    _span_status(status, segment, t_end, t_run_end) -> String
+    _span_status(status, segment, t_end, t_run_end; t_end_tol = 1e-8) -> String
 
 The status to record for a segment that the stdout capture shows as `status`:
 `"span_end"` instead of `"completed"` when the segment record `segment` is a restart
 whose span `t_start + tcrit_extra` ends before the run's end time `t_run_end`
 ([`_run_end_time`](@ref)) and the engine did not reach that time either. `t_end` is
-the time of the segment's last adjustment (`NaN` or `nothing` when the capture shows
-none): the engine tests its end time at an adjustment, so a span that ends between
-two of them runs to the later one, which may be the run's end. Every other status is
+the time the engine reached ([`_segment_reached`](@ref); `NaN` or `nothing` when the
+capture does not show it): the engine tests its end time at an adjustment, so a span
+that ends between two of them runs to the later one, which may be the run's end.
+`t_end_tol` is the precision of `t_end` as printed (absolute, plus 10⁻⁹ of the end
+time); the span itself compares to 10⁻⁹ of the end time. Every other status is
 returned as it is, and so is `"completed"` for a first segment, for a record without
-the two entries and for an end time that is not finite. Times compare to 10⁻⁹ of
-the end time.
+the two entries and for an end time that is not finite.
 
-An engine that ends for another reason than its end time (`N ≤ NCRIT`) prints `END RUN`
-too. In a restart for a shorter span that is recorded as `"span_end"`, and the resume
-that follows ends at once and is recorded as `"completed"`.
+An engine that ends for another reason than its end time prints `END RUN` too: the
+body count at or below `NCRIT`, or the physical time limit `TCRTP0`. In a restart for
+a shorter span that is recorded as `"span_end"`; the resume that follows meets the
+same condition at its first adjustment, ends there and is recorded as `"completed"`,
+one adjustment interval later than a run that was not restarted.
 """
 function _span_status(
     status::AbstractString,
     segment::AbstractDict,
     t_end::Union{Nothing,Real},
-    t_run_end::Real,
+    t_run_end::Real;
+    t_end_tol::Real = 1.0e-8,
 )::String
     (status == "completed" && get(segment, "kind", "") == "restart") || return String(status)
     t0 = get(segment, "t_start", nothing)
     Δt = get(segment, "tcrit_extra", nothing)
     (t0 isa Real && Δt isa Real && isfinite(t_run_end)) || return "completed"
-    reached = Float64(t_run_end) - 1.0e-9 * max(1.0, abs(Float64(t_run_end)))
-    Float64(t0) + Float64(Δt) < reached || return "completed"
-    (t_end isa Real && isfinite(t_end) && t_end ≥ reached) && return "completed"
+    scale = 1.0e-9 * max(1.0, abs(Float64(t_run_end)))
+    Float64(t0) + Float64(Δt) < Float64(t_run_end) - scale || return "completed"
+    (t_end isa Real && isfinite(t_end) && t_end ≥ Float64(t_run_end) - scale - t_end_tol) &&
+        return "completed"
     return "span_end"
 end
 
 """
-    _span_status(status, run_dir, index, t_end; out_dir = joinpath(run_dir, "output"))
-        -> String
+    _segment_reached(stdout_path; offset = 0) -> @NamedTuple{time::Float64, tol::Float64}
 
-[`_span_status`](@ref) for segment `index` of `run_dir`, with the record and the run's
-end time read from `RUN_INFO.toml` and the original input in `out_dir`. `status` is
-returned as it is when either cannot be read: a run whose input the package does not
-read cannot be restarted by it. Uses only TOML parsing and file reads, since it also
-runs from a process-exit hook.
+The time the engine reached in the part of the stdout capture from byte `offset` on,
+with the precision it is printed to: `TTOT` of the last `END RUN` line (`F16.8`:
+10⁻⁸), else the time of the last `ADJUST:` line (`1P,E15.5`, six digits: 10⁻⁵ of the
+time). `NaN` when the capture shows neither.
+"""
+function _segment_reached(
+    stdout_path::AbstractString;
+    offset::Integer = 0,
+)::@NamedTuple{time::Float64, tol::Float64}
+    none = (time = NaN, tol = 0.0)
+    (isfile(stdout_path) && filesize(stdout_path) ≥ offset) || return none
+    ttot = NaN
+    open(stdout_path) do io
+        seek(io, offset)
+        for line in eachline(io)
+            occursin(_END_RUN, line) && (ttot = _end_run_ttot(line))
+        end
+    end
+    isfinite(ttot) && return (time = ttot, tol = 1.0e-8)
+    t_adjust = _last_adjust_time(stdout_path; offset = offset)
+    isnan(t_adjust) && return none
+    return (time = t_adjust, tol = 1.0e-5 * max(1.0, abs(t_adjust)))
+end
+
+"""
+    _span_status(status, run_dir, index, stdout_path; offset = 0,
+                 out_dir = joinpath(run_dir, "output")) -> String
+
+[`_span_status`](@ref) for segment `index` of `run_dir`: the record and the run's end
+time are read from `RUN_INFO.toml` and the original input in `out_dir`, the time the
+engine reached from the capture `stdout_path` behind `offset`
+([`_segment_reached`](@ref)). `status` is returned as it is when the record or the
+input cannot be read: a run whose input the package does not read cannot be
+restarted by it. Uses only TOML parsing and file reads, since it also runs from a
+process-exit hook.
 """
 function _span_status(
     status::AbstractString,
     run_dir::AbstractString,
     index::Integer,
-    t_end::Union{Nothing,Real};
+    stdout_path::AbstractString;
+    offset::Integer = 0,
     out_dir::AbstractString = joinpath(run_dir, "output"),
 )::String
     status == "completed" || return String(status)
@@ -609,7 +644,14 @@ function _span_status(
         if k === nothing || !isfile(original)
             "completed"
         else
-            _span_status(status, segments[k], t_end, _run_end_time(info, original))
+            reached = _segment_reached(stdout_path; offset = offset)
+            _span_status(
+                status,
+                segments[k],
+                reached.time,
+                _run_end_time(info, original);
+                t_end_tol = reached.tol,
+            )
         end
     catch e
         # an input the package does not read is refused with an ErrorException (`_namelist_block`)
@@ -819,7 +861,8 @@ function _segment_end(
             status,
             run_dir,
             index,
-            t_end;
+            stdout_path;
+            offset = offset,
             out_dir = dirname(abspath(stdout_path)),
         )
     )
@@ -916,13 +959,25 @@ end
 """
     _unsettled_segment(run_dir) -> String
 
-Why the run in `run_dir` cannot be continued at present, as far as its last segment
-record tells: empty unless that record is left `running` with an engine that is
-alive on this host or cannot be looked up from here ([`_segment_liveness`](@ref)).
-For a caller that continues several runs and has to know before it starts any
-([`resume_sweep`](@ref)); nothing is written.
+Why the run in `run_dir` cannot be continued at present, as far as its launch claim
+and its last segment record tell: empty unless another process holds the claim (alive
+on this host, or of a host that cannot be checked from here; a claim this process
+holds itself and one whose process has ended do not count), or the record is left
+`running` with an engine that is alive on this host or cannot be looked up from here
+([`_segment_liveness`](@ref)). For a caller that continues several runs and has to
+know before it starts any ([`resume_sweep`](@ref)); nothing is written.
 """
 function _unsettled_segment(run_dir::AbstractString)::String
+    claim_file = _claim_path(run_dir)
+    if !lock(() -> get(_HELD_CLAIMS, claim_file, 0) > 0, _HELD_CLAIMS_LOCK)
+        claim = _read_claim(claim_file)
+        state = claim === nothing ? :ended : _claim_state(claim)
+        state === :alive && return "the run is being started, continued or post-processed by " *
+               _claim_holder(something(claim))
+        state === :unknown &&
+            return "the run is claimed by $(_claim_holder(something(claim))), which cannot " *
+                   "be checked from $(gethostname())"
+    end
     info_path = joinpath(run_dir, "RUN_INFO.toml")
     isfile(info_path) || return ""
     segments = get(TOML.parsefile(info_path), "segments", Any[])
@@ -976,6 +1031,15 @@ made for each point's run directory, `<sweep_dir>/<point id>/run`.
 confirm_segment_ended("runs/merger_demo_20261104_120000_ab12")
 submit_restart("runs/merger_demo_20261104_120000_ab12")
 ```
+
+The statement covers the launch claim of the run as well (the file
+`<run_dir>.claim`, taken by every call that starts, continues or settles the run). A
+claim of another host cannot be checked from here and is removed by this call, with
+its holder named in the log: the process, its host and its Slurm job are the ones the
+refusal named that sent the caller here, and the caller states that this process has
+ended too. It may be another process than the engine of the record: a job that was
+killed while it generated initial conditions or post-processed holds a claim and no
+running record. A claim of this host whose process is alive refuses the call.
 """
 function confirm_segment_ended(run_dir::AbstractString)::String
     run_dir = abspath(run_dir)
@@ -1270,6 +1334,20 @@ function _resume_run(
     )
     t_d = marker.time_nb
     remaining = tcrit - t_d
+    if status == "span_end" && remaining ≤ 1.0e-9 * max(1.0, abs(tcrit))
+        # The engine reached the run's end time although the record says otherwise (the
+        # time of its end was not read from the capture): nothing is left to integrate
+        open_end === nothing || _close_open_segment(run_dir, last, open_end)
+        _close_segment(
+            run_dir,
+            index;
+            status = "completed",
+            fields = Dict{String,Any}("completed_at_resume" => true),
+        )
+        @info "Run $(basename(run_dir)) is at its end time (dump $(marker.file) at t = $t_d); " *
+              "recorded as completed, nothing to resume"
+        return run_dir
+    end
     remaining > 0 || throw(
         ArgumentError(
             "resume: the dump $(marker.file) is at t = $t_d, not before the run's end time $tcrit",

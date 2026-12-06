@@ -1191,8 +1191,8 @@ function _sweep_point_status(exit_status::Integer, run_dir::AbstractString)::Str
 end
 
 """Outcome fields of one finished point read from its run directory:
-elapsed time, exit status and completion (`END RUN` seen, whether or not
-the engine exited by itself) from `RUN_INFO.toml`, final time, star and
+elapsed time, exit status and completion (`END RUN` at the run's end time,
+whether or not the engine exited by itself) from `RUN_INFO.toml`, final time, star and
 pair counts, energy error and virial ratio from the last ADJUST record.
 Missing files leave `NaN`/`-1`/`false` entries."""
 function _sweep_point_outcome(run_dir::AbstractString)

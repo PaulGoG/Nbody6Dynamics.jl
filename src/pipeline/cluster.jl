@@ -356,6 +356,24 @@ function submit_run(
     )
     runs_dir = _resolve_path(base_dir, cfg.simulation.runs_dir)
     run_dir = joinpath(runs_dir, run_id)
+    mkpath(runs_dir)
+    # tested and written under the launch claim of the run: a job that is starting the
+    # same run id has no record yet
+    return _with_launch_claim(run_dir; entry = "submit_run") do
+        _submit_run(cfg, base_dir, runs_dir, run_dir, run_id, dry_run)
+    end
+end
+
+"""[`submit_run`](@ref) under the launch claim of the run."""
+function _submit_run(
+    cfg::Nbody6Config,
+    base_dir::AbstractString,
+    runs_dir::AbstractString,
+    run_dir::AbstractString,
+    run_id::AbstractString,
+    dry_run::Bool,
+)
+    cl = cfg.cluster
     isfile(joinpath(run_dir, "RUN_INFO.toml")) && throw(
         ArgumentError(
             "submit_run: $run_dir already holds a run (RUN_INFO.toml); a run in progress is " *
@@ -622,6 +640,8 @@ function _submit_restart(
     request = Dict{String,Any}(
         "status" => "pending",
         "requested" => Dates.format(Dates.now(), "yyyy-mm-dd HH:MM:SS"),
+        # the run as it stands now: a job that finds more segments leaves the request
+        "segments" => length(segments),
         "dump" => chosen,
         "t_start" => t_dump,
         "tcrit_extra" => span,
@@ -829,15 +849,23 @@ function _cluster_segment(run_dir::AbstractString)::Dict{Symbol,Any}
             # A request this job cannot take is no request for a later job either: it
             # names a dump and a span of the run as it stood at the submission
             unsettled = _unsettled_segment(run_dir)
+            requested_at = get(request, "segments", nothing)
+            if isempty(unsettled) &&
+               requested_at isa Integer &&
+               requested_at != _segment_count(info_path)
+                unsettled =
+                    "the run has $(_segment_count(info_path)) segment(s), $(requested_at) " *
+                    "when the restart was requested: it was continued in between"
+            end
             if !isempty(unsettled)
                 _refuse_restart_request(run_dir, request, job_id, unsettled)
                 throw(
                     ArgumentError(
                         "cluster_segment: the restart request of $(basename(run_dir)) is " *
                         "refused: $unsettled. It is kept in $(_RESTART_REQUEST) with that " *
-                        "status; request the restart again (submit_restart) once that " *
-                        "segment has ended (confirm_segment_ended closes a record of " *
-                        "another host)",
+                        "status; request the restart again (submit_restart), for a segment " *
+                        "or a claim of another host once it has ended and " *
+                        "confirm_segment_ended has settled it",
                     ),
                 )
             end

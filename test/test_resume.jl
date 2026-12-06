@@ -665,6 +665,19 @@ end
     # times compare to 1e-9 of the end time
     @test span_status("completed", seg("restart", 4.0, 8.0 - 1.0e-12), NaN, 12.0) == "completed"
     @test span_status("completed", seg("restart", 4.0, 3.0), 12.0 - 1.0e-12, 12.0) == "completed"
+    @test span_status("completed", seg("restart", 4.0, 8.0 - 1.0e-7), NaN, 12.0) == "span_end"
+    # The time the engine reached is known to the digits it is printed with. A run with
+    # TCRIT = 1489.061 and adjustments every 1/16, restarted from 1480 for 9.03: the engine
+    # ends at 1489.0625, behind the run's end. END RUN prints that time with eight
+    # decimals; the ADJUST line prints 1.48906E+03, which is below the end time and
+    # within its own precision of it
+    late = seg("restart", 1480.0, 9.03)
+    @test span_status("completed", late, 1489.0625, 1489.061) == "completed"
+    @test span_status("completed", late, 1489.06, 1489.061) == "span_end"
+    @test span_status("completed", late, 1489.06, 1489.061; t_end_tol = 1.0e-5 * 1489.06) ==
+          "completed"
+    @test span_status("completed", late, 1485.0, 1489.061; t_end_tol = 1.0e-5 * 1485.0) ==
+          "span_end"
     # every other status is kept
     for status in ("stopped", "killed", "failed", "halted", "stalled", "watchdog", "running")
         @test span_status(status, seg("restart", 4.0, 3.0), 7.0, 12.0) == status
@@ -706,16 +719,42 @@ end
         joinpath(run_dir, "output", "noted.inp"),
         head * "&ININPUT\nN=100, ! bodies\nNNBOPT=10,TCRIT=12.0 /\n",
     )
+    out = joinpath(run_dir, "output", "out1000")
+    adjust(t) = " ADJUST:  TIME    " * t * "  T[Myr]   0.100E+01  Q   0.500E+00  DE   0.000E+00\n"
+    end_run(t) =
+        "\n         END RUN    TIME[Myr] =    1.00  TOFF/TIME/TTOT=      0.00000000" *
+        lpad(t, 16) *
+        lpad(t, 16) *
+        "  CPUTOT =    0.0\n"
+    # the time the engine reached: END RUN with eight decimals, else the last ADJUST line
+    write(out, adjust("6.00000E+00") * adjust("7.00000E+00") * end_run("7.00000000"))
+    @test Nbody6Dynamics._segment_reached(out) == (time = 7.0, tol = 1.0e-8)
     record("plain.inp")
-    @test span_status("completed", run_dir, 2, 7.0) == "span_end"
-    @test span_status("completed", run_dir, 1, 7.0) == "completed"
-    @test span_status("completed", run_dir, 3, 7.0) == "completed"
-    @test span_status("stopped", run_dir, 2, 7.0) == "stopped"
+    @test span_status("completed", run_dir, 2, out) == "span_end"
+    @test span_status("completed", run_dir, 1, out) == "completed"
+    @test span_status("completed", run_dir, 3, out) == "completed"
+    @test span_status("stopped", run_dir, 2, out) == "stopped"
     record("noted.inp")
-    @test span_status("completed", run_dir, 2, 7.0) == "completed"
+    @test span_status("completed", run_dir, 2, out) == "completed"
     record("absent.inp")
-    @test span_status("completed", run_dir, 2, 7.0) == "completed"
-    @test span_status("completed", mktempdir(), 2, 7.0) == "completed"
+    @test span_status("completed", run_dir, 2, out) == "completed"
+    @test span_status("completed", mktempdir(), 2, out) == "completed"
+    record("plain.inp")
+    # the span ends at 7; the engine ran to the run's end all the same
+    write(out, adjust("1.20000E+01") * end_run("12.00000000"))
+    @test span_status("completed", run_dir, 2, out) == "completed"
+    # without an END RUN line the ADJUST line stands in, at its own precision
+    write(out, adjust("7.00000E+00"))
+    reached = Nbody6Dynamics._segment_reached(out)
+    @test reached.time == 7.0 && reached.tol ≈ 7.0e-5
+    @test span_status("completed", run_dir, 2, out) == "span_end"
+    @test isnan(Nbody6Dynamics._segment_reached(joinpath(run_dir, "absent")).time)
+    # behind an offset the earlier part of the capture does not count: the END RUN of an
+    # earlier segment at the run's end, then this segment with its ADJUST line alone
+    write(out, end_run("12.00000000") * adjust("7.00000E+00"))
+    @test span_status("completed", run_dir, 2, out) == "completed"
+    offset = ncodeunits(end_run("12.00000000"))
+    @test span_status("completed", run_dir, 2, out; offset = offset) == "span_end"
 end
 
 @testset "resume_run" begin
@@ -796,6 +835,9 @@ end
     dump "comm.1_$end.0" "$end"
     printf '  MYDUMP    %d.0000000000000000      %d.0                         204 comm.1_%d.0                \n' "$end" "$end" "$end"
     printf '  W MYDUMP J,II,NPARTMP=         204\n  NA-NS=          85\n'
+    # FAKE_LINGER: stay alive behind END RUN, as an engine that writes its last dump
+    [ -n "$FAKE_LINGER" ] && sleep "$FAKE_LINGER"
+    exit 0
     """
     base = mktempdir()
     engine_path = joinpath(base, "engine", "build", "nbody6++")
@@ -1487,6 +1529,8 @@ end
     end
     sout = joinpath(short, "output")
     @test info(short)["run"]["status"] == "completed"
+    lingering = joinpath(base, "runs", "lingering")
+    cp(short, lingering; force = true)
     withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => nothing) do
         restart_simulation(short; tcrit_extra = 3.0, dump = "comm.2_4.0")
     end
@@ -1533,6 +1577,51 @@ end
     end
     @test info(short)["run"]["status"] == "completed"
     @test info(short)["segments"][end]["status"] == "completed"
+    # an interrupt between END RUN and the exit of the engine records the same status
+    lout = joinpath(lingering, "output", "out1000")
+    size_before = filesize(lout)
+    saved_env = (get(ENV, "FAKE_CHECKPOINT", nothing), get(ENV, "FAKE_LINGER", nothing))
+    ENV["FAKE_CHECKPOINT"] = "1"
+    ENV["FAKE_LINGER"] = "60"
+    interrupted = try
+        task = @async restart_simulation(lingering; tcrit_extra = 3.0, dump = "comm.2_4.0")
+        t_wait = time()
+        while time() - t_wait < 60 && !(
+            filesize(lout) > size_before &&
+            occursin("END RUN", read(lout, String)[(size_before + 1):end])
+        )
+            sleep(0.1)
+        end
+        schedule(task, InterruptException(); error = true)
+        try
+            wait(task)
+        catch
+        end
+        task
+    finally
+        for (key, value) in zip(("FAKE_CHECKPOINT", "FAKE_LINGER"), saved_env)
+            value === nothing ? delete!(ENV, key) : (ENV[key] = value)
+        end
+    end
+    @test istaskfailed(interrupted)
+    linfo = info(lingering)
+    @test linfo["segments"][end]["stop_requested"] == "interrupt"
+    @test linfo["segments"][end]["status"] == "span_end"
+    @test linfo["run"]["status"] == "span_end"
+    @test !isfile(Nbody6Dynamics._claim_path(lingering))
+    # A record that says span_end although the dump of its end lies at the run's end
+    # time (the end was not read from the capture): the resume records the run as
+    # completed and starts nothing
+    at_end = joinpath(base, "runs", "at_end")
+    cp(chain, at_end; force = true)
+    n_at_end = length(info(at_end)["segments"])
+    mark_last!(at_end; status = "span_end", kind = "restart", t_start = 4.0, tcrit_extra = 3.0)
+    @test_logs (:info, r"is at its end time .* recorded as completed") match_mode = :any resume_run(
+        at_end,
+    )
+    @test info(at_end)["run"]["status"] == "completed"
+    @test info(at_end)["segments"][end]["completed_at_resume"] == true
+    @test length(info(at_end)["segments"]) == n_at_end
     # the pipeline form neither post-processes nor stamps
     piped_short = joinpath(base, "runs", "piped_short")
     cp(short, piped_short; force = true)
@@ -1572,6 +1661,31 @@ end
     @test_throws held confirm_segment_ended(claimed)
     @test length(info(claimed)["segments"]) == 1
     @test !isfile(joinpath(claimed, "output", "restart.inp"))
+    # a given run id is tested under the claim as well, before any record exists, and
+    # the post-processing phases take the claim of the run they write to
+    fresh = joinpath(base, "runs", "fresh")
+    cp(claim_path, Nbody6Dynamics._claim_path(fresh))
+    @test_throws r"run_simulation: the run fresh is being started, continued or post-processed" run_simulation(
+        cfg();
+        base_dir = base,
+        run_id = "fresh",
+    )
+    @test_throws r"run_pipeline: the run fresh is being started, continued or post-processed" run_pipeline(
+        cfg();
+        base_dir = base,
+        run_id = "fresh",
+    )
+    @test !ispath(fresh)
+    rm(Nbody6Dynamics._claim_path(fresh))
+    @test_throws r"post-processing: the run claimed is being started, continued or post-processed" Nbody6Dynamics._finish_pipeline(
+        cfg(),
+        claimed,
+        base,
+        nothing,
+        String[],
+        time(),
+    )
+    @test !Nbody6Dynamics._pipeline_completed(claimed)
     kill(holder)
     wait(holder)
     # a claim of another host cannot be checked: refused until the caller states its end

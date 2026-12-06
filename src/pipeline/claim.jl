@@ -283,7 +283,7 @@ function _with_launch_claim(
     isdir(dirname(rstrip(abspath(run_dir), '/'))) || return f()
     # the file is named once: the directory may come into being while the claim is held
     key = _claim_path(run_dir)
-    nested = lock(_HELD_CLAIMS_LOCK) do
+    lock(_HELD_CLAIMS_LOCK) do
         held = get(_HELD_CLAIMS, key, 0) > 0
         held && (_HELD_CLAIMS[key] += 1)
         # taken under the lock: a second task of this process then finds it held
@@ -291,14 +291,15 @@ function _with_launch_claim(
             _acquire_launch_claim(run_dir; entry = entry, wait_seconds = wait_seconds);
             _HELD_CLAIMS[key] = 1
         )
-        held
     end
     try
         return f()
     finally
+        # the entry that leaves last releases, whichever took the claim
         lock(_HELD_CLAIMS_LOCK) do
-            if nested
-                _HELD_CLAIMS[key] -= 1
+            depth = get(_HELD_CLAIMS, key, 1) - 1
+            if depth > 0
+                _HELD_CLAIMS[key] = depth
             else
                 delete!(_HELD_CLAIMS, key)
                 _release_claim_file(key)
@@ -328,26 +329,59 @@ end
 """
     _clear_launch_claim(run_dir) -> String
 
-Remove the launch claim of `run_dir` and a `.break` file beside it on the caller's
-statement that their process has ended ([`confirm_segment_ended`](@ref)), and return
-the holder in words; `""` when there was neither. A claim of this host whose process
-still exists is not removed: an `ArgumentError` names it.
+Remove the launch claim of `run_dir` on the caller's statement that its holder has
+ended ([`confirm_segment_ended`](@ref)), and return the holder in words; `""` when
+there is nothing to remove. A claim of this host is left to the next entry point: a
+live one refuses it with an `ArgumentError` here, a dead one is replaced by whoever
+takes the claim next ([`_try_launch_claim`](@ref)). A claim that cannot be checked
+from here (another host, an unreadable file) is removed under the same exclusive
+`.break` file a replacement uses, after it has been read again inside it, so that
+neither a second call nor a process that replaces the claim meanwhile loses a live
+claim. A `.break` file left by a process that died inside a replacement is removed
+first, unless it is of this host and alive. Nothing is touched while this process
+itself holds the claim.
 """
 function _clear_launch_claim(run_dir::AbstractString)::String
     path = _claim_path(run_dir)
+    lock(() -> get(_HELD_CLAIMS, path, 0) > 0, _HELD_CLAIMS_LOCK) && return ""
+    name = basename(rstrip(abspath(run_dir), '/'))
     breaker = path * ".break"
     cleared = String[]
-    for file in (breaker, path)
-        claim = _read_claim(file)
-        claim === nothing && continue
-        _claim_state(claim) === :alive && throw(
+    left = _read_claim(breaker)
+    if left !== nothing
+        _claim_state(left) === :alive && throw(
             ArgumentError(
-                "confirm_segment_ended: the run $(basename(rstrip(abspath(run_dir), '/'))) is " *
-                "being started, continued or post-processed by $(_claim_holder(claim)) ($file)",
+                "confirm_segment_ended: the claim of the run $name is being replaced by " *
+                "$(_claim_holder(left)) ($breaker)",
             ),
         )
-        rm(file; force = true)
-        push!(cleared, _claim_holder(claim))
+        rm(breaker; force = true)
+        push!(cleared, _claim_holder(left))
+    end
+    claim = _read_claim(path)
+    claim === nothing && return join(cleared, "; ")
+    state = _claim_state(claim)
+    state === :alive && throw(
+        ArgumentError(
+            "confirm_segment_ended: the run $name is being started, continued or " *
+            "post-processed by $(_claim_holder(claim)) ($path)",
+        ),
+    )
+    state === :ended && return join(cleared, "; ")
+    _create_exclusive(breaker, _claim_text("confirm_segment_ended")) || throw(
+        ArgumentError(
+            "confirm_segment_ended: the claim of the run $name is being replaced by another " *
+            "process ($breaker); call again",
+        ),
+    )
+    try
+        current = _read_claim(path)
+        if current !== nothing && current == claim
+            rm(path; force = true)
+            push!(cleared, _claim_holder(claim))
+        end
+    finally
+        rm(breaker; force = true)
     end
     return join(unique(cleared), "; ")
 end

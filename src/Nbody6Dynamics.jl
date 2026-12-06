@@ -1022,6 +1022,22 @@ function run_pipeline(
     base_dir::AbstractString = cfg.config_dir,
     run_id::AbstractString = "",
 )::Dict{Symbol,Any}
+    # A generated run id names a new directory. A given one may name the directory of a
+    # run that a job or a sweep worker is starting and that has no record yet: it is
+    # tested and filled under the launch claim of the run
+    isempty(run_id) && return _run_pipeline(cfg; base_dir, run_id)
+    run_dir = joinpath(_resolve_path(base_dir, cfg.simulation.runs_dir), run_id)
+    return _with_launch_claim(run_dir; entry = "run_pipeline") do
+        _run_pipeline(cfg; base_dir, run_id)
+    end
+end
+
+"""[`run_pipeline`](@ref) under the launch claim of the run when the run id is given."""
+function _run_pipeline(
+    cfg::Nbody6Config;
+    base_dir::AbstractString = cfg.config_dir,
+    run_id::AbstractString = "",
+)::Dict{Symbol,Any}
     # A run that must end in figures is refused before the build and the
     # integration: the backend is a property of the session, and
     # discovering it missing at phase 4 would cost the whole run.
@@ -1120,6 +1136,25 @@ time the stamp's elapsed time is counted from. Shared by
 [`run_pipeline`](@ref) and [`resume_pipeline`](@ref).
 """
 function _finish_pipeline(
+    cfg::Nbody6Config,
+    run_dir::AbstractString,
+    base_dir::AbstractString,
+    merger_result,
+    phases::Vector{String},
+    t_pipeline::Real,
+)::Dict{Symbol,Any}
+    # The phases write the products and the completion stamp of the run: under its launch
+    # claim, so that a pipeline that only post-processes (the latest run by default) does
+    # not stamp a run whose segment is still running
+    isempty(run_dir) &&
+        return _finish_pipeline_phases(cfg, run_dir, base_dir, merger_result, phases, t_pipeline)
+    return _with_launch_claim(run_dir; entry = "post-processing") do
+        _finish_pipeline_phases(cfg, run_dir, base_dir, merger_result, phases, t_pipeline)
+    end
+end
+
+"""Phases 3 and 4 of [`_finish_pipeline`](@ref), under the launch claim of the run."""
+function _finish_pipeline_phases(
     cfg::Nbody6Config,
     run_dir::AbstractString,
     base_dir::AbstractString,

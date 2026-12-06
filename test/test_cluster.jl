@@ -649,6 +649,25 @@
         @test Nbody6Dynamics.TOML.parsefile(request_path)["status"] == "pending"
         @test Nbody6Dynamics.TOML.parsefile(joinpath(run_dir, "cluster", "restart#2.toml"))["status"] ==
               "refused"
+
+        # The request records how many segments the run had. A job that finds another
+        # number (the run was continued in between, by a call that reads no request)
+        # leaves the request and marks it refused
+        fresh = Nbody6Dynamics.TOML.parsefile(request_path)
+        @test fresh["segments"] == length(run_info(run_dir)["segments"])
+        fresh["segments"] -= 1
+        Nbody6Dynamics._atomic_write_toml(request_path, fresh)
+        n_stale = length(run_info(run_dir)["segments"])
+        @test_throws r"the restart request of segs is refused: the run has \d+ segment\(s\), \d+ when the restart was requested" withenv(
+            () -> cluster_segment(run_dir),
+            on_path(sb),
+            "SLURM_JOB_ID" => "191",
+        )
+        stale = Nbody6Dynamics.TOML.parsefile(request_path)
+        @test stale["status"] == "refused" && stale["job_id"] == "191"
+        @test occursin("continued in between", stale["reason"])
+        @test length(run_info(run_dir)["segments"]) == n_stale
+        @test !isfile(Nbody6Dynamics._claim_path(run_dir))
     end
 
     @testset "read_job_ledger" begin
