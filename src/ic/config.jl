@@ -729,10 +729,12 @@ input manual.
 - `gw_recoil`: recoil of the remnant of a merger of two neutron stars or black
   holes (`&INBSE kicktype`, applied by COAL and MIX under `stellar.kz19 ≥ 3`):
   `"off"` (−2, the Level C default, no recoil), `"fit_q"` (0, the mass-ratio
-  fit), `"nr_fits"` (1, the numerical-relativity fits with random spin
-  orientations; the recoil direction of the engine is not isotropic) or
-  `"test_1e4"` (−1, 10⁴ km s⁻¹, a test value); any value but `"off"` requires
-  `stellar.kz19 ≥ 3`
+  fit), `"nr_fits"` (1, the numerical-relativity fits with isotropic spin
+  orientations and an isotropic recoil direction) or `"test_1e4"` (−1,
+  10⁴ km s⁻¹, a test value); any value but `"off"` requires `stellar.kz19 ≥ 3`
+  and the engine fork at `v2026.07.28` or later, which the pipeline checks
+  against `install.ref` at the launch. From that tag the remnant of two black
+  holes has the mass and the spin of the fits under every value of this key
 - `bh_spin`: the dimensionless spin given to a black hole at formation
   (`&INBSE bhspinfl`): `"zero"` (0, the Level C default), `"uniform"` (1),
   `"gaussian"` (2, mean 0.5, width 0.2), `"maxwellian"` (3, σ = 0.2),

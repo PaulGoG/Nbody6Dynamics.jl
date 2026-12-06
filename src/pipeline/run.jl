@@ -1607,6 +1607,52 @@ function _kill_group(pid::Integer, signal::Integer)::Cint
     return ccall(:kill, Cint, (Cint, Cint), target, signal)
 end
 
+"""First tag of the engine fork whose recoil routine (`kickGW.f`) takes the spins by mass, draws its angles from the generator a dump holds, keeps a spin of zero and removes the radiated mass from the remnant."""
+const _RECOIL_ENGINE_TAG = "v2026.07.28"
+
+"""
+    _fork_tag_number(ref) -> Union{Nothing,Int}
+
+`N` of a tag `v2026.07.N` of the engine fork; `nothing` for any other reference (a
+commit, a branch, the empty default).
+"""
+function _fork_tag_number(ref::AbstractString)::Union{Nothing,Int}
+    m = match(r"^v2026\.07\.([0-9]+)$", ref)
+    return m === nothing ? nothing : parse(Int, something(m.captures[1]))
+end
+
+"""
+    _check_recoil_engine(ref, gw_recoil)
+
+Refuse a gravitational-wave recoil (`merger.nbody6.gw_recoil` other than `"off"`) on
+an engine tag before [`_RECOIL_ENGINE_TAG`](@ref) with an `ArgumentError`: the recoil
+routine of those tags exchanged the spins of two unequal masses, reset a spin of zero
+to 0.5, drew three of its angles from a generator that a restart does not restore,
+and left the remnant with the summed mass. A reference that is no tag of the fork
+(`install.ref` a commit or a branch) cannot be placed and gives a warning.
+"""
+function _check_recoil_engine(ref::AbstractString, gw_recoil::AbstractString)
+    gw_recoil == "off" && return nothing
+    n = _fork_tag_number(ref)
+    if n === nothing
+        @warn "merger.nbody6.gw_recoil = \"$gw_recoil\": install.ref = \"$ref\" is no tag of the " *
+              "engine fork (v2026.07.N), so it cannot be told whether its recoil routine is the " *
+              "one of $(_RECOIL_ENGINE_TAG); the routine of the earlier tags is not to be used"
+    elseif n < something(_fork_tag_number(_RECOIL_ENGINE_TAG))
+        throw(
+            ArgumentError(
+                "merger.nbody6.gw_recoil = \"$gw_recoil\" needs the engine fork at " *
+                "$(_RECOIL_ENGINE_TAG) or later; install.ref is \"$ref\". The recoil routine of " *
+                "the earlier tags exchanged the spins of unequal masses, reset a spin of zero to " *
+                "0.5, drew angles from a generator that a restart does not restore, and left the " *
+                "remnant with the summed mass. Set install.ref and rebuild the engine, or run " *
+                "with gw_recoil = \"off\"",
+            ),
+        )
+    end
+    return nothing
+end
+
 """
     _input_sizes(inp_path) -> Union{Nothing,@NamedTuple{n::Int,nnbopt::Int,nbin0::Int}}
 

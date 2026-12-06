@@ -1064,6 +1064,7 @@ function run_pipeline(
         isfile(merger_cfg_path) || error("Merger config not found: $merger_cfg_path")
 
         merger_cfg = load_merger_config(merger_cfg_path)
+        _check_recoil_engine(cfg.install.ref, merger_cfg.nbody6.gw_recoil)
 
         # Create a run directory for this merger. generate_run_id adds the
         # timestamp + a 4-hex uniqueness suffix, so two merger pipelines

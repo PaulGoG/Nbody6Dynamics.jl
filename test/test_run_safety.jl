@@ -194,6 +194,30 @@
         @test occursin("export CUDA_HOME='/usr/local/cuda-13.1'\n", read(script, String))
     end
 
+    @testset "A recoil needs the engine tag with the corrected routine" begin
+        check = Nbody6Dynamics._check_recoil_engine
+        @test Nbody6Dynamics._fork_tag_number("v2026.07.28") == 28
+        @test Nbody6Dynamics._fork_tag_number("v2026.07.9") == 9
+        @test Nbody6Dynamics._fork_tag_number("da6cc04") === nothing
+        @test Nbody6Dynamics._fork_tag_number("") === nothing
+        # without a recoil every engine will do
+        for ref in ("v2026.07.27", "v2026.07.28", "main", "")
+            @test check(ref, "off") === nothing
+        end
+        for recoil in ("nr_fits", "fit_q", "test_1e4")
+            @test_throws r"needs the engine fork at v2026\.07\.28 or later; install\.ref is \"v2026\.07\.27\"" check(
+                "v2026.07.27",
+                recoil,
+            )
+            @test_throws ArgumentError check("v2026.07.9", recoil)
+            @test_logs check("v2026.07.28", recoil)
+            @test_logs check("v2026.07.31", recoil)
+            # a commit or a branch cannot be placed: said, not refused
+            @test_logs (:warn, r"is no tag of the engine fork") check("da6cc04", recoil)
+            @test_logs (:warn, r"is no tag of the engine fork") check("", recoil)
+        end
+    end
+
     @testset "Engine amendments carried by the fork are not rewritten" begin
         tree = mktempdir()
         amendments = TOMLlib.parsefile(Nbody6Dynamics._ENGINE_AMENDMENTS_FILE)["amendment"]
