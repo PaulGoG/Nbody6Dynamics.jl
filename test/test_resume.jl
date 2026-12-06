@@ -788,6 +788,25 @@ end
     @test span_status("completed", run_dir, 2, out) == "completed"
     offset = ncodeunits(end_run("12.00000000"))
     @test span_status("completed", run_dir, 2, out; offset = offset) == "span_end"
+    # The slack of the engine's end test, read in the run directory: TCRIT = 12.0005 lies off
+    # the grid of the adjustments and DTMIN = 1e-4, so an END RUN at 12 is the end of the run.
+    # The engine prints its own DTMIN with each adjustment, and changes it during a run when
+    # KZ(16) is set: that value decides, here 1e-6, with which the same END RUN is short
+    slack_inp = joinpath(run_dir, "output", "slack.inp")
+    write(slack_inp, head * "&ININPUT\nN=100,NNBOPT=10,TCRIT=12.0005,DTMIN=1.0E-04 /\n")
+    record("slack.inp")
+    write(out, adjust("1.20000E+01") * end_run("12.00000000"))
+    @test Nbody6Dynamics._end_slack(slack_inp, out) ≈ 2.0e-3
+    @test span_status("completed", run_dir, 2, out) == "completed"
+    dtmin_line(v) = "  RMIN = 3.6E-02  DTMIN = " * v * " RHOM = 1.1E+02 RSCALE = 8.7E-01\n"
+    write(out, adjust("1.20000E+01") * dtmin_line("1.0E-06") * end_run("12.00000000"))
+    @test Nbody6Dynamics._capture_dtmin(out) == 1.0e-6
+    @test Nbody6Dynamics._end_slack(slack_inp, out) ≈ 2.0e-5
+    @test span_status("completed", run_dir, 2, out) == "span_end"
+    write(out, adjust("1.20000E+01") * dtmin_line("1.8E-03") * end_run("12.00000000"))
+    @test span_status("completed", run_dir, 2, out) == "completed"
+    @test isnan(Nbody6Dynamics._capture_dtmin(joinpath(run_dir, "absent")))
+    record("plain.inp")
 end
 
 @testset "resume_run" begin
@@ -1757,6 +1776,25 @@ end
         String[],
         time(),
     )
+    # a directory named output that is no run of the package is not claimed: nothing is
+    # written beside its parent
+    foreign = joinpath(base, "foreign", "set")
+    mkpath(joinpath(foreign, "output"))
+    write(
+        data_cfg_path,
+        replace(read(data_cfg_path, String), "runs/claimed/output" => "foreign/set/output"),
+    )
+    @test isempty(
+        Nbody6Dynamics._finish_pipeline(
+            load_config(data_cfg_path),
+            "",
+            base,
+            nothing,
+            String[],
+            time(),
+        ),
+    )
+    @test readdir(joinpath(base, "foreign")) == ["set"]
     @test_throws r"post-processing: the run claimed is being started, continued or post-processed" Nbody6Dynamics._finish_pipeline(
         cfg(),
         claimed,

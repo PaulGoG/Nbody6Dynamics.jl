@@ -102,8 +102,10 @@ Create the file `path` with the content `text` unless it exists: `true` when thi
 created it, `false` when it was there. The text is written to a file of its own beside
 `path`, which is then linked to the name: a hard link is one system call that fails when
 the name exists, so of several processes one succeeds, and the name never exists without
-its content (a reader cannot find a claim that is still being written). On a file system
-without hard links the name is created with `O_CREAT` and `O_EXCL` and written behind it.
+its content (a reader cannot find a claim that is still being written). A link that is
+reported as failed for an existing name counts as made when the file written here has
+two names. On a file system without hard links the name is created with `O_CREAT` and
+`O_EXCL` and written behind it.
 """
 function _create_exclusive(path::AbstractString, text::AbstractString)::Bool
     scratch = string(path, ".", getpid(), ".", objectid(current_task()), ".", time_ns(), ".tmp")
@@ -113,10 +115,17 @@ function _create_exclusive(path::AbstractString, text::AbstractString)::Bool
         return true
     catch e
         e isa Base.IOError || rethrow()
-        e.code == Base.UV_EEXIST && return false
+        # the name exists. A network file system can report that for a link it has made (a
+        # repeated request whose first answer was lost): the link count of the scratch file
+        # tells whether the name is this call's
+        e.code == Base.UV_EEXIST && return stat(scratch).nlink == 2
         return _create_exclusive_open(path, text)
     finally
-        rm(scratch; force = true)
+        try
+            rm(scratch; force = true)
+        catch e
+            e isa Union{SystemError,Base.IOError} || rethrow()
+        end
     end
 end
 

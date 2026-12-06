@@ -324,6 +324,24 @@ using StableRNGs: StableRNG
         r = bh_retention_probability(40.0, 20.0, 400.0; rng, n_draws = 500, chi1 = 0.6, chi2 = 0.9)
         @test r.p_retained == count(<(400.0), speeds) / 500
         @test r.v_median_kms == sort(speeds)[250]
+        @test r.v_q05_kms == sort(speeds)[25] && r.v_q95_kms == sort(speeds)[475]
+        # the nearest-rank rule at small samples
+        for n_small in (1, 3, 15)
+            rng_small = StableRNG(7)
+            few = sort(speeds[1:n_small])
+            got = bh_retention_probability(
+                40.0,
+                20.0,
+                400.0;
+                rng = rng_small,
+                n_draws = n_small,
+                chi1 = 0.6,
+                chi2 = 0.9,
+            )
+            rank(p) = few[clamp(ceil(Int, p * n_small), 1, n_small)]
+            @test (got.v_q05_kms, got.v_median_kms, got.v_q95_kms) ==
+                  (rank(0.05), rank(0.5), rank(0.95))
+        end
         @test rand(rng) == follow
         # the lighter body named first: its spin stays with it
         rng = StableRNG(7)
@@ -350,6 +368,16 @@ using StableRNGs: StableRNG
         )
         @test zero_in.p_retained == 1.0 && zero_out.p_retained == 0.0
         @test zero_in.standard_error == 0.0 && zero_in.chi1 == 0.0 && zero_in.chi2 == 0.0
+        @test zero_out.standard_error == 0.0
+        # nothing stays at an escape speed of zero, also a remnant without recoil
+        @test bh_retention_probability(
+            30.0,
+            30.0,
+            0.0;
+            rng = StableRNG(1),
+            n_draws = 10,
+            spin_model = :zero,
+        ).p_retained == 0.0
         @test isapprox(zero_in.v_median_kms, 107.385; atol = 5e-4) &&
               zero_in.v_q05_kms == zero_in.v_q95_kms
         @test isapprox(zero_in.m_remnant_mean, 47.761536457789013; rtol = 1e-12)
@@ -567,6 +595,61 @@ using StableRNGs: StableRNG
         @test [r.v_median_kms for r in pair] == [r.v_median_kms for r in seen]
         @test [r.p_retained for r in pair[4:6]] == [r.p_retained for r in seen[4:6]]
         @test isnan(pair[1].v_esc_cluster_kms)
+
+        # skipped mergers take nothing from the stream
+        mixed =
+            [merger(; kstar1 = 13), merger(; m1_msun = NaN), merger(; generation = 2), first_gen]
+        after_skips = bh_merger_retention(
+            mixed;
+            rng = StableRNG(21),
+            metallicity = 0.0005,
+            n_draws = 400,
+            spin_models = (:zero, :mesa),
+        )
+        @test [(r.spin_model, r.p_retained, r.v_median_kms) for r in after_skips] == [(r.spin_model, r.p_retained, r.v_median_kms) for r in rows]
+        # a first-generation merger in a run without recoil is no upper limit; a negative spin
+        # of the record is taken as zero
+        unkicked = only(
+            bh_merger_retention(
+                [merger(; kick_option = -2, spin1 = -0.2, spin2 = 0.4)];
+                rng = StableRNG(1),
+                metallicity = 0.001,
+                n_draws = 5,
+                spin_models = (),
+            ),
+        )
+        @test !unkicked.upper_limit && (unkicked.chi1, unkicked.chi2) == (0.4, 0.0)
+        # Before the engine tag with the remnant line the spins of the catalogue are the
+        # remnant's, written twice: no row from them
+        old_tag = merger(;
+            spin1 = 0.7,
+            spin2 = 0.7,
+            kick_option = nd.KICK_OPTION_ABSENT,
+            bh_spin_option = -1,
+        )
+        old_rows = bh_merger_retention(
+            [old_tag];
+            rng = StableRNG(1),
+            metallicity = 0.001,
+            n_draws = 5,
+            spin_models = (:zero,),
+        )
+        @test [r.spin_model for r in old_rows] == [:zero, :zero]
+        @test isempty(
+            bh_merger_retention(
+                [
+                    merger(;
+                        generation = 2,
+                        spin1 = 0.7,
+                        spin2 = 0.7,
+                        kick_option = nd.KICK_OPTION_ABSENT,
+                    ),
+                ];
+                rng = StableRNG(1),
+                metallicity = 0.001,
+                n_draws = 5,
+            ),
+        )
 
         # Pairs that are not two black holes and records without masses give no rows
         @test isempty(

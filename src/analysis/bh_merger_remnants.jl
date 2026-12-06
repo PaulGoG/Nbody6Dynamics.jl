@@ -802,8 +802,11 @@ and the rows of one merger follow in this order:
 1. for a first-generation merger (`generation = 1`), one row per model of `spin_models`
    (outer loop) and orientation of `orientations` (inner loop), with the natal spins of the
    model at `metallicity` and `mco_factor`;
-2. when the merger carries finite `spin1` and `spin2`, one row with `spin_model = :recorded`
-   and `orientation = :isotropic`, with these spins clamped to [0, 1].
+2. when the merger carries the spins of its two bodies (finite `spin1` and `spin2` from a
+   `GW remnant:` line, that is `kick_option` present: engine tags from `v2026.07.28`), one
+   row with `spin_model = :recorded` and `orientation = :isotropic`, with these spins
+   clamped to [0, 1]. On earlier tags the spins of the catalogue are the remnant's, written
+   twice, and give no row.
 
 Natal models are applied to first-generation mergers only, because a remnant of an earlier
 merger does not carry a natal spin. When `v_esc_cluster_kms` is not finite the draws are made
@@ -867,7 +870,10 @@ function bh_merger_retention(
                 push!(cases, (model, orientation))
             end
         end
-        isfinite(g.spin1) && isfinite(g.spin2) && push!(cases, (:recorded, :isotropic))
+        # the spins of the two bodies are in the record from the engine tag with the remnant
+        # line on; before it the recoil line held the spin of the remnant, written twice
+        recorded = g.kick_option != KICK_OPTION_ABSENT && isfinite(g.spin1) && isfinite(g.spin2)
+        recorded && push!(cases, (:recorded, :isotropic))
         known = isfinite(g.v_esc_cluster_kms)
         v = known ? g.v_esc_cluster_kms : 0.0
         for (model, orientation) in cases

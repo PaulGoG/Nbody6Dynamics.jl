@@ -45,8 +45,8 @@ entries say so.
   `t_potential_myr` (the snapshot used) and `t_remnant_escape_myr` (the first escape of a body with one of the two
   names before the remnant merges again, as a single escaper or as a component of an escaping pair). `bh_merger_retention` turns the catalogue into a table with one row per black-hole merger, spin model
   and orientation: the retention probability at that escape speed for the natal spin models (first-generation
-  mergers) and for the spins the engine stored, with a flag for mergers of a later generation in a run without
-  recoil, whose count is an upper limit. `write_bh_merger_retention` writes it. In the pipeline the catalogue
+  mergers) and for the spins the engine stored for the two bodies (runs from `v2026.07.28`), with a flag for
+  mergers of a later generation in a run without recoil, whose count is an upper limit. `write_bh_merger_retention` writes it. In the pipeline the catalogue
   stage fills the three columns from the snapshots and the escaper record of the run, and
   `postprocess.gw_retention = true` writes the table as `bh_merger_retention.csv` (`gw_retention_draws`,
   `gw_retention_seed`, `gw_retention_metallicity`); `snapshot_cluster_escape` is the provider it uses.
@@ -104,8 +104,9 @@ entries say so.
   recorded with the status `span_end` (the run's end time being `TCRIT` of the original input or the later end of
   an earlier restart; the time reached is read from the `END RUN` line), and `resume_run`, `resume_pipeline`, the
   sweep re-entry and the job chain continue the run from the dump the segment ended on, without a repeated
-  interval. The engine ends a run at the first adjustment beyond `TCRIT − 20 DTMIN`; a restart that reached that
-  adjustment has completed the run. Records written before keep their status.
+  interval. The engine ends a run at the first adjustment beyond `TCRIT − 20 DTMIN`, with the `DTMIN` it prints at
+  that adjustment; a restart that reached that adjustment has completed the run. Records written before keep
+  their status.
 
 ## [0.12.1] — 2026-12-06
 

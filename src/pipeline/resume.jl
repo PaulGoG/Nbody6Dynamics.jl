@@ -547,15 +547,48 @@ function _run_end_time(info::AbstractDict, original_inp::AbstractString)::Float6
 end
 
 """
-    _end_slack(original_inp) -> Float64
+    _capture_dtmin(stdout_path; offset = 0) -> Float64
+
+`DTMIN` of the engine at the last adjustment of the stdout capture from byte `offset` on
+(the line `RMIN = … DTMIN = …` that `adjust.F` prints with each `ADJUST:` line, two
+digits); `NaN` when the capture has none.
+"""
+function _capture_dtmin(stdout_path::AbstractString; offset::Integer = 0)::Float64
+    (isfile(stdout_path) && filesize(stdout_path) ≥ offset) || return NaN
+    dtmin = NaN
+    open(stdout_path) do io
+        seek(io, offset)
+        for line in eachline(io)
+            m = match(r"\bDTMIN =\s*([0-9.]+[EeDd][+-]?[0-9]+)", line)
+            m === nothing && continue
+            value = tryparse(Float64, replace(something(m.captures[1]), r"[Dd]" => "E"))
+            value === nothing || (dtmin = value)
+        end
+    end
+    return dtmin
+end
+
+"""
+    _end_slack(original_inp, stdout_path = ""; offset = 0) -> Float64
 
 How far below its end time the engine ends a run: it tests `TTOT > TCRIT − 20 DTMIN` at an
 adjustment (`adjust.F`), so the adjustment at which a run ends can lie up to `20 DTMIN`
-of the original input before `TCRIT`. 0 when the input does not give `DTMIN`.
+before `TCRIT`. `DTMIN` is the engine's own at the last adjustment of the capture
+`stdout_path` behind `offset` ([`_capture_dtmin`](@ref)): the engine changes it during a
+run when `KZ(16)` or `KZ(17)` is set. Without that line it is the `DTMIN` of the original
+input; 0 when neither gives one.
 """
-function _end_slack(original_inp::AbstractString)::Float64
-    dtmin = _input_value(original_inp, "DTMIN")
-    return (dtmin === nothing || !isfinite(dtmin) || dtmin < 0) ? 0.0 : 20.0 * dtmin
+function _end_slack(
+    original_inp::AbstractString,
+    stdout_path::AbstractString = "";
+    offset::Integer = 0,
+)::Float64
+    dtmin = isempty(stdout_path) ? NaN : _capture_dtmin(stdout_path; offset = offset)
+    if !(isfinite(dtmin) && dtmin > 0)
+        given = _input_value(original_inp, "DTMIN")
+        dtmin = given === nothing ? NaN : given
+    end
+    return (isfinite(dtmin) && dtmin > 0) ? 20.0 * dtmin : 0.0
 end
 
 """
@@ -672,7 +705,7 @@ function _span_status(
                 reached.time,
                 _run_end_time(info, original);
                 t_end_tol = reached.tol,
-                end_slack = _end_slack(original),
+                end_slack = _end_slack(original, stdout_path; offset = offset),
             )
         end
     catch e
@@ -1356,7 +1389,8 @@ function _resume_run(
     )
     t_d = marker.time_nb
     remaining = tcrit - t_d
-    if status == "span_end" && remaining ≤ _end_slack(original_inp) + 1.0e-9 * max(1.0, abs(tcrit))
+    slack = _end_slack(original_inp, stdout_path)
+    if status == "span_end" && remaining ≤ slack + 1.0e-9 * max(1.0, abs(tcrit))
         # The engine reached the adjustment at which it ends the run (within its slack below
         # the end time) although the record says otherwise: nothing is left to integrate
         open_end === nothing || _close_open_segment(run_dir, last, open_end)

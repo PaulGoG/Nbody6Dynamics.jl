@@ -1186,12 +1186,16 @@ function _finish_pipeline(
     # The phases write the products and the completion stamp of the run: under its launch
     # claim, so that a pipeline that only post-processes (the latest run by default) does
     # not stamp a run whose segment is still running
-    # Data named by `postprocess.data_dir`: the `output/` of a run directory receives its
-    # products beside it and is claimed like the run; a directory of another name is no run
+    # Data named by `postprocess.data_dir`: the `output/` of a run directory of the package
+    # (one with a record) receives its products beside it and is claimed like the run; any
+    # other directory is no run, and nothing is written beside it
     claimed = run_dir
     if isempty(claimed) && !isempty(cfg.postprocess.data_dir)
         data_path = rstrip(normpath(_resolve_path(base_dir, cfg.postprocess.data_dir)), ['/', '\\'])
-        basename(data_path) == "output" && (claimed = dirname(data_path))
+        parent = dirname(data_path)
+        basename(data_path) == "output" &&
+            isfile(joinpath(parent, "RUN_INFO.toml")) &&
+            (claimed = parent)
     end
     isempty(claimed) &&
         return _finish_pipeline_phases(cfg, run_dir, base_dir, merger_result, phases, t_pipeline)
