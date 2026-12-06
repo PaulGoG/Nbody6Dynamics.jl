@@ -10,6 +10,7 @@
 #   :gw_tides             GR TIDES RES KMIN T DTGW STEP            unpert.f
 #   :gw_unpert_coll       COLL DUE TO GW UNPERT (list-directed)    unpert.f
 #   :gw_recoil            GW recoil:                               kickGW.f
+#   :gw_remnant           GW remnant:                              kickGW.f (fork v2026.07.28)
 #   :gr_brake             GR BRAKE T DTGR STEP                     mdot.F
 #   :gr_brake_roche       GR BRAKE T DTGW STEP                     roche.f
 #   :gr_brake3            GR BRAKE3 T M1 M2 K1 K2 ...              brake3.f
@@ -39,8 +40,8 @@
 
 The kinds returned by `_evolution_line_kind`: the gravitational-radiation
 kinds of [`GWEvent`](@ref) (`:gw_decay_step`, `:gw_ksint`, `:gw_ksint_coll`,
-`:gw_tides`, `:gw_unpert_coll`, `:gw_recoil`, `:gr_brake`, `:gr_brake_roche`,
-`:gr_brake3`, `:gw_capture`, `:gw_flyby`), the escapes of [`BinaryEscapeEvent`](@ref) (`:binary_escape`,
+`:gw_tides`, `:gw_unpert_coll`, `:gw_recoil`, `:gw_remnant`, `:gr_brake`,
+`:gr_brake_roche`, `:gr_brake3`, `:gw_capture`, `:gw_flyby`), the escapes of [`BinaryEscapeEvent`](@ref) (`:binary_escape`,
 `:hierarchy_escape`, `:quad_escape`), the mass-loss lines of
 [`MassLossEvent`](@ref) (`:ks_end_mass_loss`, `:ks_new_mass_loss`,
 `:binary_kick`), the tidal lines of [`TidalEvent`](@ref) (`:circ_new`,
@@ -54,6 +55,7 @@ const EVOLUTION_EVENT_KINDS = (
     :gw_tides,
     :gw_unpert_coll,
     :gw_recoil,
+    :gw_remnant,
     :gr_brake,
     :gr_brake_roche,
     :gr_brake3,
@@ -74,11 +76,11 @@ const EVOLUTION_EVENT_KINDS = (
     :roche_end,
 )
 
-const _EVO_GW_KINDS = EVOLUTION_EVENT_KINDS[1:11]
-const _EVO_ESCAPE_KINDS = EVOLUTION_EVENT_KINDS[12:14]
-const _EVO_MASS_LOSS_KINDS = EVOLUTION_EVENT_KINDS[15:17]
-const _EVO_TIDAL_KINDS = EVOLUTION_EVENT_KINDS[18:21]
-const _EVO_ROCHE_KINDS = EVOLUTION_EVENT_KINDS[22:24]
+const _EVO_GW_KINDS = EVOLUTION_EVENT_KINDS[1:12]
+const _EVO_ESCAPE_KINDS = EVOLUTION_EVENT_KINDS[13:15]
+const _EVO_MASS_LOSS_KINDS = EVOLUTION_EVENT_KINDS[16:18]
+const _EVO_TIDAL_KINDS = EVOLUTION_EVENT_KINDS[19:22]
+const _EVO_ROCHE_KINDS = EVOLUTION_EVENT_KINDS[23:25]
 
 """Absent Cartesian triple."""
 const _EVO_NAN3 = (NaN, NaN, NaN)
@@ -86,6 +88,9 @@ const _EVO_NAN3 = (NaN, NaN, NaN)
 # ---------------------------------------------------------------------------
 # Record types
 # ---------------------------------------------------------------------------
+
+"""`kick_option` of a [`GWEvent`](@ref) that carries none (the engine's `kicktype` runs from −2 to 1)."""
+const KICK_OPTION_ABSENT = -99
 
 """
     GWEvent
@@ -102,6 +107,7 @@ One gravitational-radiation or GR-braking line of the engine log, built by
 | `:gw_tides` | `unpert.f` | `GR TIDES RES KMIN …`, unperturbed twin of `:gw_ksint` |
 | `:gw_unpert_coll` | `unpert.f` | `COLL DUE TO GW UNPERT`, list-directed merger trigger |
 | `:gw_recoil` | `kickGW.f` | `GW recoil:`, from `mix.f`/`coal.f` for two NS/BH |
+| `:gw_remnant` | `kickGW.f` | `GW remnant:`, the line behind `GW recoil:` since fork tag `v2026.07.28`: the fits of the merger, heavier body first |
 | `:gw_capture` | `ksint.f` (GWCAPT) | `GR CAPTURE T[NB]`, a hyperbolic NS/BH passage that ends bound |
 | `:gw_flyby` | `ksint.f` (GWCAPT) | `GR FLYBY   T[NB]`, the same passage left unbound |
 | `:gr_brake` | `mdot.F` | `GR BRAKE T DTGR STEP`, BSE look-up, DJGR > 10⁻⁶ |
@@ -149,8 +155,13 @@ Fields, with the kinds that carry them (absent: `NaN`, `0`, `KSTAR_ABSENT`):
 | `dj_dt` | M☉ R☉² yr⁻² | GR loss rate DJGR: `:gr_brake`, `:gr_brake3` |
 | `dj` | M☉ R☉² yr⁻¹ | `:gr_brake_roche` loss over the step DJGR·DTM0 |
 | `de_dt_per_yr` | yr⁻¹ | `:gr_brake` GR de/dt DELET |
-| `spin1`, `spin2` | — | `:gw_recoil` ASPN after the kick model |
-| `q_ratio` | — | `:gw_recoil` mass ratio ≤ 1 |
+| `spin1`, `spin2` | — | `:gw_recoil` ASPN of bodies I1, I2: before the merger since fork tag `v2026.07.28`, the remnant spin on both before it; `:gw_remnant` spins of the heavier and the lighter body before the merger |
+| `q_ratio` | — | `:gw_recoil`, `:gw_remnant` mass ratio ≤ 1 |
+| `path`, `kick_option`, `bh_spin_option` | — | `:gw_remnant` calling routine (1 `mix.f`, 2 `coal.f`), `kicktype` and `bhspinfl` of the run (`kick_option` is `KICK_OPTION_ABSENT` on other kinds) |
+| `cos_theta1`, `cos_theta2`, `delta_phi`, `merger_phase` | —, rad | `:gw_remnant` drawn angles: cosines of the spins to the orbital angular momentum, azimuth between the spins, phase of the term along the orbital angular momentum |
+| `eta` | — | `:gw_remnant` symmetric mass ratio |
+| `v_m_kms`, `v_perp_kms`, `v_par_kms`, `v_fit_kms` | km s⁻¹ | `:gw_remnant` terms of the recoil fit and their combination (`v_kick_kms` is the speed applied under the kick option) |
+| `m_remnant_msun`, `chi_remnant`, `mass_radiated_msun` | M☉, —, M☉ | `:gw_remnant` mass and spin of the remnant, and the mass removed from the body (two black holes; 0 with a neutron star) |
 | `j_spin1_nb`, `j_spin2_nb`, `spin_factor` | NB, — | `:gw_recoil` XJSPIN, SPNFAC |
 | `v_kick_kms`, `v_kick_xyz_kms` | km s⁻¹ | `:gw_recoil` kick speed and components |
 | `v_esc_kms`, `v_dis_kms`, `r_over_semi`, `eb_nb`, `r_nb` | | `:gw_recoil`, see below |
@@ -178,8 +189,13 @@ the pericentre (`time_nb` is the pericentre time, `qperi_nb` the pericentre
 distance, `d_energy_nb` the radiated energy of the passage, `npert` the
 perturbers after it); a passage that changes the orbital energy by less than
 10⁻⁴ is not written. The `:gw_recoil` VESC, VDIS,
-R/SEMI, EB and R use IPAIR = KVEC(I1) after `KSTERM` and probably refer to a
-terminated pair: they are stored as printed and are not reliable.
+R/SEMI, EB and R are those of the two merging bodies since fork tag
+`v2026.07.28`; before it they use IPAIR = KVEC(I1) after `KSTERM` and probably
+refer to a terminated pair: stored as printed, not reliable. `v_esc_kms` is
+√(2M/R + 4)·V* of the pair, not an escape speed of the cluster. A run on a tag
+before `v2026.07.28` has no `:gw_remnant` event: the engine then left the
+remnant with the summed mass and gave both bodies the spin of an aligned-spin
+fit.
 """
 Base.@kwdef struct GWEvent
     line::Int
@@ -241,6 +257,21 @@ Base.@kwdef struct GWEvent
     spin_factor::Float64 = NaN
     v_kick_kms::Float64 = NaN
     v_kick_xyz_kms::NTuple{3,Float64} = _EVO_NAN3
+    path::Int = 0
+    kick_option::Int = KICK_OPTION_ABSENT
+    bh_spin_option::Int = -1
+    cos_theta1::Float64 = NaN
+    cos_theta2::Float64 = NaN
+    delta_phi::Float64 = NaN
+    merger_phase::Float64 = NaN
+    eta::Float64 = NaN
+    v_m_kms::Float64 = NaN
+    v_perp_kms::Float64 = NaN
+    v_par_kms::Float64 = NaN
+    v_fit_kms::Float64 = NaN
+    m_remnant_msun::Float64 = NaN
+    chi_remnant::Float64 = NaN
+    mass_radiated_msun::Float64 = NaN
     v_esc_kms::Float64 = NaN
     v_dis_kms::Float64 = NaN
     r_over_semi::Float64 = NaN
@@ -772,6 +803,31 @@ const _EVO_GW_RECOIL_FORMAT = vcat(
     fmt_real(12, 13),
 )
 
+# kickGW.f 320 (fork v2026.07.28): ' GW remnant:    TIME[NB] NAM12 K12 ',1P,E17.9,2I10,2I4,
+# ' PATH KICKTYPE BHSPINFL ',3I4,' M12[M*] ',2E15.7,' CHI12 ',2E13.5,' COSTH12 DPHI PHASE ',4E13.5,
+# ' Q ETA ',2E13.5,' VM VPERP VPAR VFIT VKICK[km/s] ',5E13.5,' MF[M*] CHIF DM[M*] ',E15.7,2E13.5
+const _EVO_GW_REMNANT_FORMAT = vcat(
+    fmt_lit(" GW remnant:    TIME[NB] NAM12 K12 "),
+    fmt_real(1, 17),
+    fmt_int(2, 10),
+    fmt_int(2, 4),
+    fmt_lit(" PATH KICKTYPE BHSPINFL "),
+    fmt_int(3, 4),
+    fmt_lit(" M12[M*] "),
+    fmt_real(2, 15),
+    fmt_lit(" CHI12 "),
+    fmt_real(2, 13),
+    fmt_lit(" COSTH12 DPHI PHASE "),
+    fmt_real(4, 13),
+    fmt_lit(" Q ETA "),
+    fmt_real(2, 13),
+    fmt_lit(" VM VPERP VPAR VFIT VKICK[km/s] "),
+    fmt_real(5, 13),
+    fmt_lit(" MF[M*] CHIF DM[M*] "),
+    fmt_real(1, 15),
+    fmt_real(2, 13),
+)
+
 # escape.F 200: /,' BINARY ESCAPE  IP,N,NCORR =',I5,I10,I5,'  NM1,2,S=',3I10,
 # '  KW1,2,S,LS=',4I4,'  M1,2* =',1P,2E13.5,'  a,e,eb,pb =',4E13.5,' R*/PM =',E13.5,
 # '  RI,VI =',2E13.5,'  EI =',E13.5,'  RAD1,2[*]',2E13.5
@@ -1081,6 +1137,7 @@ function _evolution_line_kind(s::AbstractString)::Symbol
     startswith(s, "GR TIDES RES KMIN T DTGW STEP") && return :gw_tides
     startswith(s, "COLL DUE TO GW UNPERT") && return :gw_unpert_coll
     startswith(s, "GW recoil:") && return :gw_recoil
+    startswith(s, "GW remnant:") && return :gw_remnant
     startswith(s, "GR BRAKE T DTGR STEP") && return :gr_brake
     startswith(s, "GR BRAKE T DTGW STEP") && return :gr_brake_roche
     startswith(s, "GR BRAKE3 T M1 M2 K1 K2") && return :gr_brake3
@@ -1331,6 +1388,39 @@ function _evo_parse_gw(kind::Symbol, line::AbstractString, i::Int, interval::Int
             v1_kms = _evo_xyz(v, 32),
             x2_pc = _evo_xyz(v, 35),
             v2_kms = _evo_xyz(v, 38),
+            overflow = r.overflow,
+        )
+    elseif kind === :gw_remnant
+        r = read_fixed(line, _EVO_GW_REMNANT_FORMAT)
+        v = r.values
+        return GWEvent(;
+            base...,
+            time_nb = v[1],
+            name1 = _evo_int(v, 2),
+            name2 = _evo_int(v, 3),
+            kstar1 = _evo_kstar(v, 4),
+            kstar2 = _evo_kstar(v, 5),
+            path = _evo_int(v, 6),
+            kick_option = _fixed_int(v[7], KICK_OPTION_ABSENT),
+            bh_spin_option = _fixed_int(v[8], -1),
+            m1_msun = v[9],
+            m2_msun = v[10],
+            spin1 = v[11],
+            spin2 = v[12],
+            cos_theta1 = v[13],
+            cos_theta2 = v[14],
+            delta_phi = v[15],
+            merger_phase = v[16],
+            q_ratio = v[17],
+            eta = v[18],
+            v_m_kms = v[19],
+            v_perp_kms = v[20],
+            v_par_kms = v[21],
+            v_fit_kms = v[22],
+            v_kick_kms = v[23],
+            m_remnant_msun = v[24],
+            chi_remnant = v[25],
+            mass_radiated_msun = v[26],
             overflow = r.overflow,
         )
     elseif kind === :gr_brake

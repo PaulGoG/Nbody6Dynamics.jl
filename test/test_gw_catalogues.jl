@@ -403,6 +403,51 @@ using StableRNGs: StableRNG
         @test second_merger.trigger_kind === :unknown
         @test isnan(second_merger.a_trigger_au) && isnan(second_merger.v_kick_kms)
         @test !second_merger.retained && !second_merger.span_primordial
+        # Without a GW remnant line (engine fork before v2026.07.28) the remnant columns are
+        # absent and the spins are those of the recoil line as printed
+        @test isnan(first_merger.chi_remnant) && isnan(first_merger.mass_radiated_msun)
+        @test first_merger.kick_option == nd.KICK_OPTION_ABSENT && first_merger.bh_spin_option == -1
+        @test first_merger.spin2 == 0.7
+        # With one, which names the heavier body first: the spins follow the names of the row
+        push!(
+            evlog.gw,
+            GWEvent(;
+                line = 5,
+                interval = 1,
+                time_nb = 250.0,
+                kind = :gw_remnant,
+                name1 = 7,
+                name2 = 3,
+                kstar1 = 14,
+                kstar2 = 14,
+                m1_msun = 30.0,
+                m2_msun = 20.0,
+                spin1 = 0.2,
+                spin2 = 0.9,
+                v_kick_kms = 100.0,
+                kick_option = 1,
+                bh_spin_option = 5,
+                m_remnant_msun = 47.6,
+                chi_remnant = 0.69,
+                mass_radiated_msun = 2.4,
+            ),
+        )
+        fitted = first(
+            nd.gw_merger_catalogue(
+                evlog,
+                [coal(250.0, 3, 7)],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+            ),
+        )
+        @test (fitted.name1, fitted.name2) == (3, 7)
+        @test (fitted.spin1, fitted.spin2) == (0.9, 0.2)
+        @test fitted.chi_remnant == 0.69 && fitted.mass_radiated_msun == 2.4
+        @test (fitted.kick_option, fitted.bh_spin_option) == (1, 5)
+        @test fitted.v_kick_kms == 100.0
+        pop!(evlog.gw)
 
         @testset "Writers" begin
             dir = mktempdir()

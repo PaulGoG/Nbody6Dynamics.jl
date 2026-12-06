@@ -1100,12 +1100,16 @@ GR TIDES) of the pair at or before the merger.
 | `a_trigger_au`, `e_trigger` | orbit of the trigger state | au, — |
 | `q_peri_trigger_rs` | its pericentre a(1 − e) over 2GM/c² of the total mass | — |
 | `trigger_kind` | `:q25rs` (pericentre within 25 Schwarzschild radii, or below SEPMRG), `:tgr_lt_torb` (TGR < T_orb), `:chain` (chain coalescence), `:unknown` | — |
-| `v_kick_kms`, `spin1`, `spin2` | recoil speed and spins of the matching GW recoil line | km s⁻¹, — |
-| `v_esc_kms` | escape speed of that line (printed with a KS index that may be stale) | km s⁻¹ |
-| `retained` | `v_kick_kms < v_esc_kms`; `false` when either is `NaN` | — |
+| `v_kick_kms` | recoil speed of the matching `GW recoil:` line | km s⁻¹ |
+| `spin1`, `spin2` | dimensionless spins of `name1` and `name2` before the merger, from the `GW remnant:` line (engine fork ≥ `v2026.07.28`), matched by name. Without that line they are the two spins of the `GW recoil:` line as printed, which on the older tags are the remnant spin of an aligned-spin fit, written twice | — |
+| `v_esc_kms` | VESC of the `GW recoil:` line, √(2M/R + 4)·V* of the pair itself: no escape speed of the cluster (on tags before `v2026.07.28` printed with a KS index that may be stale) | km s⁻¹ |
+| `retained` | `v_kick_kms < v_esc_kms`; `false` when either is `NaN`. With `v_esc_kms` as above this says nothing about the cluster: whether the remnant stays is read from the escaper record | — |
 | `e_at_fref_hi` | e when f₂₂ of the trigger state reaches 10 Hz; `NaN` when already above | — |
 | `generation` | 1 + the number of earlier mergers in which `name1` or `name2` took part | — |
 | `span_primordial` | the covering [`BinarySpan`](@ref) is primordial | — |
+| `chi_remnant` | dimensionless spin of the remnant, from the `GW remnant:` line (`NaN` without one) | — |
+| `mass_radiated_msun` | mass removed from the remnant by the engine for the radiated energy, from that line (two black holes; `NaN` without the line) | M☉ |
+| `kick_option`, `bh_spin_option` | `kicktype` and `bhspinfl` of the run, from that line (`KICK_OPTION_ABSENT` and −1 without it) | — |
 
 The remnant of a merger takes the name of the progenitor with the larger
 initial mass (`coal.f` exchanges the names when BODY0(I1) < BODY0(I2)),
@@ -1138,6 +1142,10 @@ Base.@kwdef struct GWMergerRow
     e_at_fref_hi::Float64
     generation::Int
     span_primordial::Bool
+    chi_remnant::Float64
+    mass_radiated_msun::Float64
+    kick_option::Int
+    bh_spin_option::Int
 end
 
 """Trigger class of a merger from the last GW decay record of the pair (`nothing` without one)."""
@@ -1203,6 +1211,7 @@ function gw_merger_catalogue(
     span_index = _gwcat_span_index(spans)
     decays = _gwcat_gw_index(log, _GWCAT_PETERS_KINDS)
     recoils = _gwcat_gw_index(log, (:gw_recoil,))
+    remnant_lines = _gwcat_gw_index(log, (:gw_remnant,))
     records = sort(
         filter(c -> _gwcat_compact(c.kstar1, c.kstar2), collect(coalescences));
         by = c -> c.time_nb,
@@ -1242,6 +1251,19 @@ function gw_merger_catalogue(
         end
         v_kick = recoil === nothing ? NaN : recoil.v_kick_kms
         v_esc = recoil === nothing ? NaN : recoil.v_esc_kms
+        # The remnant line names the heavier body first; the row keeps the order of the record
+        fit = nothing
+        for ev in get(remnant_lines, key, GWEvent[])
+            isfinite(ev.time_nb) || continue
+            (fit === nothing || abs(ev.time_nb - t) < abs(fit.time_nb - t)) && (fit = ev)
+        end
+        spin1, spin2 = if fit !== nothing
+            fit.name1 == c.name1 ? (fit.spin1, fit.spin2) : (fit.spin2, fit.spin1)
+        elseif recoil !== nothing
+            (recoil.spin1, recoil.spin2)
+        else
+            (NaN, NaN)
+        end
 
         span = _gwcat_covering_span(span_index, c.name1, c.name2, t, _SPAN_JOIN_TOL)
         generation =
@@ -1270,13 +1292,17 @@ function gw_merger_catalogue(
                 q_peri_trigger_rs = q_rs,
                 trigger_kind = _gwcat_trigger_kind(trigger, a_trig, e_trig, rs, c.channel),
                 v_kick_kms = v_kick,
-                spin1 = recoil === nothing ? NaN : recoil.spin1,
-                spin2 = recoil === nothing ? NaN : recoil.spin2,
+                spin1 = spin1,
+                spin2 = spin2,
                 v_esc_kms = v_esc,
                 retained = v_kick < v_esc,
                 e_at_fref_hi = e_hi,
                 generation = generation,
                 span_primordial = span !== nothing && span.primordial,
+                chi_remnant = fit === nothing ? NaN : fit.chi_remnant,
+                mass_radiated_msun = fit === nothing ? NaN : fit.mass_radiated_msun,
+                kick_option = fit === nothing ? KICK_OPTION_ABSENT : fit.kick_option,
+                bh_spin_option = fit === nothing ? -1 : fit.bh_spin_option,
             ),
         )
     end

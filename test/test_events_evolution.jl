@@ -70,7 +70,7 @@
         fw(13, "-3.00000E-06", "-1.00000E-03", "6.10000E-06")
 
     @testset "Kinds and classifier" begin
-        @test length(E.EVOLUTION_EVENT_KINDS) == 24
+        @test length(E.EVOLUTION_EVENT_KINDS) == 25
         @test allunique(E.EVOLUTION_EVENT_KINDS)
         @test kind_of(kstide) === :gw_decay_step
         # Lines of the other family, the escape summary and coal.f lines.
@@ -209,6 +209,59 @@
         @test r.eb_nb == -2.0e-3 && r.r_nb == 1.0e-7
         @test r.x1_pc == (1.0, 2.0, -3.0) && r.v1_kms == (4.0, 5.0, 6.0)
         @test r.x2_pc == (1.5, 2.5, -3.5) && r.v2_kms == (-4.0, -5.0, -6.0)
+    end
+
+    @testset "GW recoil and GW remnant of fork v2026.07.28" begin
+        # The two lines kickGW.f printed for a planted pair of 30 + 20 M☉ without spins (scratch
+        # build of the fork, roadmap 9.15). The values asserted are those of the fits for that
+        # pair: mass-asymmetry kick 107.385 km/s, remnant mass 47.76156 M☉ and spin 0.66387
+        # (Lousto et al. 2012, Jiménez-Forteza et al. 2017, Hofmann et al. 2016), not read off
+        # the lines by this reader
+        recoil =
+            " GW recoil:     TIME[NB] I12 N12 K12   1.598632812E+00         3         4         1" *
+            "         2  14  14   2 TIME[Myr] M012[M*] M12[M*]   1.36505E+00  3.00000E+01  2.0000" *
+            "0E+01  3.00000E+01  2.00000E+01 ASPN12,QR,XJSPIN12,SPNFAC   0.00000E+00  0.00000E+00" *
+            "  6.66667E-01  0.00000E+00  0.00000E+00  7.05389E+11 VKICK GW[km/s] (V,vx,vy,vz)  1." *
+            "07385E+02 -2.91744E+00 -8.34389E+01  6.75347E+01 VESC[km/s] VDIS[km/s] R/SEMI EB R  " *
+            " 5.99763E+04  5.99763E+04  1.00000E+00 -2.67965E+07  1.19564E-10 X1(1:3)[pc] V1(1:3)" *
+            "[km/s] X2(1:3)[pc] V2(1:3)[km/s]   1.34630E-02 -1.13167E-01 -2.97115E-02  3.21806E-0" *
+            "1 -1.69640E+04  6.18934E-02  1.34630E-02 -1.13167E-01 -2.97115E-02  3.21806E-01  2.5" *
+            "4457E+04  6.18934E-02"
+        remnant =
+            " GW remnant:    TIME[NB] NAM12 K12   1.598632812E+00         1         2  14  14 PAT" *
+            "H KICKTYPE BHSPINFL    1   1   0 M12[M*]   3.0000012E+01  2.0000008E+01 CHI12   0.00" *
+            "000E+00  0.00000E+00 COSTH12 DPHI PHASE   3.36346E-01 -2.92671E-01  2.86688E+00  3.3" *
+            "6432E+00 Q ETA   6.66667E-01  2.40000E-01 VM VPERP VPAR VFIT VKICK[km/s]   1.07385E+" *
+            "02  0.00000E+00 -0.00000E+00  1.07385E+02  1.07385E+02 MF[M*] CHIF DM[M*]   4.776155" *
+            "6E+01  6.63874E-01  2.23846E+00"
+        r = first(parse_one(recoil))
+        @test r.kind === :gw_recoil && r.time_nb == 1.598632812
+        @test (r.index1, r.index2, r.name1, r.name2, r.kstar1, r.kstar2) == (3, 4, 1, 2, 14, 14)
+        @test r.m1_msun == 30.0 && r.m2_msun == 20.0 && r.spin1 == 0.0 && r.spin2 == 0.0
+        @test r.v_kick_kms == 107.385
+        @test isapprox(sqrt(sum(abs2, r.v_kick_xyz_kms)), 107.385; rtol = 1e-5)
+        # the pair quantities are those of the two bodies: a circular orbit at its separation
+        @test r.r_over_semi == 1.0 && r.r_nb == 1.19564e-10 && r.eb_nb < 0
+        @test r.kick_option == E.KICK_OPTION_ABSENT && isnan(r.chi_remnant)
+        g = first(parse_one(remnant))
+        @test g.kind === :gw_remnant && g.time_nb == r.time_nb
+        @test (g.name1, g.name2, g.kstar1, g.kstar2) == (1, 2, 14, 14)
+        @test (g.path, g.kick_option, g.bh_spin_option) == (1, 1, 0)
+        @test isapprox(g.m1_msun, 30.0; rtol = 1e-6) && isapprox(g.m2_msun, 20.0; rtol = 1e-6)
+        @test g.spin1 == 0.0 && g.spin2 == 0.0
+        @test g.q_ratio == 0.666667 && g.eta == 0.24
+        @test -1 ≤ g.cos_theta1 ≤ 1 && -1 ≤ g.cos_theta2 ≤ 1
+        @test 0 ≤ g.delta_phi < 2π && 0 ≤ g.merger_phase < 2π
+        # without spins the kick is the mass-asymmetry term: A η² √(1 − 4η) (1 + B η)
+        vm = 1.2e4 * 0.24^2 * sqrt(1 - 4 * 0.24) * (1 - 0.93 * 0.24)
+        @test isapprox(g.v_m_kms, vm; rtol = 1e-5)
+        @test g.v_perp_kms == 0.0 && g.v_par_kms == 0.0
+        @test g.v_fit_kms == g.v_m_kms && g.v_kick_kms == g.v_fit_kms
+        @test isapprox(g.m_remnant_msun, 47.76156; rtol = 1e-7)
+        @test isapprox(g.chi_remnant, 0.66387; atol = 5e-6)
+        @test isapprox(g.mass_radiated_msun, g.m1_msun + g.m2_msun - g.m_remnant_msun; rtol = 1e-5)
+        @test !g.overflow && !r.overflow
+        @test isnan(g.v_esc_kms) && g.index1 == 0
     end
 
     @testset "GR CAPTURE and GR FLYBY (GWCAPT)" begin
