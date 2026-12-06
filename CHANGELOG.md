@@ -36,6 +36,14 @@ entries say so.
   `:mesa` and `:geneva` as the engine codes them, and `bh_retention_probability` the fraction of spin directions
   and merger phases for which the recoil stays below an escape speed. The tests compare them with the engine
   routine of `v2026.07.28` and with published values.
+- Whether a merger remnant stays in its cluster. `cluster_escape_speed` gives the escape speed at a point of a
+  snapshot from the potential of its stars. `gw_merger_catalogue` takes the escaper record and a provider of that
+  speed and gains the columns `v_esc_cluster_kms` (at the place of the merger, without the two bodies),
+  `t_potential_myr` (the snapshot used) and `t_remnant_escape_myr` (the first escaper record of the remnant's
+  name). `bh_merger_retention` turns the catalogue into a table with one row per black-hole merger, spin model
+  and orientation: the retention probability at that escape speed for the natal spin models (first-generation
+  mergers) and for the spins the engine stored, with a flag for mergers of a later generation in a run without
+  recoil, whose count is an upper limit. `write_bh_merger_retention` writes it.
 
 ### Changed
 

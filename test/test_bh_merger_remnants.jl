@@ -416,4 +416,218 @@ using StableRNGs: StableRNG
             chi1 = 1.5,
         )
     end
+
+    @testset "Retention of the recorded mergers" begin
+        merger(; kw...) = nd.GWMergerRow(;
+            t_merge_nb = 10.0,
+            t_merge_myr = 2.0,
+            name1 = 1,
+            name2 = 2,
+            kstar1 = 14,
+            kstar2 = 14,
+            pair_class = :bhbh,
+            m1_msun = 20.0,
+            m2_msun = 30.0,
+            m_remnant_msun = 47.7,
+            mass_lost_msun = 2.3,
+            channel = :binary,
+            a_trigger_au = NaN,
+            e_trigger = NaN,
+            q_peri_trigger_rs = NaN,
+            trigger_kind = :unknown,
+            v_kick_kms = 107.4,
+            spin1 = NaN,
+            spin2 = NaN,
+            v_esc_kms = NaN,
+            retained = false,
+            e_at_fref_hi = NaN,
+            generation = 1,
+            span_primordial = false,
+            chi_remnant = NaN,
+            mass_radiated_msun = NaN,
+            kick_option = 1,
+            bh_spin_option = 5,
+            v_esc_cluster_kms = 300.0,
+            kw...,
+        )
+        same_result(row, r) =
+            (
+                row.chi1,
+                row.chi2,
+                row.p_retained,
+                row.standard_error,
+                row.v_median_kms,
+                row.v_q05_kms,
+                row.v_q95_kms,
+            ) == (
+                r.chi1,
+                r.chi2,
+                r.p_retained,
+                r.standard_error,
+                r.v_median_kms,
+                r.v_q05_kms,
+                r.v_q95_kms,
+            ) &&
+            row.m_remnant_mean_msun == r.m_remnant_mean &&
+            row.chi_remnant_mean == r.chi_remnant_mean
+
+        # A first-generation merger with stored spins: the natal models by orientation, then the stored spins,
+        # all from one stream in that order
+        first_gen = merger(; spin1 = 0.3, spin2 = 0.7)
+        rows = bh_merger_retention(
+            [first_gen];
+            rng = StableRNG(21),
+            metallicity = 0.0005,
+            n_draws = 400,
+            spin_models = (:zero, :mesa),
+        )
+        @test [(r.spin_model, r.orientation) for r in rows] == [
+            (:zero, :isotropic),
+            (:zero, :aligned),
+            (:mesa, :isotropic),
+            (:mesa, :aligned),
+            (:recorded, :isotropic),
+        ]
+        rng = StableRNG(21)
+        for (row, (model, orientation)) in zip(
+            rows,
+            ((:zero, :isotropic), (:zero, :aligned), (:mesa, :isotropic), (:mesa, :aligned)),
+        )
+            r = bh_retention_probability(
+                20.0,
+                30.0,
+                300.0;
+                rng,
+                n_draws = 400,
+                spin_model = model,
+                orientation,
+                metallicity = 0.0005,
+            )
+            @test same_result(row, r)
+        end
+        r = bh_retention_probability(20.0, 30.0, 300.0; rng, n_draws = 400, chi1 = 0.3, chi2 = 0.7)
+        @test same_result(rows[5], r)
+        # the stored spins stay with their bodies: 0.7 belongs to the hole of 30 M☉, named first in the row
+        @test (rows[5].chi1, rows[5].chi2) == (0.7, 0.3)
+        @test rows[3].chi1 == bh_natal_spin(:mesa, 30.0, 0.0005) &&
+              rows[3].chi2 == bh_natal_spin(:mesa, 20.0, 0.0005)
+        @test all(
+            r ->
+                (r.t_merge_myr, r.name1, r.name2, r.m1_msun, r.m2_msun, r.generation) ==
+                (2.0, 1, 2, 20.0, 30.0, 1) &&
+                (r.v_esc_cluster_kms, r.v_kick_kms, r.kick_option, r.upper_limit) ==
+                (300.0, 107.4, 1, false),
+            rows,
+        )
+        # without spins the kick of 30 + 20 M☉ is 107.4 km/s: retained below 300 km/s in every draw
+        @test rows[1].p_retained == 1.0 && rows[2].p_retained == 1.0
+        # default models and orientations: four by two, and the stored spins
+        @test length(
+            bh_merger_retention([first_gen]; rng = StableRNG(1), metallicity = 0.001, n_draws = 5),
+        ) == 9
+
+        # A later generation: the stored spins alone; an upper limit in a run without recoil
+        later = merger(; generation = 2, spin1 = 0.69, spin2 = 0.1, kick_option = -2)
+        only_row = only(
+            bh_merger_retention([later]; rng = StableRNG(2), metallicity = 0.001, n_draws = 50),
+        )
+        @test only_row.spin_model === :recorded && only_row.upper_limit && only_row.generation == 2
+        @test (only_row.chi1, only_row.chi2) == (0.1, 0.69)
+        kicked = merger(; generation = 2, spin1 = 0.69, spin2 = 0.1, kick_option = 1)
+        @test !only(
+            bh_merger_retention([kicked]; rng = StableRNG(2), metallicity = 0.001, n_draws = 50),
+        ).upper_limit
+        @test isempty(
+            bh_merger_retention(
+                [merger(; generation = 2)];
+                rng = StableRNG(2),
+                metallicity = 0.001,
+                n_draws = 5,
+            ),
+        )
+
+        # No escape speed: no probability, the kicks all the same, and the same stream for what follows
+        blind = merger(; spin1 = 0.3, spin2 = 0.7, v_esc_cluster_kms = NaN)
+        pair = bh_merger_retention(
+            [blind, first_gen];
+            rng = StableRNG(21),
+            metallicity = 0.0005,
+            n_draws = 400,
+            spin_models = (:mesa,),
+        )
+        seen = bh_merger_retention(
+            [first_gen, first_gen];
+            rng = StableRNG(21),
+            metallicity = 0.0005,
+            n_draws = 400,
+            spin_models = (:mesa,),
+        )
+        @test length(pair) == 6 &&
+              all(r -> isnan(r.p_retained) && isnan(r.standard_error), pair[1:3])
+        @test [r.v_median_kms for r in pair] == [r.v_median_kms for r in seen]
+        @test [r.p_retained for r in pair[4:6]] == [r.p_retained for r in seen[4:6]]
+        @test isnan(pair[1].v_esc_cluster_kms)
+
+        # Pairs that are not two black holes and records without masses give no rows
+        @test isempty(
+            bh_merger_retention(
+                [merger(; kstar1 = 13)];
+                rng = StableRNG(3),
+                metallicity = 0.001,
+                n_draws = 5,
+            ),
+        )
+        @test isempty(
+            bh_merger_retention(
+                [merger(; m1_msun = NaN)];
+                rng = StableRNG(3),
+                metallicity = 0.001,
+                n_draws = 5,
+            ),
+        )
+        @test isempty(
+            bh_merger_retention(nd.GWMergerRow[]; rng = StableRNG(3), metallicity = 0.001),
+        )
+        # a stored spin above one (a tag that printed it so) is taken as one
+        capped = only(
+            bh_merger_retention(
+                [merger(; generation = 3, spin1 = 1.2, spin2 = 0.4)];
+                rng = StableRNG(4),
+                metallicity = 0.001,
+                n_draws = 5,
+            ),
+        )
+        @test (capped.chi1, capped.chi2) == (0.4, 1.0)
+
+        @test_throws ArgumentError bh_merger_retention(
+            [first_gen];
+            rng = StableRNG(1),
+            metallicity = 0.001,
+            spin_models = (:gauss,),
+        )
+        @test_throws ArgumentError bh_merger_retention(
+            [first_gen];
+            rng = StableRNG(1),
+            metallicity = 0.001,
+            orientations = (:planar,),
+        )
+        @test_throws ArgumentError bh_merger_retention(
+            [first_gen];
+            rng = StableRNG(1),
+            metallicity = 0.001,
+            n_draws = 0,
+        )
+        @test_throws ArgumentError bh_merger_retention(
+            [first_gen];
+            rng = StableRNG(1),
+            metallicity = -0.001,
+        )
+
+        path = write_bh_merger_retention(joinpath(mktempdir(), "bh_merger_retention.csv"), rows)
+        lines = readlines(path)
+        @test first(lines) == join(fieldnames(BHMergerRetentionRow), ",")
+        @test length(lines) == 6 &&
+              all(l -> count(==(','), l) == fieldcount(BHMergerRetentionRow) - 1, lines)
+        @test occursin(",recorded,isotropic,0.7,0.3,", lines[6])
+    end
 end

@@ -232,6 +232,7 @@ calibration_figures
 
 ```@docs
 pair_potential
+cluster_escape_speed
 SystemSet
 reduce_pairs
 BoundSet
@@ -505,6 +506,9 @@ bh_merger_remnant
 BH_NATAL_SPIN_MODELS
 bh_natal_spin
 bh_retention_probability
+BHMergerRetentionRow
+bh_merger_retention
+write_bh_merger_retention
 ```
 
 ## Rotating King Model

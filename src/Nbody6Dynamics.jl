@@ -1601,7 +1601,7 @@ export BinaryPopulation, binary_population
 export StellarClass, STELLAR_CLASSES, stellar_class
 export HRPopulation, hr_population, hr_populations
 export StellarCensus, stellar_census, write_stellar_census
-export pair_potential, SystemSet, reduce_pairs, BoundSet, bound_set
+export pair_potential, cluster_escape_speed, SystemSet, reduce_pairs, BoundSet, bound_set
 export SnapshotIntegrals, snapshot_integrals, write_snapshot_integrals
 export tidal_mode, engine_energy_valid
 export EngineEvent, EventCounters, ENGINE_EVENT_KINDS, KSTAR_ABSENT
@@ -1668,7 +1668,10 @@ export bh_remnant_mass,
     bh_merger_remnant,
     bh_natal_spin,
     BH_NATAL_SPIN_MODELS,
-    bh_retention_probability
+    bh_retention_probability,
+    BHMergerRetentionRow,
+    bh_merger_retention,
+    write_bh_merger_retention
 export write_compact_binary_catalogue, write_escaped_binary_catalogue, write_gw_merger_catalogue
 export write_ldc_galactic_binaries,
     GWObserverRow, gw_observer_catalogue, write_gw_observer_catalogue

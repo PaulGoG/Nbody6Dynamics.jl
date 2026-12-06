@@ -92,6 +92,35 @@ end
     @test_throws DimensionMismatch Nbody6Dynamics._pair_potential_kernel(cpu, x3, x3, ones(2))
 end
 
+@testset "Escape speed of a cluster" begin
+    # Two unit masses at ±1 on the x axis: Φ = −2 midway, −1 without one of them
+    snap = _integrals_snapshot([1.0, 1.0], [-1.0 1.0; 0.0 0.0; 0.0 0.0], zeros(3, 2))
+    origin = (0.0, 0.0, 0.0)
+    @test cluster_escape_speed(snap, origin) ≈ 2.0 rtol = 1e-12
+    @test cluster_escape_speed(snap, origin; exclude_names = (2,)) ≈ sqrt(2.0) rtol = 1e-12
+    @test cluster_escape_speed(snap, origin; exclude_names = Int32[1]) ≈ sqrt(2.0) rtol = 1e-12
+    @test isnan(cluster_escape_speed(snap, origin; exclude_names = (1, 2)))
+    # a star at the point itself does not act on it: Φ = −1/2 from the other one
+    @test cluster_escape_speed(snap, (1.0, 0.0, 0.0)) ≈ 1.0 rtol = 1e-12
+    @test cluster_escape_speed(snap, (0, 0, 0)) isa Float64
+    # A shell of mass M and radius R: Φ = −M/R at its centre wherever its stars lie
+    rng = StableRNG(11)
+    n = 200
+    directions = randn(rng, 3, n)
+    pos = 2.0 .* directions ./ sqrt.(sum(abs2, directions; dims = 1))
+    shell = _integrals_snapshot(fill(3.0 / n, n), pos, zeros(3, n))
+    @test cluster_escape_speed(shell, origin) ≈ sqrt(3.0) rtol = 1e-6
+    # The massless ghost of a merger and a star without a position do not enter
+    ghost = _integrals_snapshot(
+        [1.0, 1.0, 0.0, 1.0],
+        [-1.0 1.0 1.0e-3 NaN; 0.0 0.0 0.0 0.0; 0.0 0.0 0.0 0.0],
+        zeros(3, 4),
+    )
+    @test cluster_escape_speed(ghost, origin) ≈ 2.0 rtol = 1e-12
+    @test_throws ArgumentError cluster_escape_speed(snap, (NaN, 0.0, 0.0))
+    @test_throws ArgumentError cluster_escape_speed(snap, (0.0, Inf, 0.0))
+end
+
 @testset "Reduced systems" begin
     m = [1.0, 3.0, 2.0, 5.0]
     x = [0.0 4.0 7.0 9.0; 0.0 0.0 1.0 2.0; 0.0 0.0 0.0 0.0]

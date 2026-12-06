@@ -1103,13 +1103,16 @@ GR TIDES) of the pair at or before the merger.
 | `v_kick_kms` | recoil speed of the matching `GW recoil:` line | km s⁻¹ |
 | `spin1`, `spin2` | dimensionless spins of `name1` and `name2` before the merger, from the `GW remnant:` line (engine fork ≥ `v2026.07.28`), matched by name. Without that line they are the two spins of the `GW recoil:` line as printed, which on the older tags are the remnant spin of an aligned-spin fit, written twice | — |
 | `v_esc_kms` | VESC of the `GW recoil:` line, √(2M/R + 4)·V* of the pair itself: no escape speed of the cluster (on tags before `v2026.07.28` printed with a KS index that may be stale) | km s⁻¹ |
-| `retained` | `v_kick_kms < v_esc_kms`; `false` when either is `NaN`. With `v_esc_kms` as above this says nothing about the cluster: whether the remnant stays is read from the escaper record | — |
+| `retained` | `v_kick_kms < v_esc_kms`; `false` when either is `NaN`. With `v_esc_kms` as above this says nothing about the cluster: whether the remnant stays is in `t_remnant_escape_myr`, and `v_esc_cluster_kms` is the escape speed of the cluster | — |
 | `e_at_fref_hi` | e when f₂₂ of the trigger state reaches 10 Hz; `NaN` when already above | — |
 | `generation` | 1 + the number of earlier mergers in which `name1` or `name2` took part | — |
 | `span_primordial` | the covering [`BinarySpan`](@ref) is primordial | — |
 | `chi_remnant` | dimensionless spin of the remnant, from the `GW remnant:` line (`NaN` without one) | — |
 | `mass_radiated_msun` | mass removed from the remnant by the engine for the radiated energy, from that line (two black holes; `NaN` without the line) | M☉ |
 | `kick_option`, `bh_spin_option` | `kicktype` and `bhspinfl` of the run, from that line (`KICK_OPTION_ABSENT` and −1 without it) | — |
+| `v_esc_cluster_kms` | escape speed from the cluster at the place of the merger: [`cluster_escape_speed`](@ref) at the position of the `GW recoil:` line, without the two bodies, in the snapshot the `cluster_escape` argument chose, times `vstar_kms`; `NaN` without that argument or without a recoil line | km s⁻¹ |
+| `t_potential_myr` | time of the snapshot that potential is from | Myr |
+| `t_remnant_escape_myr` | time of the first escaper record at or after the merger that carries `name1` or `name2` with a mass above zero; `NaN` when there is none (the remnant stayed to the end of the record, or the run keeps its escapers) | Myr |
 
 The remnant of a merger takes the name of the progenitor with the larger
 initial mass (`coal.f` exchanges the names when BODY0(I1) < BODY0(I2)),
@@ -1146,6 +1149,9 @@ Base.@kwdef struct GWMergerRow
     mass_radiated_msun::Float64
     kick_option::Int
     bh_spin_option::Int
+    v_esc_cluster_kms::Float64 = NaN
+    t_potential_myr::Float64 = NaN
+    t_remnant_escape_myr::Float64 = NaN
 end
 
 """Trigger class of a merger from the last GW decay record of the pair (`nothing` without one)."""
@@ -1167,7 +1173,8 @@ end
 
 """
     gw_merger_catalogue(log::BinaryEventLog, coalescences::AbstractVector{CoalescenceRecord},
-                        spans::AbstractVector{BinarySpan}; tstar_myr, rbar_pc, vstar_kms)
+                        spans::AbstractVector{BinarySpan}; tstar_myr, rbar_pc, vstar_kms,
+                        escapers = EscaperRecord[], cluster_escape = nothing)
         -> Vector{GWMergerRow}
 
 GW-merger catalogue of a run: one [`GWMergerRow`](@ref) per coal.24 record
@@ -1178,6 +1185,17 @@ whose two component types are compact (K* 10–14), sorted by time.
 - `coalescences`: coal.24 records, from [`read_coalescence_log`](@ref)
 - `spans`: binary spans of the run, from [`binary_spans`](@ref)
 - `tstar_myr`, `rbar_pc`, `vstar_kms`: time, length and velocity units T* [Myr], R̄ [pc], V* [km s⁻¹]
+- `escapers`: escaper records of the run, from [`read_escapers`](@ref); the first record at or
+  after a merger with the name of either component and a mass above zero gives
+  `t_remnant_escape_myr`
+- `cluster_escape`: `nothing`, or a callable
+  `cluster_escape(t_merge_nb::Float64, point_nb::NTuple{3,Float64}, names::NTuple{2,Int})`
+  returning `(v_esc_nb, t_snapshot_nb)`: the escape speed of the cluster [N-body velocity] at
+  `point_nb` [N-body length, the frame of the snapshots] without the bodies `names`, and the
+  N-body time of the snapshot it used (`(NaN, NaN)` when it has none). It is called once per
+  merger whose `GW recoil:` line carries a finite position, with that position over R̄ and the
+  names of the record, and gives `v_esc_cluster_kms` (times `vstar_kms`) and `t_potential_myr`
+  (times `tstar_myr`)
 
 The trigger state is the latest GW decay [`GWEvent`](@ref) (`:gw_decay_step`,
 `:gw_ksint`, `:gw_tides`) of the same unordered pair with
@@ -1201,13 +1219,22 @@ function gw_merger_catalogue(
     tstar_myr::Real,
     rbar_pc::Real,
     vstar_kms::Real,
+    escapers::AbstractVector{EscaperRecord} = EscaperRecord[],
+    cluster_escape = nothing,
 )::Vector{GWMergerRow}
     caller = "gw_merger_catalogue"
     _gwcat_check_positive(tstar_myr, "tstar_myr", caller)
     _gwcat_check_positive(rbar_pc, "rbar_pc", caller)
     _gwcat_check_positive(vstar_kms, "vstar_kms", caller)
     tstar = Float64(tstar_myr)
-    au_per_nb = Float64(rbar_pc) * _GWCAT_AU_PER_PC
+    rbar = Float64(rbar_pc)
+    vstar = Float64(vstar_kms)
+    au_per_nb = rbar * _GWCAT_AU_PER_PC
+    escape_times = Dict{Int,Vector{Float64}}()
+    for e in escapers
+        (e.mass_solar > 0 && isfinite(e.time_myr)) || continue
+        push!(get!(Vector{Float64}, escape_times, e.name), e.time_myr)
+    end
     span_index = _gwcat_span_index(spans)
     decays = _gwcat_gw_index(log, _GWCAT_PETERS_KINDS)
     recoils = _gwcat_gw_index(log, (:gw_recoil,))
@@ -1272,6 +1299,21 @@ function gw_merger_catalogue(
         remnants[c.name1] = get(remnants, c.name1, 0) + 1
         c.name2 == c.name1 || (remnants[c.name2] = get(remnants, c.name2, 0) + 1)
 
+        v_esc_cluster = t_potential = NaN
+        if cluster_escape !== nothing && recoil !== nothing && all(isfinite, recoil.x1_pc)
+            result = cluster_escape(t, recoil.x1_pc ./ rbar, (c.name1, c.name2))
+            v_esc_nb::Float64 = Float64(result[1])
+            t_snapshot_nb::Float64 = Float64(result[2])
+            v_esc_cluster = v_esc_nb * vstar
+            t_potential = t_snapshot_nb * tstar
+        end
+        t_merge_myr = t * tstar
+        t_remnant_escape = NaN
+        for name in (c.name1, c.name2), te in get(escape_times, name, Float64[])
+            te ≥ t_merge_myr || continue
+            (isnan(t_remnant_escape) || te < t_remnant_escape) && (t_remnant_escape = te)
+        end
+
         push!(
             rows,
             GWMergerRow(;
@@ -1303,6 +1345,9 @@ function gw_merger_catalogue(
                 mass_radiated_msun = fit === nothing ? NaN : fit.mass_radiated_msun,
                 kick_option = fit === nothing ? KICK_OPTION_ABSENT : fit.kick_option,
                 bh_spin_option = fit === nothing ? -1 : fit.bh_spin_option,
+                v_esc_cluster_kms = v_esc_cluster,
+                t_potential_myr = t_potential,
+                t_remnant_escape_myr = t_remnant_escape,
             ),
         )
     end

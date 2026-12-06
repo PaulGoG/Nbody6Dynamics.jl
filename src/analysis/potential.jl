@@ -89,6 +89,39 @@ function pair_potential(
     return _pair_potential_tiled(xt, yt, zt, xs, ys, zs, Vector{Float64}(source_mass))
 end
 
+"""
+    cluster_escape_speed(snap::Snapshot, point::NTuple{3,<:Real}; exclude_names = ()) -> Float64
+
+Escape speed to infinity from `point` [N-body length, the frame of the snapshot]
+in the potential of the stars of `snap`: `√(−2Φ)` in N-body velocity units
+(`G = 1`), with `Φ` the potential of [`pair_potential`](@ref) at `point`.
+Massless stars (the ghosts the engine leaves behind a merger), stars with a
+non-finite coordinate and the names in `exclude_names` are left out, which
+removes the mutual potential of the two bodies of a merger from the potential
+at their place. The cluster is taken as isolated, so in a tidal field the value
+is an upper bound of the speed needed to reach the tidal boundary. Returns
+`NaN` when no star is left or the potential is not negative; throws
+`ArgumentError` for a point that is not finite.
+"""
+function cluster_escape_speed(snap::Snapshot, point::NTuple{3,<:Real}; exclude_names = ())::Float64
+    all(isfinite, point) ||
+        throw(ArgumentError("cluster_escape_speed: point = $point is not finite"))
+    excluded = Set{Int}(Int(k) for k in exclude_names)
+    selected = Int[]
+    for i in eachindex(snap.mass)
+        snap.mass[i] > 0 || continue
+        all(k -> isfinite(snap.pos[k, i]), 1:3) || continue
+        Int(snap.name[i]) in excluded && continue
+        push!(selected, i)
+    end
+    isempty(selected) && return NaN
+    targets = reshape(Float64[point[1], point[2], point[3]], 3, 1)
+    sources = Float64.(@view snap.pos[:, selected])
+    source_mass = Float64.(@view snap.mass[selected])
+    Φ = pair_potential(targets, sources, source_mass)[1]
+    return Φ < 0 ? sqrt(-2Φ) : NaN
+end
+
 """Throw `DimensionMismatch` unless `targets`, `sources` are 3 × n and the masses match the sources."""
 function _check_potential_arguments(targets, sources, source_mass)::Nothing
     size(targets, 1) == 3 || throw(DimensionMismatch("targets must be 3 × n, got $(size(targets))"))

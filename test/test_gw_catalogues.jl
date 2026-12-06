@@ -449,6 +449,83 @@ using StableRNGs: StableRNG
         @test fitted.v_kick_kms == 100.0
         pop!(evlog.gw)
 
+        # Escape speed of the cluster at the place of the merger, and the escape of the remnant:
+        # the provider is asked once, for the merger whose recoil line has a position
+        push!(
+            evlog.gw,
+            GWEvent(;
+                line = 6,
+                interval = 1,
+                time_nb = 700.0,
+                kind = :gw_recoil,
+                name1 = 21,
+                name2 = 22,
+                kstar1 = 14,
+                kstar2 = 14,
+                m1_msun = 30.0,
+                m2_msun = 20.0,
+                spin1 = 0.0,
+                spin2 = 0.0,
+                v_kick_kms = 107.4,
+                x1_pc = (1.0, -0.5, 0.25),
+                x2_pc = (1.0, -0.5, 0.25),
+            ),
+        )
+        calls = Tuple{Float64,NTuple{3,Float64},NTuple{2,Int}}[]
+        escape(t, point, names) = (push!(calls, (t, point, names)); (2.5f0, 699))
+        gone(t_nb, name, mass) = EscaperRecord(t_nb * tstar, mass, 0.1, 50.0, 14, name, 0.0, 0.0)
+        located = nd.gw_merger_catalogue(
+            evlog,
+            [coal(250.0, 3, 7), coal(700.0, 21, 22)],
+            [span];
+            tstar_myr = tstar,
+            rbar_pc = 2.0,
+            vstar_kms = vstar,
+            cluster_escape = escape,
+            escapers = [
+                gone(690.0, 21, 30.0),
+                gone(705.0, 22, 0.0),
+                gone(730.0, 21, 47.7),
+                gone(720.0, 21, 47.7),
+                gone(710.0, 99, 1.0),
+            ],
+        )
+        # the position in N-body length (2 pc per unit here), the names of the record
+        @test calls == [(700.0, (0.5, -0.25, 0.125), (21, 22))]
+        @test located[2].v_esc_cluster_kms == 2.5 * vstar
+        @test located[2].t_potential_myr == 699.0 * tstar
+        # not the record before the merger, not the massless ghost, the earlier of the two behind it
+        @test located[2].t_remnant_escape_myr == 720.0 * tstar
+        @test isnan(located[1].v_esc_cluster_kms) && isnan(located[1].t_potential_myr)
+        @test isnan(located[1].t_remnant_escape_myr)
+        # a record at the time of the merger counts, under the second name as well; no provider, no speed
+        same = only(
+            nd.gw_merger_catalogue(
+                evlog,
+                [coal(700.0, 21, 22)],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                escapers = [gone(700.0, 22, 47.7)],
+            ),
+        )
+        @test same.t_remnant_escape_myr == 700.0 * tstar && isnan(same.v_esc_cluster_kms)
+        # a provider that has no snapshot
+        none = only(
+            nd.gw_merger_catalogue(
+                evlog,
+                [coal(700.0, 21, 22)],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                cluster_escape = (t, point, names) -> (NaN, NaN),
+            ),
+        )
+        @test isnan(none.v_esc_cluster_kms) && isnan(none.t_potential_myr)
+        pop!(evlog.gw)
+
         @testset "Writers" begin
             dir = mktempdir()
             for (writer, name, data, T) in (

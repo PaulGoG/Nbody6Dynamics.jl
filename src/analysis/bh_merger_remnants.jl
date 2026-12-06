@@ -722,3 +722,221 @@ function bh_retention_probability(
         n_draws = n,
     )
 end
+
+# ---------------------------------------------------------------------------
+# Retention of the recorded mergers
+# ---------------------------------------------------------------------------
+
+"""
+    BHMergerRetentionRow
+
+Retention of the remnant of one recorded merger of two black holes under one spin model and
+one spin orientation, a row of [`bh_merger_retention`](@ref). Names and masses are in the
+order of the [`GWMergerRow`](@ref) of the merger.
+
+| field | meaning | unit |
+|---|---|---|
+| `t_merge_myr` | time of the merger | Myr |
+| `name1`, `name2` | component names | — |
+| `m1_msun`, `m2_msun` | component masses before the merger | M☉ |
+| `generation` | generation of the merger, as in [`GWMergerRow`](@ref) | — |
+| `v_esc_cluster_kms` | escape speed from the cluster at the place of the merger | km s⁻¹ |
+| `spin_model` | one of [`BH_NATAL_SPIN_MODELS`](@ref), or `:recorded` | — |
+| `orientation` | spin directions, `:isotropic` or `:aligned` | — |
+| `chi1`, `chi2` | spin magnitudes of the heavier and the lighter hole | — |
+| `p_retained` | probability that the remnant stays; `NaN` without an escape speed | — |
+| `standard_error` | binomial standard error of `p_retained`; `NaN` without an escape speed | — |
+| `v_median_kms`, `v_q05_kms`, `v_q95_kms` | median, 5 % and 95 % quantiles of the recoil speed | km s⁻¹ |
+| `m_remnant_mean_msun` | mean remnant mass over the draws | M☉ |
+| `chi_remnant_mean` | mean remnant spin magnitude over the draws | — |
+| `v_kick_kms` | recoil speed of the merger in the engine's record | km s⁻¹ |
+| `kick_option` | `kicktype` of the run in the engine's record of the merger | — |
+| `upper_limit` | merger of a later generation in a run without recoil | — |
+
+`spin_model = :recorded` takes the spins the engine stored for the two bodies, which for a
+remnant of an earlier merger is the spin of that remnant on engine tags from `v2026.07.28`.
+`v_kick_kms` and `kick_option` are the engine's record of the same merger. `upper_limit`
+marks a merger of a later generation (`generation ≥ 2`) in a run without recoil
+(`kick_option = -2`): its progenitor remnant was kept by construction, so the count of such
+mergers is an upper limit.
+"""
+Base.@kwdef struct BHMergerRetentionRow
+    t_merge_myr::Float64
+    name1::Int
+    name2::Int
+    m1_msun::Float64
+    m2_msun::Float64
+    generation::Int
+    v_esc_cluster_kms::Float64
+    spin_model::Symbol
+    orientation::Symbol
+    chi1::Float64
+    chi2::Float64
+    p_retained::Float64
+    standard_error::Float64
+    v_median_kms::Float64
+    v_q05_kms::Float64
+    v_q95_kms::Float64
+    m_remnant_mean_msun::Float64
+    chi_remnant_mean::Float64
+    v_kick_kms::Float64
+    kick_option::Int
+    upper_limit::Bool
+end
+
+"""
+    bh_merger_retention(mergers::AbstractVector{GWMergerRow}; rng::AbstractRNG, metallicity::Real,
+                        n_draws::Integer = 20_000, spin_models = BH_NATAL_SPIN_MODELS,
+                        orientations = (:isotropic, :aligned), mco_factor::Real = 1.0)
+        -> Vector{BHMergerRetentionRow}
+
+Retention table of the recorded mergers of two black holes: for each merger, the probability of
+[`bh_retention_probability`](@ref) that its remnant stays in the cluster at the escape speed
+`v_esc_cluster_kms` of its [`GWMergerRow`](@ref), under several spin assumptions, one
+[`BHMergerRetentionRow`](@ref) each.
+
+A merger takes part when both components are black holes (`kstar1 = kstar2 = 14`) with
+finite, positive masses; the others give no rows. The mergers are walked in the order given,
+and the rows of one merger follow in this order:
+
+1. for a first-generation merger (`generation = 1`), one row per model of `spin_models`
+   (outer loop) and orientation of `orientations` (inner loop), with the natal spins of the
+   model at `metallicity` and `mco_factor`;
+2. when the merger carries finite `spin1` and `spin2`, one row with `spin_model = :recorded`
+   and `orientation = :isotropic`, with these spins clamped to [0, 1].
+
+Natal models are applied to first-generation mergers only, because a remnant of an earlier
+merger does not carry a natal spin. When `v_esc_cluster_kms` is not finite the draws are made
+with an escape speed of 0 and `p_retained`, `standard_error` are `NaN`; the quantiles and the
+means stand. All draws take from the one `rng`, merger after merger and row after row in the
+order above, so the stream does not depend on which escape speeds are known.
+
+| argument | meaning | unit |
+|---|---|---|
+| `mergers` | rows of [`gw_merger_catalogue`](@ref) | — |
+| `rng` | random-number generator of all the draws | — |
+| `metallicity` | metallicity Z of the natal spins, finite and ≥ 0 | — |
+| `n_draws` | draws per row, ≥ 1 | — |
+| `spin_models` | natal spin models, each one of [`BH_NATAL_SPIN_MODELS`](@ref) | — |
+| `orientations` | spin orientations, each `:isotropic` or `:aligned` | — |
+| `mco_factor` | factor on the CO-core mass of [`bh_natal_spin`](@ref), finite and positive | — |
+
+Throws an `ArgumentError` naming the function and the value for an unknown spin model or
+orientation, and naming the argument for `n_draws`, `metallicity` or `mco_factor` out of
+range; the arguments are checked before any draw.
+"""
+function bh_merger_retention(
+    mergers::AbstractVector{GWMergerRow};
+    rng::AbstractRNG,
+    metallicity::Real,
+    n_draws::Integer = 20_000,
+    spin_models = BH_NATAL_SPIN_MODELS,
+    orientations = (:isotropic, :aligned),
+    mco_factor::Real = 1.0,
+)::Vector{BHMergerRetentionRow}
+    caller = "bh_merger_retention"
+    for model in spin_models
+        model in BH_NATAL_SPIN_MODELS || throw(
+            ArgumentError(
+                "$caller: unknown spin model $(repr(model)); one of " *
+                join((repr(m) for m in BH_NATAL_SPIN_MODELS), ", "),
+            ),
+        )
+    end
+    for orientation in orientations
+        orientation in (:isotropic, :aligned) || throw(
+            ArgumentError(
+                "$caller: orientation = $(repr(orientation)) is not one of :isotropic, :aligned",
+            ),
+        )
+    end
+    n_draws ≥ 1 || throw(ArgumentError("$caller: n_draws = $n_draws is not ≥ 1"))
+    _bhrem_check_nonnegative(metallicity, "metallicity", caller)
+    _bhrem_check_positive(mco_factor, "mco_factor", caller)
+
+    models = Symbol[m for m in spin_models]
+    orients = Symbol[o for o in orientations]
+    cases = NTuple{2,Symbol}[]
+    rows = BHMergerRetentionRow[]
+    for g in mergers
+        (g.kstar1 == 14 && g.kstar2 == 14) || continue
+        (isfinite(g.m1_msun) && g.m1_msun > 0 && isfinite(g.m2_msun) && g.m2_msun > 0) || continue
+        empty!(cases)
+        if g.generation == 1
+            for model in models, orientation in orients
+                push!(cases, (model, orientation))
+            end
+        end
+        isfinite(g.spin1) && isfinite(g.spin2) && push!(cases, (:recorded, :isotropic))
+        known = isfinite(g.v_esc_cluster_kms)
+        v = known ? g.v_esc_cluster_kms : 0.0
+        for (model, orientation) in cases
+            r = if model === :recorded
+                bh_retention_probability(
+                    g.m1_msun,
+                    g.m2_msun,
+                    v;
+                    rng,
+                    n_draws,
+                    orientation = :isotropic,
+                    chi1 = clamp(g.spin1, 0.0, 1.0),
+                    chi2 = clamp(g.spin2, 0.0, 1.0),
+                    metallicity,
+                    mco_factor,
+                )
+            else
+                bh_retention_probability(
+                    g.m1_msun,
+                    g.m2_msun,
+                    v;
+                    rng,
+                    n_draws,
+                    spin_model = model,
+                    orientation,
+                    metallicity,
+                    mco_factor,
+                )
+            end
+            push!(
+                rows,
+                BHMergerRetentionRow(;
+                    t_merge_myr = g.t_merge_myr,
+                    name1 = g.name1,
+                    name2 = g.name2,
+                    m1_msun = g.m1_msun,
+                    m2_msun = g.m2_msun,
+                    generation = g.generation,
+                    v_esc_cluster_kms = g.v_esc_cluster_kms,
+                    spin_model = model,
+                    orientation = orientation,
+                    chi1 = r.chi1,
+                    chi2 = r.chi2,
+                    p_retained = known ? r.p_retained : NaN,
+                    standard_error = known ? r.standard_error : NaN,
+                    v_median_kms = r.v_median_kms,
+                    v_q05_kms = r.v_q05_kms,
+                    v_q95_kms = r.v_q95_kms,
+                    m_remnant_mean_msun = r.m_remnant_mean,
+                    chi_remnant_mean = r.chi_remnant_mean,
+                    v_kick_kms = g.v_kick_kms,
+                    kick_option = g.kick_option,
+                    upper_limit = g.generation ≥ 2 && g.kick_option == -2,
+                ),
+            )
+        end
+    end
+    return rows
+end
+
+"""
+    write_bh_merger_retention(path, rows::AbstractVector{BHMergerRetentionRow}) -> String
+
+Write the retention table of [`bh_merger_retention`](@ref) to `path` as CSV and return the path.
+
+The columns are the fields of [`BHMergerRetentionRow`](@ref) in declaration order, with the cell
+conventions of [`write_compact_binary_catalogue`](@ref); an existing file is backed up.
+"""
+write_bh_merger_retention(
+    path::AbstractString,
+    rows::AbstractVector{BHMergerRetentionRow},
+)::String = _gwcat_write(path, rows, BHMergerRetentionRow)
