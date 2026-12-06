@@ -1508,6 +1508,54 @@ end
     @test Nbody6Dynamics._pipeline_completed(piped_short)
     @test adjust_times(joinpath(piped_short, "output", "out1000")) == collect(0.0:12.0)
 
+    # 7f. The launch claim: a run that another process is starting, continuing or
+    # settling is refused by every entry point, whatever its record says
+    claimed = withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        run_simulation(cfg(; wall_budget = 0.9, stop_margin = 0.7); base_dir = base, run_id = "claimed")
+    end
+    @test info(claimed)["run"]["status"] == "stopped"
+    claim_path = Nbody6Dynamics._claim_path(claimed)
+    @test !isfile(claim_path)
+    holder = run(`sleep 300`; wait = false)
+    write(
+        claim_path,
+        "host = \"$(gethostname())\"\npid = $(getpid(holder))\n" *
+        "started = \"$(Nbody6Dynamics._process_start(getpid(holder)))\"\n" *
+        "time = \"2026-12-06 09:00:00\"\nentry = \"resume_pipeline\"\n",
+    )
+    held = r"the run claimed is being started, continued or post-processed by process \d+ on "
+    @test_throws held resume_run(claimed)
+    @test_throws held restart_simulation(claimed; tcrit_extra = 1.0)
+    @test_throws held resume_pipeline(claimed)
+    @test_throws held restart_pipeline(claimed; tcrit_extra = 1.0)
+    @test_throws held confirm_segment_ended(claimed)
+    @test length(info(claimed)["segments"]) == 1
+    @test !isfile(joinpath(claimed, "output", "restart.inp"))
+    kill(holder)
+    wait(holder)
+    # a claim of another host cannot be checked: refused until the caller states its end
+    write(
+        claim_path,
+        "host = \"another-node\"\npid = 1\nstarted = \"1\"\n" *
+        "time = \"2026-12-06 09:00:00\"\nentry = \"cluster_segment\"\nslurm_job_id = \"4242\"\n",
+    )
+    @test_throws r"resume_run: the run claimed is claimed by process 1 on another-node \(Slurm job 4242\) since .*, which cannot be checked from .* confirm_segment_ended\(" resume_run(
+        claimed,
+    )
+    @test length(info(claimed)["segments"]) == 1
+    @test_logs (:info, r"Launch claim of claimed removed on the caller's statement") match_mode =
+        :any @test confirm_segment_ended(claimed) == "stopped"
+    @test !isfile(claim_path)
+    withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        resume_run(claimed)
+    end
+    @test length(info(claimed)["segments"]) == 2
+    # no entry point leaves a claim behind, also not one that raised
+    @test !isfile(claim_path)
+    @test_throws ArgumentError restart_simulation(claimed; tcrit_extra = -1.0)
+    @test !isfile(claim_path)
+    @test !any(endswith(".claim"), readdir(joinpath(base, "runs")))
+
     # 8. Pipeline: a stop request ends it without a stamp; resume_pipeline finishes it
     @test Nbody6Dynamics._run_status(mktempdir()) == ""
     @test Nbody6Dynamics._run_status("") == ""

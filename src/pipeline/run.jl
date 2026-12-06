@@ -799,6 +799,21 @@ function restart_simulation(
     kz::Union{Nothing,AbstractDict{<:Integer,<:Integer}} = nothing,
     engine::Symbol = :run,
 )::String
+    return _with_launch_claim(run_dir; entry = "restart_simulation") do
+        _restart_simulation(run_dir; tcrit_extra, dump, tcrtp0, base_dir, kz, engine)
+    end
+end
+
+"""[`restart_simulation`](@ref) under the launch claim of the run."""
+function _restart_simulation(
+    run_dir::AbstractString;
+    tcrit_extra::Real,
+    dump::Union{Nothing,AbstractString} = nothing,
+    tcrtp0::Union{Nothing,Real} = nothing,
+    base_dir::Union{Nothing,AbstractString} = nothing,
+    kz::Union{Nothing,AbstractDict{<:Integer,<:Integer}} = nothing,
+    engine::Symbol = :run,
+)::String
     engine in (:run, :backend) ||
         throw(ArgumentError("restart: engine must be :run or :backend; got :$engine"))
     run_dir = abspath(run_dir)

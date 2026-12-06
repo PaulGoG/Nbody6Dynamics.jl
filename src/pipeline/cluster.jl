@@ -25,6 +25,13 @@ const _FINAL_STATUSES = ("completed", "halted", "watchdog", "stalled")
 const _FAILED_STATUSES = ("failed", "killed")
 
 """
+Time [s] a job waits for the launch claim of its run: the call that submitted it, on
+the login node, may still hold the claim when the job starts. A reference, so that
+the tests need not wait.
+"""
+const _CLAIM_WAIT_SECONDS = Ref(60.0)
+
+"""
     _chain_stop_reason(info_path) -> String
 
 Why a `resubmit` chain must not submit another job after the last segment
@@ -511,6 +518,24 @@ function submit_restart(
     dry_run::Bool = false,
 )
     run_dir = _run_path(run_dir, pwd())
+    # the request is tested and written under the launch claim of the run: of two calls
+    # one finds the request of the other, and no job enters the run in between
+    return _with_launch_claim(run_dir; entry = "submit_restart") do
+        _submit_restart(run_dir; t_end, t_end_myr, tcrit_extra, dump, kz, engine, dry_run)
+    end
+end
+
+"""[`submit_restart`](@ref) under the launch claim of the run; `run_dir` is absolute."""
+function _submit_restart(
+    run_dir::AbstractString;
+    t_end::Union{Nothing,Real} = nothing,
+    t_end_myr::Union{Nothing,Real} = nothing,
+    tcrit_extra::Union{Nothing,Real} = nothing,
+    dump::Union{Nothing,AbstractString} = nothing,
+    kz::Union{Nothing,AbstractDict{<:Integer,<:Integer}} = nothing,
+    engine::Symbol = :run,
+    dry_run::Bool = false,
+)
     count(!isnothing, (t_end, t_end_myr, tcrit_extra)) ≤ 1 ||
         throw(ArgumentError("submit_restart: give at most one of t_end, t_end_myr, tcrit_extra"))
     engine in (:run, :backend) ||
@@ -725,6 +750,53 @@ results = cluster_segment("/scratch/runs/merger_run_20261013_120000_ab12")
 """
 function cluster_segment(run_dir::AbstractString)::Dict{Symbol,Any}
     run_dir = _run_path(run_dir, pwd())
+    entered = Ref(false)
+    try
+        return _with_launch_claim(
+            run_dir;
+            entry = "cluster_segment",
+            wait_seconds = _CLAIM_WAIT_SECONDS[],
+        ) do
+            entered[] = true
+            _cluster_segment(run_dir)
+        end
+    catch e
+        (entered[] || !(e isa ArgumentError)) || _record_claim_refusal(run_dir, e)
+        rethrow()
+    end
+end
+
+"""
+    _record_claim_refusal(run_dir, refusal)
+
+Ledger row of a job that was refused the launch claim of `run_dir` (`ended`, status
+`refused`, the reason as its note). Nothing is recorded when the configuration of the
+run cannot be read; the refusal is raised by the caller either way.
+"""
+function _record_claim_refusal(run_dir::AbstractString, refusal::Exception)
+    try
+        run_config = joinpath(run_dir, "config.toml")
+        cfg_path = isfile(run_config) ? run_config : joinpath(run_dir, "cluster", "config.toml")
+        isfile(cfg_path) || return nothing
+        cfg = load_config(cfg_path)
+        _record_job(
+            run_dir,
+            _resolve_path(cfg.config_dir, cfg.simulation.runs_dir);
+            event = "ended",
+            job_id = get(ENV, "SLURM_JOB_ID", ""),
+            segment = string(_segment_count(joinpath(run_dir, "RUN_INFO.toml"))),
+            status = "refused",
+            host = gethostname(),
+            note = sprint(showerror, refusal),
+        )
+    catch e
+        e isa Union{ArgumentError,SystemError,Base.IOError,TOML.ParserError} || rethrow()
+    end
+    return nothing
+end
+
+"""[`cluster_segment`](@ref) under the launch claim of the run; `run_dir` is absolute."""
+function _cluster_segment(run_dir::AbstractString)::Dict{Symbol,Any}
     run_config = joinpath(run_dir, "config.toml")
     submit_config = joinpath(run_dir, "cluster", "config.toml")
     cfg_path = isfile(run_config) ? run_config : submit_config

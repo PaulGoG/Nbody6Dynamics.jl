@@ -384,6 +384,34 @@
         single_rows = ledger(joinpath(single.run_dir, "cluster", "jobs.csv"), "single")
         @test [r.event for r in single_rows] == ["started", "ended"]
         @test submissions(sb) == "1\n"
+        @test !isfile(Nbody6Dynamics._claim_path(single.run_dir))
+
+        # A job that finds the launch claim of its run held from another host is refused
+        # before it reads the run, and the ledger says why
+        claim_path = Nbody6Dynamics._claim_path(single.run_dir)
+        write(
+            claim_path,
+            "host = \"another-node\"\npid = 1\nstarted = \"1\"\n" *
+            "time = \"2026-12-06 09:00:00\"\nentry = \"cluster_segment\"\nslurm_job_id = \"4242\"\n",
+        )
+        wait_seconds = Nbody6Dynamics._CLAIM_WAIT_SECONDS[]
+        Nbody6Dynamics._CLAIM_WAIT_SECONDS[] = 0.0
+        try
+            withenv(on_path(sb), "SLURM_JOB_ID" => "91") do
+                @test_throws r"cluster_segment: the run single is claimed by process 1 on another-node \(Slurm job 4242\)" cluster_segment(
+                    single.run_dir,
+                )
+            end
+        finally
+            Nbody6Dynamics._CLAIM_WAIT_SECONDS[] = wait_seconds
+        end
+        single_rows = ledger(joinpath(single.run_dir, "cluster", "jobs.csv"), "single")
+        @test single_rows[end].event == "ended" && single_rows[end].job_id == "91"
+        @test single_rows[end].status == "refused"
+        @test occursin("another-node", single_rows[end].note)
+        @test length(run_info(single.run_dir)["segments"]) == 1
+        @test submissions(sb) == "1\n"
+        rm(claim_path)
     end
 
     @testset "Restart job" begin

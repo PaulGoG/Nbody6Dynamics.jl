@@ -647,11 +647,15 @@ and the point is started afresh.
 function continue_sweep_point(point_dir::AbstractString)
     run_dir = joinpath(point_dir, _SWEEP_RUN_ID)
     info_path = joinpath(run_dir, "RUN_INFO.toml")
-    if isfile(info_path) && _segment_count(info_path) > 0
-        resume_pipeline(run_dir; base_dir = point_dir)
-    else
-        isfile(info_path) && _backup_existing(info_path)
-        run_sweep_point(point_dir)
+    # the state of the run is read under its launch claim: a worker of a second driver
+    # that enters the same point is refused, also before any segment record exists
+    _with_launch_claim(run_dir; entry = "continue_sweep_point") do
+        if isfile(info_path) && _segment_count(info_path) > 0
+            resume_pipeline(run_dir; base_dir = point_dir)
+        else
+            isfile(info_path) && _backup_existing(info_path)
+            run_sweep_point(point_dir)
+        end
     end
     return nothing
 end
@@ -848,6 +852,7 @@ forever (observed 2026-11-04: workers stopped cleanly, the driver spinning at
 function _stop_workers_at_exit()
     _terminate_workers() || return nothing
     _stop_engines_at_exit()
+    _release_claims_at_exit()
     ccall(:_exit, Cvoid, (Cint,), _driver_exit_status())
     return nothing
 end

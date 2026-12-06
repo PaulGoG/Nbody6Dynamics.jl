@@ -977,6 +977,18 @@ submit_restart("runs/merger_demo_20261104_120000_ab12")
 """
 function confirm_segment_ended(run_dir::AbstractString)::String
     run_dir = abspath(run_dir)
+    # the statement covers the launch claim as well: one left by a process that was
+    # killed, on a host that cannot be checked from here, would refuse every later call
+    cleared = _clear_launch_claim(run_dir)
+    isempty(cleared) ||
+        @info "Launch claim of $(basename(run_dir)) removed on the caller's statement: $cleared"
+    return _with_launch_claim(run_dir; entry = "confirm_segment_ended") do
+        _confirm_segment_ended(run_dir)
+    end
+end
+
+"""[`confirm_segment_ended`](@ref) under the launch claim of the run."""
+function _confirm_segment_ended(run_dir::AbstractString)::String
     out_dir = joinpath(run_dir, "output")
     info_path = joinpath(run_dir, "RUN_INFO.toml")
     isfile(info_path) || throw(
@@ -1167,6 +1179,16 @@ ahead or finds the run complete: a call that is refused writes nothing.
 cannot be resumed, with the reason.
 """
 function resume_run(
+    run_dir::AbstractString;
+    base_dir::Union{Nothing,AbstractString} = nothing,
+)::String
+    return _with_launch_claim(run_dir; entry = "resume_run") do
+        _resume_run(run_dir; base_dir = base_dir)
+    end
+end
+
+"""[`resume_run`](@ref) under the launch claim of the run."""
+function _resume_run(
     run_dir::AbstractString;
     base_dir::Union{Nothing,AbstractString} = nothing,
 )::String

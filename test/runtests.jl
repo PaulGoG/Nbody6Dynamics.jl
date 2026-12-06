@@ -89,6 +89,7 @@ end
     include("test_validation.jl")
     include("test_run.jl")
     include("test_resume.jl")
+    include("test_claim.jl")
     include("test_cost.jl")
     include("test_cluster.jl")
     include("test_scripts.jl")

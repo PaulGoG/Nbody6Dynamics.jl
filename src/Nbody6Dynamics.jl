@@ -95,6 +95,7 @@ include("pipeline/telemetry.jl")
 # ---------------------------------------------------------------------------
 # Simulation execution
 # ---------------------------------------------------------------------------
+include("pipeline/claim.jl")
 include("pipeline/run.jl")
 include("pipeline/resume.jl")
 include("pipeline/cost.jl")
@@ -1358,6 +1359,16 @@ function resume_pipeline(
     run_dir::AbstractString;
     base_dir::Union{Nothing,AbstractString} = nothing,
 )::Dict{Symbol,Any}
+    return _with_launch_claim(run_dir; entry = "resume_pipeline") do
+        _resume_pipeline(run_dir; base_dir = base_dir)
+    end
+end
+
+"""[`resume_pipeline`](@ref) under the launch claim of the run."""
+function _resume_pipeline(
+    run_dir::AbstractString;
+    base_dir::Union{Nothing,AbstractString} = nothing,
+)::Dict{Symbol,Any}
     run_dir = abspath(run_dir)
     cfg = load_config(joinpath(run_dir, "config.toml"))
     base = base_dir === nothing ? cfg.config_dir : String(base_dir)
@@ -1407,6 +1418,20 @@ restart_pipeline("runs/merger_demo_20261104_120000_ab12"; tcrit_extra = 50.0)
 ```
 """
 function restart_pipeline(
+    run_dir::AbstractString;
+    tcrit_extra::Real,
+    dump::Union{Nothing,AbstractString} = nothing,
+    kz::Union{Nothing,AbstractDict{<:Integer,<:Integer}} = nothing,
+    engine::Symbol = :run,
+    base_dir::Union{Nothing,AbstractString} = nothing,
+)::Dict{Symbol,Any}
+    return _with_launch_claim(run_dir; entry = "restart_pipeline") do
+        _restart_pipeline(run_dir; tcrit_extra, dump, kz, engine, base_dir)
+    end
+end
+
+"""[`restart_pipeline`](@ref) under the launch claim of the run."""
+function _restart_pipeline(
     run_dir::AbstractString;
     tcrit_extra::Real,
     dump::Union{Nothing,AbstractString} = nothing,
@@ -1491,6 +1516,8 @@ end
 
 function __init__()
     Base.Experimental.register_error_hint(_plotting_error_hint, MethodError)
+    # Hooks run in the reverse order: the launch claims go last, behind the engine records.
+    atexit(_release_claims_at_exit)
     atexit(_stop_engines_at_exit)
     # A sweep driver hands a termination signal on to its workers.
     atexit(_stop_workers_at_exit)
