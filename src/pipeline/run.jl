@@ -1291,12 +1291,14 @@ function _execute_simulation(
                 stalled = stalled,
             )
         stop_dump = _stop_dump(stdout_path; offset = stdout_offset)
+        t_adjust = _last_adjust_time(stdout_path; offset = stdout_offset)
         t_end = if status in ("stopped", "stalled") && !isempty(stop_dump)
             last(_dump_markers(stdout_path; offset = stdout_offset)).time_nb
         else
-            t_adjust = _last_adjust_time(stdout_path; offset = stdout_offset)
             isnan(t_adjust) ? t_start_nb : t_adjust
         end
+        # END RUN of a restart for a span that ends before the run's end time
+        status = _span_status(status, run_dir, Int(opening["index"]), t_adjust; out_dir = out_dir)
         if killed_after_completion
             @warn "The engine printed END RUN but had not exited $(sim.exit_grace) s later; " *
                   "terminated and recorded as completed (exit status $(_exit_status(process)))"
@@ -1374,7 +1376,11 @@ function _execute_simulation(
             )
         end
 
-        if completed
+        if status == "span_end"
+            @info "Simulation at the end of the restart's span, t = $(t_end) N-body units, " *
+                  "before the run's end time; the run can be resumed. Run: $run_id  " *
+                  "($(_format_elapsed(elapsed)))"
+        elseif completed
             @info "Simulation complete. Run: $run_id  ($(_format_elapsed(elapsed)))"
         elseif status == "stopped"
             if isempty(stop_dump)
@@ -2081,10 +2087,12 @@ end
 Status of a finished segment from the stdout it wrote (from byte `offset`
 on), its exit status ([`_exit_status`](@ref)), whether the start-up
 watchdog fired and whether the stall watchdog stopped it. A segment record
-carries one of eight values:
+carries one of nine values:
 
   - `running`: the engine has been launched and has not exited;
-  - `completed`: `END RUN` printed;
+  - `completed`: `END RUN` printed, at the run's end time;
+  - `span_end`: `END RUN` printed by a restart for a span that ends before the
+    run's end time; the run can be resumed ([`_span_status`](@ref));
   - `halted`: the engine's energy check stopped the run;
   - `stopped`: the engine ended at a stop request and can be resumed;
   - `watchdog`: terminated by the start-up watchdog;
@@ -2092,9 +2100,9 @@ carries one of eight values:
   - `killed`: ended by a signal, or its end was not witnessed;
   - `failed`: exited by itself without any of the above (runtime error).
 
-This function returns one of the last seven; the first matching of
-`watchdog`, `completed`, `stalled`, `halted`, `stopped`, `killed`, `failed`
-wins.
+This function returns one of `watchdog`, `completed`, `stalled`, `halted`,
+`stopped`, `killed`, `failed`, the first that matches; whoever records the
+status passes a `completed` through [`_span_status`](@ref).
 """
 function _segment_status(
     stdout_path::AbstractString;
@@ -2364,12 +2372,13 @@ function _stop_engines_at_exit()
                 _segment_status(e.stdout_path; offset = e.stdout_offset, exit_status = codes[e.pid])
             stop_dump = _stop_dump(e.stdout_path; offset = e.stdout_offset)
             markers = _dump_markers(e.stdout_path; offset = e.stdout_offset)
+            t_adjust = _last_adjust_time(e.stdout_path; offset = e.stdout_offset)
             t_end = if status == "stopped" && !isempty(stop_dump)
                 last(markers).time_nb
             else
-                t_adjust = _last_adjust_time(e.stdout_path; offset = e.stdout_offset)
                 isnan(t_adjust) ? nothing : t_adjust
             end
+            status = _span_status(status, e.run_dir, e.segment, t_adjust; out_dir = e.out_dir)
             _close_segment(
                 e.run_dir,
                 e.segment;

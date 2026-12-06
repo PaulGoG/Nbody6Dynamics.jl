@@ -664,8 +664,8 @@ State of a sweep point's run at a re-entry, read from the run's own record
 for a completed run whose pipeline finished; `("final", status)` for a
 `halted`, `watchdog` or `stalled` run, which a resume refuses (an explicit
 restart continues it); `("continue", status)` otherwise: no record,
-`stopped`, `killed`, `failed`, a record left `running`, or a completed run
-that was not post-processed.
+`stopped`, `span_end`, `killed`, `failed`, a record left `running`, or a
+completed run that was not post-processed.
 """
 function _sweep_resume_state(run_dir::AbstractString)::Tuple{String,String}
     status = _run_status(run_dir)

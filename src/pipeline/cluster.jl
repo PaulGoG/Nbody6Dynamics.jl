@@ -470,7 +470,9 @@ chain, which continues with [`cluster_segment`](@ref) as for a run from
 
 The end of the restart is `t_end` [NB], `t_end_myr` [Myr] (converted with the run's time
 unit from `global.30`), or `tcrit_extra` [NB] after the dump; with none of them, the
-run's end time (its input's `TCRIT`, or a later end given to an earlier restart). The
+run's end time (its input's `TCRIT`, or a later end given to an earlier restart). An end
+before the run's end time does not shorten the run: the restart segment ends there at
+status `span_end`, and the chain continues to the run's end time with resumes. The
 dump is `dump` (a file name in `output/`) or the one a resume would take (the newest
 complete restart dump before any halt). Both are resolved and checked here: the dump must be
 complete and outside a chain subsystem (`NSUB = 0`), the span positive, the option
@@ -620,8 +622,11 @@ function submit_restart(
     end
     # The engine of a record left open has ended on this host: the record is closed here,
     # where that can be seen, and not left to the job, for which it is a record of another host
-    left_open &&
-        _close_open_segment(run_dir, segments[end], _segment_end(stdout_path, segments[end]))
+    left_open && _close_open_segment(
+        run_dir,
+        segments[end],
+        _segment_end(stdout_path, segments[end], run_dir),
+    )
     # The request of an earlier restart, consumed or refused, is kept as cluster/restart#k.toml.
     _backup_existing(joinpath(run_dir, _RESTART_REQUEST))
     _atomic_write_toml(joinpath(run_dir, _RESTART_REQUEST), request)

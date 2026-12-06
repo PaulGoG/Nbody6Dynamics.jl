@@ -1396,7 +1396,9 @@ the pipeline (post-processing, products, figures and the completion stamp) when 
 has reached its end time; otherwise return an empty result and leave the remaining
 segments to [`resume_pipeline`](@ref). The end `t_start + tcrit_extra` of the restart
 becomes the run's end time when it is later than the input's `TCRIT`, so the resumes of a
-stopped restart continue to it. The entry of the restart job ([`submit_restart`](@ref),
+stopped restart continue to it. A restart whose span ends before the run's end time
+leaves the run at status `span_end`, without the remaining phases: it does not shorten
+the run, and a resume continues to the end time. The entry of the restart job ([`submit_restart`](@ref),
 [`cluster_segment`](@ref)).
 
 # Example

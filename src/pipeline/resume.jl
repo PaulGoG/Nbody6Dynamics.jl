@@ -362,8 +362,8 @@ segment writes again. Moved to `discarded/segment_<segment>/` in `out_dir`:
   - the time-stamped files ([`_timestamped_time`](@ref)) with a time beyond
     the dump time, whole, except the dump itself.
 
-A segment with `last_status` `"stopped"` or `"completed"` restarted from the
-dump it wrote as it ended is left as it is ([`_ended_on_dump`](@ref)): the lines
+A segment with `last_status` `"stopped"`, `"completed"` or `"span_end"` restarted from
+the dump it wrote as it ended is left as it is ([`_ended_on_dump`](@ref)): the lines
 that close it stay. A checkpoint before the end of a segment that stopped or ended
 without a dump of its own (`KZ(1) = 0`) leaves an interval the restart repeats. Nothing is deleted:
 tails are written before a file is truncated, and an earlier file of the
@@ -394,7 +394,8 @@ function _discard_after(
         "t_to" => isnan(t_to) ? t_d : t_to,
         "clean" => false,
     )
-    if last_status in ("stopped", "completed") && _ended_on_dump(stdout_path, marker, last_status)
+    if last_status in ("stopped", "completed", "span_end") &&
+       _ended_on_dump(stdout_path, marker, last_status)
         result["clean"] = true
         return result
     end
@@ -471,7 +472,7 @@ restart from it repeats nothing. It must be the last dump the stdout capture
 reports. For `last_status` `"stopped"`, a `COMMON SAVED AT` line follows it: the
 engine prints that line only after the dump that terminates the run, at a stop
 request and at its run-time limit alike, and prints neither with `KZ(1) = 0`
-(`intgrt.F`). For `"completed"`, the dump follows the last `END RUN` line
+(`intgrt.F`). For `"completed"` and `"span_end"`, the dump follows the last `END RUN` line
 ([`_END_RUN`](@ref); the END RUN dump with `KZ(1) > 0`), or it precedes that line at
 the `TTOT` the line reports, to the 10⁻⁸ time units of its `F16.8` field (the
 checkpoint of the final adjustment with `KZ(1) = 0`, `adjust.F`). An `END RUN` line
@@ -543,6 +544,77 @@ function _run_end_time(info::AbstractDict, original_inp::AbstractString)::Float6
         (t0 isa Real && dt isa Real && dt > 0) && (t_end = max(t_end, Float64(t0) + Float64(dt)))
     end
     return t_end
+end
+
+"""
+    _span_status(status, segment, t_end, t_run_end) -> String
+
+The status to record for a segment that the stdout capture shows as `status`:
+`"span_end"` instead of `"completed"` when the segment record `segment` is a restart
+whose span `t_start + tcrit_extra` ends before the run's end time `t_run_end`
+([`_run_end_time`](@ref)) and the engine did not reach that time either. `t_end` is
+the time of the segment's last adjustment (`NaN` or `nothing` when the capture shows
+none): the engine tests its end time at an adjustment, so a span that ends between
+two of them runs to the later one, which may be the run's end. Every other status is
+returned as it is, and so is `"completed"` for a first segment, for a record without
+the two entries and for an end time that is not finite. Times compare to 10⁻⁹ of
+the end time.
+
+An engine that ends for another reason than its end time (`N ≤ NCRIT`) prints `END RUN`
+too. In a restart for a shorter span that is recorded as `"span_end"`, and the resume
+that follows ends at once and is recorded as `"completed"`.
+"""
+function _span_status(
+    status::AbstractString,
+    segment::AbstractDict,
+    t_end::Union{Nothing,Real},
+    t_run_end::Real,
+)::String
+    (status == "completed" && get(segment, "kind", "") == "restart") || return String(status)
+    t0 = get(segment, "t_start", nothing)
+    Δt = get(segment, "tcrit_extra", nothing)
+    (t0 isa Real && Δt isa Real && isfinite(t_run_end)) || return "completed"
+    reached = Float64(t_run_end) - 1.0e-9 * max(1.0, abs(Float64(t_run_end)))
+    Float64(t0) + Float64(Δt) < reached || return "completed"
+    (t_end isa Real && isfinite(t_end) && t_end ≥ reached) && return "completed"
+    return "span_end"
+end
+
+"""
+    _span_status(status, run_dir, index, t_end; out_dir = joinpath(run_dir, "output"))
+        -> String
+
+[`_span_status`](@ref) for segment `index` of `run_dir`, with the record and the run's
+end time read from `RUN_INFO.toml` and the original input in `out_dir`. `status` is
+returned as it is when either cannot be read: a run whose input the package does not
+read cannot be restarted by it. Uses only TOML parsing and file reads, since it also
+runs from a process-exit hook.
+"""
+function _span_status(
+    status::AbstractString,
+    run_dir::AbstractString,
+    index::Integer,
+    t_end::Union{Nothing,Real};
+    out_dir::AbstractString = joinpath(run_dir, "output"),
+)::String
+    status == "completed" || return String(status)
+    info_path = joinpath(run_dir, "RUN_INFO.toml")
+    isfile(info_path) || return "completed"
+    return try
+        info = TOML.parsefile(info_path)
+        segments = get(info, "segments", Any[])
+        k = findfirst(s -> s isa AbstractDict && get(s, "index", nothing) == index, segments)
+        input_file = get(get(info, "run", Dict{String,Any}()), "input_file", "")
+        original = joinpath(out_dir, input_file isa AbstractString ? input_file : "")
+        if k === nothing || !isfile(original)
+            "completed"
+        else
+            _span_status(status, segments[k], t_end, _run_end_time(info, original))
+        end
+    catch e
+        e isa Union{TOML.ParserError,ArgumentError,SystemError,Base.IOError} || rethrow()
+        "completed"
+    end
 end
 
 """
@@ -716,17 +788,20 @@ function _after_last_end_run(
 end
 
 """
-    _segment_end(stdout_path, segment) -> NamedTuple
+    _segment_end(stdout_path, segment, run_dir) -> NamedTuple
 
-What the stdout capture shows of the end of the segment record `segment`, as a
-driver that witnessed it records it: the `status` [`_segment_status`](@ref) reads
-from the segment's part of the capture, its stop dump (`stop_dump`, empty without
-one) and its end time `t_end` (of that dump for a stop, else of the last `ADJUST:`
-line; `NaN` when the capture shows neither). Nothing is written.
+What the stdout capture shows of the end of the segment record `segment` of
+`run_dir`, as a driver that witnessed it records it: the `status`
+[`_segment_status`](@ref) reads from the segment's part of the capture
+(`"span_end"` for a restart that reached the end of a span short of the run's end
+time, [`_span_status`](@ref)), its stop dump (`stop_dump`, empty without one) and
+its end time `t_end` (of that dump for a stop, else of the last `ADJUST:` line;
+`NaN` when the capture shows neither). Nothing is written.
 """
 function _segment_end(
     stdout_path::AbstractString,
     segment::AbstractDict,
+    run_dir::AbstractString,
 )::@NamedTuple{status::String, t_end::Float64, stop_dump::String}
     offset = Int(get(segment, "stdout_offset", 0))
     status = _segment_status(stdout_path; offset = offset)
@@ -736,6 +811,16 @@ function _segment_end(
     else
         _last_adjust_time(stdout_path; offset = offset)
     end
+    index = get(segment, "index", nothing)
+    index isa Integer && (
+        status = _span_status(
+            status,
+            run_dir,
+            index,
+            t_end;
+            out_dir = dirname(abspath(stdout_path)),
+        )
+    )
     return (status = status, t_end = t_end, stop_dump = stop_dump)
 end
 
@@ -788,7 +873,7 @@ function _settle_last_segment(
     status = _last_status(segment, stdout_path)
     status == "running" || return status
     _refuse_running_segment(run_dir, out_dir, segment; caller = caller)
-    return _close_open_segment(run_dir, segment, _segment_end(stdout_path, segment))
+    return _close_open_segment(run_dir, segment, _segment_end(stdout_path, segment, run_dir))
 end
 
 """
@@ -921,7 +1006,7 @@ function confirm_segment_ended(run_dir::AbstractString)::String
     return _close_open_segment(
         run_dir,
         last,
-        _segment_end(stdout_path, last);
+        _segment_end(stdout_path, last, run_dir);
         end_confirmed = statement,
     )
 end
@@ -1048,8 +1133,9 @@ Continue an interrupted run to its end time: `TCRIT` of its original input,
 or the later end a restart segment was given ([`restart_simulation`](@ref),
 [`restart_pipeline`](@ref)), so an extension persists through the resumes of
 its chain. The call is idempotent: a completed run is left as it is, and a run that was
-stopped at its wall budget, killed, or ended by an engine error gets one
-more segment, started from the last complete restart dump.
+stopped at its wall budget, killed, ended by an engine error, or left by a restart at
+the end of a span short of the run's end time (`span_end`) gets one more segment,
+started from the last complete restart dump.
 
 The dump is the last one the engine reported in its stdout whose file is
 complete, at the exact time of that report. If the last segment wrote
@@ -1105,7 +1191,7 @@ function resume_run(
     open_end = nothing
     if status == "running"
         _refuse_running_segment(run_dir, out_dir, last; caller = "resume")
-        open_end = _segment_end(stdout_path, last)
+        open_end = _segment_end(stdout_path, last, run_dir)
         status = open_end.status
     end
 
