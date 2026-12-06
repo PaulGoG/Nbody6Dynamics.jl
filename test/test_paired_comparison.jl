@@ -93,6 +93,11 @@ using StableRNGs: StableRNG
             @test r.p_equivalence == 1.0 && r.p_difference == 0.0
             @test nd.paired_shift(fill(c, n); margin = 2 * abs(c)).p_equivalence == 0.0
         end
+        # zeros of either sign are equal samples with the mean +0.0, in any order
+        for zeros_of in ([-0.0, 0.0], [0.0, -0.0], [-0.0, -0.0])
+            r = nd.paired_shift(zeros_of; margin = 0.1)
+            @test r.mean === 0.0 && r.ci_low === 0.0 && r.se == 0 && r.p_difference == 1.0
+        end
         # scatter at the level of rounding is scatter: the test decides
         r = nd.paired_shift([0.87, nextfloat(0.87)]; margin = 0.5)
         @test r.se > 0 && r.p_equivalence > 0.5
