@@ -4,7 +4,7 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
-## [0.12.1] — unreleased
+## [0.12.1] — 2026-12-06
 
 ### Fixed
 
