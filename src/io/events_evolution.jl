@@ -173,7 +173,7 @@ Fields, with the kinds that carry them (absent: `NaN`, `0`, `KSTAR_ABSENT`):
 | `one_minus_e_after` | — | capture kinds: 1 − e = r_p/a after the passage (< 0: still unbound) |
 | `overflow` | — | a field was printed as asterisks (read as absent) |
 
-Corrections and hazards. The K*S field of `:gw_decay_step`, `:gw_ksint` and
+Corrections and hazards. The `K*S` field of `:gw_decay_step`, `:gw_ksint` and
 `:gw_tides` holds the temporary KSTAR(ICM) = −25 that selects the Peters
 branch; `kstar_cm` is absent for these kinds. `mdot.F` prints the names and
 types of `:gr_brake` in the reverse order of the masses; they are stored in
@@ -192,7 +192,7 @@ perturbers after it); a passage that changes the orbital energy by less than
 R/SEMI, EB and R are those of the two merging bodies since fork tag
 `v2026.07.28`; before it they use IPAIR = KVEC(I1) after `KSTERM` and probably
 refer to a terminated pair: stored as printed, not reliable. `v_esc_kms` is
-√(2M/R + 4)·V* of the pair, not an escape speed of the cluster. A run on a tag
+`√(2M/R + 4)·V*` of the pair, not an escape speed of the cluster. A run on a tag
 before `v2026.07.28` has no `:gw_remnant` event: the engine then left the
 remnant with the summed mass and gave both bodies the spin of an aligned-spin
 fit.
