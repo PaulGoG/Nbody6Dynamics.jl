@@ -1100,7 +1100,7 @@ GR TIDES) of the pair at or before the merger.
 | `channel` | `channel` of the [`CoalescenceRecord`](@ref) of coal.24; `:collision` for a record of coll.13, where the engine writes the mergers of KS pairs and chains under stellar evolution, the mergers by gravitational radiation among them | — |
 | `a_trigger_au`, `e_trigger` | orbit of the trigger state | au, — |
 | `q_peri_trigger_rs` | its pericentre a(1 − e) over 2GM/c² of the total mass | — |
-| `trigger_kind` | `:q25rs` (pericentre within 25 Schwarzschild radii, or below SEPMRG), `:tgr_lt_torb` (TGR < T_orb), `:chain` (chain coalescence), `:unknown` | — |
+| `trigger_kind` | the engine's coalescence test met by the trigger state: `:q25rs` (pericentre within 25 Schwarzschild radii, or below SEPMRG), `:tgr_lt_torb` (TGR < T_orb); `:inspiral` when the state meets neither but its Peters time ends before the merger record, within 10⁻⁵ of the time (the six printed digits of a decay record): the engine tests behind the last decay it applied, so the decay ran into the test between the two records; else `:chain` (chain coalescence) or `:unknown` | — |
 | `v_kick_kms` | recoil speed of the matching `GW recoil:` line | km s⁻¹ |
 | `spin1`, `spin2` | dimensionless spins of `name1` and `name2` before the merger, from the `GW remnant:` line (engine fork ≥ `v2026.07.28`), matched by name. Without that line they are the two spins of the `GW recoil:` line as printed, which on the older tags are the remnant spin of an aligned-spin fit, written twice | — |
 | `v_esc_kms` | VESC of the `GW recoil:` line, √(2M/R + 4)·V* of the pair itself: no escape speed of the cluster (on tags before `v2026.07.28` printed with a KS index that may be stale) | km s⁻¹ |
@@ -1155,22 +1155,30 @@ Base.@kwdef struct GWMergerRow
     t_remnant_escape_myr::Float64 = NaN
 end
 
-"""Trigger class of a merger from the last GW decay record of the pair (`nothing` without one)."""
+"""
+Trigger class of a merger from the last GW decay record of the pair (`nothing` without one).
+`inspiral_done` says that the Peters time of that record ends before the merger record.
+"""
 function _gwcat_trigger_kind(
     ev::Union{Nothing,GWEvent},
     a_au::Float64,
     e::Float64,
     rs_au::Float64,
     channel::Symbol,
+    inspiral_done::Bool,
 )::Symbol
     if ev !== nothing
         ev.qperi_nb < ev.sep_merge_nb && return :q25rs
         a_au * (1 - e) ≤ _GWCAT_TRIGGER_RS * rs_au && return :q25rs
         ev.t_gr_nb < ev.t_orb_nb && return :tgr_lt_torb
+        inspiral_done && return :inspiral
     end
     channel === :chain && return :chain
     return :unknown
 end
+
+"""Relative resolution of the time of a decay record (six printed digits), as a bound."""
+const _GWCAT_RECORD_TIME_RESOLUTION = 1.0e-5
 
 """Time, names, types, masses and channel of one merger record of coal.24 or coll.13."""
 const _GWCatMerger = @NamedTuple{
@@ -1316,6 +1324,7 @@ function gw_merger_catalogue(
         end
         a_trig = e_trig = q_rs = e_hi = NaN
         rs = NaN
+        inspiral_done = false
         if trigger !== nothing
             a_trig = trigger.semi_nb * au_per_nb
             e_trig = trigger.ecc
@@ -1327,6 +1336,12 @@ function gw_merger_catalogue(
             q_rs = a_trig * (1 - e_trig) / rs
             if _gwcat_valid_orbit(mt1, mt2, a_trig, e_trig)
                 e_hi = _gwcat_time_to_frequency(mt1, mt2, a_trig, e_trig, _GWCAT_FREF_HZ[2], :f22).e
+                # The engine tests for the coalescence behind the last decay it applied, so the last
+                # record can lie above the test: the decay ran into it when the Peters time of the
+                # record ends before the merger record, within the resolution of the record's time
+                t_gw_myr = gw_inspiral_time(mt1, mt2, a_trig, e_trig) / _GWCAT_YR_PER_MYR
+                gap_myr = max(t - trigger.time_nb, 0.0) * tstar
+                inspiral_done = t_gw_myr ≤ gap_myr + _GWCAT_RECORD_TIME_RESOLUTION * abs(t) * tstar
             end
         end
 
@@ -1391,7 +1406,14 @@ function gw_merger_catalogue(
                 a_trigger_au = a_trig,
                 e_trigger = e_trig,
                 q_peri_trigger_rs = q_rs,
-                trigger_kind = _gwcat_trigger_kind(trigger, a_trig, e_trig, rs, c.channel),
+                trigger_kind = _gwcat_trigger_kind(
+                    trigger,
+                    a_trig,
+                    e_trig,
+                    rs,
+                    c.channel,
+                    inspiral_done,
+                ),
                 v_kick_kms = v_kick,
                 spin1 = spin1,
                 spin2 = spin2,

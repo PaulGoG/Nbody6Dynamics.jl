@@ -566,6 +566,46 @@ using StableRNGs: StableRNG
         # the event lines of the pair are found as for a coal.24 record
         @test both[1].v_kick_kms == 100.0 && both[1].trigger_kind === :q25rs
         @test both[1].span_primordial
+        # The engine tests for the coalescence behind the last decay it applied: a record just above
+        # the test whose Peters time ends before the merger record is an inspiral that ran into it;
+        # a wide pair that merges a time unit behind its last record is not
+        near(semi, ecc) = GWEvent(;
+            line = 7,
+            interval = 1,
+            time_nb = 300.0,
+            kind = :gw_ksint,
+            res = 1,
+            name1 = 51,
+            name2 = 52,
+            kstar1 = 14,
+            kstar2 = 14,
+            m1_msun = 30.0,
+            m2_msun = 20.0,
+            ecc = ecc,
+            semi_nb = semi,
+            gamma = 0.0,
+            t_orb_nb = 1e-14,
+            t_gr_nb = 1e-11,
+        )
+        merged_at(t) = only(
+            nd.gw_merger_catalogue(
+                evlog,
+                CoalescenceRecord[],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                collisions = [collision(t, 51, 52)],
+            ),
+        )
+        push!(evlog.gw, near(1.3e-10, 0.0))
+        ran_in = merged_at(300.0)
+        @test 25 < ran_in.q_peri_trigger_rs < 28 && ran_in.trigger_kind === :inspiral
+        pop!(evlog.gw)
+        push!(evlog.gw, near(1e-7, 0.5))
+        @test merged_at(301.0).trigger_kind === :unknown
+        pop!(evlog.gw)
+
         # a run whose mergers all went through CMBODY has no row without the collision records
         @test isempty(
             nd.gw_merger_catalogue(

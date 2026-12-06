@@ -74,6 +74,10 @@ entries say so.
   `coll.13`. `gw_merger_catalogue` now takes the collision records as well (`collisions`, which the pipeline
   passes) and lists those of two compact bodies with the channel `:collision`; generations count over both
   files. In a run of 6 000 stars with one merger of two black holes the catalogue had no row and has one now.
+- `trigger_kind` of the merger catalogue was `:unknown` for an inspiral that ran into the engine's coalescence
+  test: the engine tests behind the last decay it applied, so the last decay record can lie above the test (25.2
+  Schwarzschild radii for a circular pair of 30 + 20 M☉ against the test's 25). Such a merger is now `:inspiral`,
+  when the Peters time of its last decay record ends before the merger record.
 - A restart for a span that ends before the run's end time no longer ends the run. The engine prints `END RUN`
   at the end of the span it was given, and that line was the whole test: `restart_pipeline` post-processed and
   stamped the run, `resume_run` found nothing to resume, a re-entered sweep counted the point as done and a job
