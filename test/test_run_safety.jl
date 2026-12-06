@@ -163,6 +163,7 @@
             "visualization.style.marker_max",
         )
         @test refused("[postprocess]\ngw_retention_draws = 0\n", "postprocess.gw_retention_draws")
+        @test refused("[postprocess]\ngw_retention_seed = -1\n", "postprocess.gw_retention_seed")
         @test refused(
             "[postprocess]\ngw_retention_metallicity = -0.001\n",
             "postprocess.gw_retention_metallicity",
@@ -250,6 +251,37 @@
             input("&INBSE kicktype=-1 /"),
             "main",
         )
+        # of two entries the engine's reader keeps the last
+        @test_throws r"kicktype = 1 in in\.inp" check_input(
+            input("&INBSE kicktype=-2,kicktype=1 /"),
+            "v2026.07.27",
+        )
+        @test check_input(input("&INBSE kicktype=1, kicktype = -2 /"), "v2026.07.27") === nothing
+        # The reference says what a new clone checks out; an engine tree that is there is
+        # built as it stands, so its recoil routine is looked at: one without the record
+        # line of the corrected routine is refused under any reference
+        old_tree, new_tree, bare = mktempdir(), mktempdir(), mktempdir()
+        for (tree, text) in (
+            (old_tree, "      WRITE (6,310)\n  310 FORMAT (' GW recoil:')\n"),
+            (new_tree, "  310 FORMAT (' GW recoil:')\n  320 FORMAT (' GW remnant:')\n"),
+        )
+            mkpath(joinpath(tree, "src", "Main"))
+            write(joinpath(tree, "src", "Main", "kickGW.f"), text)
+        end
+        recoil_on = input("&INBSE kicktype=1 /")
+        @test_throws r"the engine tree .* is older: its recoil routine .* prints no `GW remnant:` line" check_input(
+            recoil_on,
+            "v2026.07.28";
+            src_dir = old_tree,
+        )
+        @test_throws r"is older" check("v2026.07.28", "nr_fits"; src_dir = old_tree)
+        @test check_input(recoil_on, "v2026.07.28"; src_dir = new_tree) === nothing
+        @test check("v2026.07.28", "nr_fits"; src_dir = new_tree) === nothing
+        # no source file (a binary alone), and no recoil: nothing to look at
+        @test check_input(recoil_on, "v2026.07.28"; src_dir = bare) === nothing
+        @test check_input(input("&INBSE kicktype=-2 /"), "v2026.07.28"; src_dir = old_tree) ===
+              nothing
+        @test check("v2026.07.28", "off"; src_dir = old_tree) === nothing
     end
 
     @testset "Engine amendments carried by the fork are not rewritten" begin

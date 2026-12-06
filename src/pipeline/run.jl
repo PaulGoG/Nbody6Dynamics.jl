@@ -975,8 +975,9 @@ function _execute_simulation(
     binary = _find_binary(src_dir, sim.binary_name, cfg.build)
     # A restart takes its sizes from the dump, which the same build wrote.
     is_restart || _check_engine_limits(input_path, _engine_limits(src_dir))
-    # A recoil needs the engine tag with the corrected routine, whoever wrote the input
-    is_restart || _check_recoil_input(input_path, cfg.install.ref)
+    # A recoil needs the engine tag with the corrected routine, whoever wrote the input and
+    # whichever segment this is (a restart input carries the &INBSE group of the original)
+    _check_recoil_input(input_path, cfg.install.ref; src_dir = src_dir)
     # Known at the first launch, not when the run is to be continued
     refusal = is_restart ? "" : _restart_refusal(input_path)
     isempty(refusal) ||
@@ -1676,33 +1677,77 @@ function _fork_tag_number(ref::AbstractString)::Union{Nothing,Int}
 end
 
 """
-    _check_recoil_engine(ref, gw_recoil)
+    _check_recoil_engine(ref, gw_recoil; src_dir = "")
 
 Refuse a gravitational-wave recoil (`merger.nbody6.gw_recoil` other than `"off"`) on
 an engine tag before [`_RECOIL_ENGINE_TAG`](@ref) with an `ArgumentError`: the recoil
 routine of those tags exchanged the spins of two unequal masses, reset a spin of zero
 to 0.5, drew three of its angles from a generator that a restart does not restore,
 and left the remnant with the summed mass. A reference that is no tag of the fork
-(`install.ref` a commit or a branch) cannot be placed and gives a warning.
+(`install.ref` a commit or a branch) cannot be placed and gives a warning. With the
+engine tree `src_dir` the routine that is there is looked at as well
+([`_check_recoil_source`](@ref)).
 """
-function _check_recoil_engine(ref::AbstractString, gw_recoil::AbstractString)
+function _check_recoil_engine(
+    ref::AbstractString,
+    gw_recoil::AbstractString;
+    src_dir::AbstractString = "",
+)
     gw_recoil == "off" && return nothing
-    return _check_recoil_tag(ref, "merger.nbody6.gw_recoil = \"$gw_recoil\"")
+    what = "merger.nbody6.gw_recoil = \"$gw_recoil\""
+    _check_recoil_tag(ref, what)
+    return _check_recoil_source(src_dir, what)
 end
 
 """
-    _check_recoil_input(inp_path, ref)
+    _check_recoil_input(inp_path, ref; src_dir = "")
 
 [`_check_recoil_engine`](@ref) for the engine input `inp_path` as it is launched: the
-`kicktype` of its `&INBSE` group ([`_input_entry`](@ref); −2, the engine's default,
-when the input does not set it). The check of every first launch, whoever wrote the
-input.
+`kicktype` of its `&INBSE` group, the last entry of the group as the engine's reader
+keeps it ([`_group_region`](@ref); −2, the engine's default, when the input does not set
+it). The check of every launch, whoever wrote the input.
 """
-function _check_recoil_input(inp_path::AbstractString, ref::AbstractString)
-    entry = _input_entry(read(inp_path, String), inp_path, "KICKTYPE")
-    kicktype = entry === nothing ? nothing : tryparse(Int, entry)
+function _check_recoil_input(
+    inp_path::AbstractString,
+    ref::AbstractString;
+    src_dir::AbstractString = "",
+)
+    region = _group_region(read(inp_path, String), "INBSE", 1)
+    region === nothing && return nothing
+    entries = collect(
+        eachmatch(r"\bkicktype[ \t\r\n]*=[ \t\r\n]*([+-]?[0-9]+)(?=[ \t\r\n,;/]|$)"i, region.body),
+    )
+    isempty(entries) && return nothing
+    kicktype = tryparse(Int, something(last(entries).captures[1]))
     (kicktype === nothing || kicktype == -2) && return nothing
-    return _check_recoil_tag(ref, "kicktype = $kicktype in $(basename(inp_path))")
+    what = "kicktype = $kicktype in $(basename(inp_path))"
+    _check_recoil_tag(ref, what)
+    return _check_recoil_source(src_dir, what)
+end
+
+"""
+    _check_recoil_source(src_dir, what)
+
+Refuse the recoil setting `what` (in words) when the engine tree `src_dir` is older than
+the tag with the corrected routine: its `src/Main/kickGW.f` prints no `GW remnant:`
+line. `install.ref` names what a new clone checks out; an existing tree at another commit
+is built as it stands, so the reference alone does not say which routine runs. Nothing is
+done without the source file (an engine given as a binary alone).
+"""
+function _check_recoil_source(src_dir::AbstractString, what::AbstractString)
+    isempty(src_dir) && return nothing
+    routine = joinpath(src_dir, "src", "Main", "kickGW.f")
+    isfile(routine) || return nothing
+    occursin("GW remnant:", read(routine, String)) && return nothing
+    throw(
+        ArgumentError(
+            "$what needs the engine fork at $(_RECOIL_ENGINE_TAG) or later, and the engine tree " *
+            "$src_dir is older: its recoil routine ($routine) prints no `GW remnant:` line. " *
+            "install.ref names what a new clone checks out; an existing tree is built as it " *
+            "stands. Check out $(_RECOIL_ENGINE_TAG) there and rebuild (install.reinstall = " *
+            "true does both), or run without a recoil (gw_recoil = \"off\", kicktype = -2)",
+        ),
+    )
 end
 
 """The refusal or the warning of [`_check_recoil_engine`](@ref) for the setting `what` (in words) on the engine reference `ref`."""

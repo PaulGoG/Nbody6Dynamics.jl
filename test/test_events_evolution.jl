@@ -71,6 +71,13 @@
 
     @testset "Kinds and classifier" begin
         @test length(E.EVOLUTION_EVENT_KINDS) == 25
+        # the groups of kinds are slices of that list: their ends
+        @test (first(E._EVO_GW_KINDS), last(E._EVO_GW_KINDS)) == (:gw_decay_step, :gw_flyby)
+        @test :gw_remnant in E._EVO_GW_KINDS
+        @test (first(E._EVO_ESCAPE_KINDS), last(E._EVO_ESCAPE_KINDS)) ==
+              (:binary_escape, :quad_escape)
+        @test first(E._EVO_MASS_LOSS_KINDS) === :ks_end_mass_loss
+        @test first(E._EVO_TIDAL_KINDS) === :circ_new
         @test allunique(E.EVOLUTION_EVENT_KINDS)
         @test kind_of(kstide) === :gw_decay_step
         # Lines of the other family, the escape summary and coal.f lines.
@@ -260,7 +267,7 @@
         @test g.v_fit_kms == g.v_m_kms && g.v_kick_kms == g.v_fit_kms
         @test isapprox(g.m_remnant_msun, (g.m1_msun + g.m2_msun) * (1 - 0.0447692708); rtol = 1e-7)
         @test isapprox(g.chi_remnant, 0.66387; atol = 5e-6)
-        @test isapprox(g.mass_radiated_msun, g.m1_msun + g.m2_msun - g.m_remnant_msun; rtol = 1e-5)
+        @test isapprox(g.mass_radiated_msun, g.m1_msun + g.m2_msun - g.m_remnant_msun; rtol = 3e-6)
         @test !g.overflow && !r.overflow
         @test isnan(g.v_esc_kms) && g.index1 == 0
     end
