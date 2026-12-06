@@ -497,7 +497,8 @@ using StableRNGs: StableRNG
         # not the record before the merger, not the massless ghost, the earlier of the two behind it
         @test located[2].t_remnant_escape_myr == 720.0 * tstar
         @test isnan(located[1].v_esc_cluster_kms) && isnan(located[1].t_potential_myr)
-        @test isnan(located[1].t_remnant_escape_myr)
+        # the escape line of a pair names its components: the pair (7, 3) of this log leaves at 250.5
+        @test located[1].t_remnant_escape_myr == 250.5 * tstar
         # a record at the time of the merger counts, under the second name as well; no provider, no speed
         same = only(
             nd.gw_merger_catalogue(
@@ -525,6 +526,48 @@ using StableRNGs: StableRNG
         )
         @test isnan(none.v_esc_cluster_kms) && isnan(none.t_potential_myr)
         pop!(evlog.gw)
+        # A remnant that leaves inside a pair is in esc.11 under the name of the centre of mass
+        # (NZERO + a component); the escape line of the pair names it
+        escaping(t, n1, n2) = BinaryEscapeEvent(;
+            line = 8,
+            interval = 1,
+            time_nb = t,
+            kind = :binary_escape,
+            name1 = n1,
+            name2 = n2,
+            kstar1 = 14,
+            kstar2 = 1,
+            m1_msun = 47.7,
+            m2_msun = 1.0,
+            semi_nb = 1e-4,
+            ecc = 0.3,
+            eb_nb = -1.0,
+            period_d = 1.0e3,
+        )
+        escape_of(records, escapers) = [
+            m.t_remnant_escape_myr for m in nd.gw_merger_catalogue(
+                evlog,
+                records,
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                escapers = escapers,
+            )
+        ]
+        push!(evlog.escape, escaping(760.0, 77, 22))
+        @test escape_of([coal(700.0, 21, 22)], [gone(770.0, 10021, 48.7)]) == [760.0 * tstar]
+        @test escape_of([coal(700.0, 21, 22)], [gone(750.0, 21, 47.7)]) == [750.0 * tstar]
+        pop!(evlog.escape)
+        # A remnant that merges again has not left before: the search ends at the next merger that
+        # names one of the two bodies, whichever name the later remnant carries
+        again = [coal(700.0, 21, 22), coal(900.0, 21, 30)]
+        times = escape_of(again, [gone(1000.0, 21, 70.0)])
+        @test isnan(times[1]) && times[2] == 1000.0 * tstar
+        times = escape_of(again, [gone(1000.0, 30, 70.0)])
+        @test isnan(times[1]) && times[2] == 1000.0 * tstar
+        times = escape_of([coal(700.0, 21, 22), coal(900.0, 40, 41)], [gone(1000.0, 21, 47.7)])
+        @test times[1] == 1000.0 * tstar && isnan(times[2])
 
         # Mergers of KS pairs under stellar evolution are records of coll.13: rows of the channel
         # :collision beside those of coal.24, compact pairs only, in time order, generations over both

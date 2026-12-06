@@ -219,6 +219,28 @@ function _collision_logs!(results::Dict{Symbol,Any}, sim_dir::AbstractString)
     )
 end
 
+"""
+    _catalogue_cluster_escape(snapshots, scaling) -> Union{Nothing,Function}
+
+[`snapshot_cluster_escape`](@ref) for the merger catalogue of the pipeline, or `nothing`
+with a warning when the length or the velocity unit of the stdout capture differs from
+that of the snapshots: the catalogue divides the positions of the recoil lines by the
+length unit and multiplies the escape speed by the velocity unit, and a capture without
+the two has them as 1 ([`extract_scaling`](@ref)).
+"""
+function _catalogue_cluster_escape(snapshots::AbstractVector{Snapshot}, scaling)
+    isempty(snapshots) && return nothing
+    h = first(snapshots).header
+    agrees(a, b) = isfinite(a) && isfinite(b) && isapprox(a, b; rtol = 1e-3)
+    if !(agrees(rbar(h), scaling.rbar) && agrees(vstar(h), scaling.vstar))
+        @warn "Units of the stdout capture (R* = $(scaling.rbar) pc, V* = $(scaling.vstar) km/s) differ " *
+              "from those of the snapshots (R* = $(rbar(h)) pc, V* = $(vstar(h)) km/s): the merger " *
+              "catalogue is written without the escape speed of the cluster"
+        return nothing
+    end
+    return snapshot_cluster_escape(snapshots)
+end
+
 # Records of an appended event file without restart duplicates; none for an absent file
 function _restart_dedup_file(
     parser,
@@ -746,7 +768,10 @@ function postprocess(
                     vstar_kms = scaling.vstar,
                     collisions = collisions,
                     escapers = get(results, :escapers, EscaperRecord[]),
-                    cluster_escape = snapshot_cluster_escape(get(results, :snapshots, Snapshot[])),
+                    cluster_escape = _catalogue_cluster_escape(
+                        get(results, :snapshots, Snapshot[]),
+                        scaling,
+                    ),
                 ),
             )
         end
@@ -1353,6 +1378,8 @@ function _finish_pipeline_phases(
                 rng = MersenneTwister(pp.gw_observer_seed),
             ),
         )
+        pp.gw_retention && @info "Retention table of the black-hole mergers: natal spins at Z = " *
+              "$(pp.gw_retention_metallicity), $(pp.gw_retention_draws) draws per row"
         pp.gw_retention && write_bh_merger_retention(
             joinpath(products_dir, "bh_merger_retention.csv"),
             bh_merger_retention(

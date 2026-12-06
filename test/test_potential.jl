@@ -131,6 +131,22 @@ end
     @test v ≈ sqrt(8.0) && t_used == 2.0
     @test all(isnan, provider(0.5, origin, (0, 0)))
     @test all(isnan, snapshot_cluster_escape(Snapshot[])(1.0, origin, (0, 0)))
+
+    # The pipeline gives the catalogue no provider when the units of the stdout capture are not
+    # those of the snapshots (a capture without them has a length and a velocity unit of 1)
+    nd = Nbody6Dynamics
+    snaps = [pair_at(1.0, 1.0)]
+    units(rbar, vstar) = nd.UnitScaling(rbar, 100.0, 0.5, vstar)
+    @test nd._catalogue_cluster_escape(snaps, units(1.0, 1.0))(1.5, origin, (0, 0))[1] ≈ 2.0
+    @test (@test_logs (:warn, r"Units of the stdout capture") nd._catalogue_cluster_escape(
+        snaps,
+        units(2.5, 1.0),
+    )) === nothing
+    @test (@test_logs (:warn, r"Units of the stdout capture") nd._catalogue_cluster_escape(
+        snaps,
+        units(1.0, 3.2),
+    )) === nothing
+    @test nd._catalogue_cluster_escape(Snapshot[], units(1.0, 1.0)) === nothing
 end
 
 @testset "Reduced systems" begin

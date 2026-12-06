@@ -1113,7 +1113,7 @@ GR TIDES) of the pair at or before the merger.
 | `kick_option`, `bh_spin_option` | `kicktype` and `bhspinfl` of the run, from that line (`KICK_OPTION_ABSENT` and −1 without it) | — |
 | `v_esc_cluster_kms` | escape speed from the cluster at the place of the merger: [`cluster_escape_speed`](@ref) at the position of the `GW recoil:` line, without the two bodies, in the snapshot the `cluster_escape` argument chose, times `vstar_kms`; `NaN` without that argument or without a recoil line | km s⁻¹ |
 | `t_potential_myr` | time of the snapshot that potential is from | Myr |
-| `t_remnant_escape_myr` | time of the first escaper record at or after the merger that carries `name1` or `name2` with a mass above zero; `NaN` when there is none (the remnant stayed to the end of the record, or the run keeps its escapers) | Myr |
+| `t_remnant_escape_myr` | time at which the remnant leaves the run before it merges again: the first record, at or after the merger and before the next merger that names `name1` or `name2`, of an escaper with one of the two names and a mass above zero (esc.11) or of an escaping pair or hierarchy with one of them among the components its escape line names. `NaN` when there is none: the remnant stayed or merged again, left as the outer body of a hierarchy or in a quadruple (those lines do not name it), or the run keeps its escapers | Myr |
 
 The remnant of a merger takes the name of the progenitor with the larger
 initial mass (`coal.f` exchanges the names when BODY0(I1) < BODY0(I2)),
@@ -1229,11 +1229,17 @@ _gwcat_merger(c::CollisionRecord)::_GWCatMerger = (
 
 GW-merger catalogue of a run: one [`GWMergerRow`](@ref) per record of coal.24 and of
 coll.13 whose two component types are compact (K* 10–14), sorted by time. The engine
-writes a merger to one of the two files, never to both: coal.24 holds the coalescences of
-the Roche and common-envelope route (`coal.f`); with stellar evolution on (`KZ(19) ≥ 3`)
-every merger of a KS pair or inside a chain goes through `mix.f` and is written to
-coll.13, the mergers by gravitational radiation among them. A catalogue built without
-`collisions` therefore lacks those mergers.
+writes no merger to both files: coal.24 holds the coalescences of the Roche and
+common-envelope route that go through `coal.f`; with stellar evolution on (`KZ(19) ≥ 3`) a
+merger of a KS pair or inside a chain goes through `mix.f` and is written to coll.13, the
+mergers by gravitational radiation among them. A catalogue built without `collisions`
+therefore lacks those mergers. Two kinds of merger are in neither file and in no row: a
+Roche merger that `roche.f` hands to `cmbody.f` itself (an overfilling or contact pair with
+a white-dwarf donor, `IQCOLL = 3`, for which `mix.f` writes no record), and every merger of
+a run without stellar evolution (`KZ(19) < 3`, where `mix.f` is not called). Mergers of two
+black holes or neutron stars under stellar evolution are not among them. A coll.13 record
+does not say whether the two bodies merged as a KS pair or inside a chain (the engine's
+`NEW STAR` line does), so the trigger class `:chain` is given to coal.24 records only.
 
 # Arguments
 - `log`: event records of the engine log, from [`read_binary_events`](@ref)
@@ -1243,9 +1249,10 @@ coll.13, the mergers by gravitational radiation among them. A catalogue built wi
   `trigger_kind` does, from the last decay record of the pair)
 - `spans`: binary spans of the run, from [`binary_spans`](@ref)
 - `tstar_myr`, `rbar_pc`, `vstar_kms`: time, length and velocity units T* [Myr], R̄ [pc], V* [km s⁻¹]
-- `escapers`: escaper records of the run, from [`read_escapers`](@ref); the first record at or
-  after a merger with the name of either component and a mass above zero gives
-  `t_remnant_escape_myr`
+- `escapers`: escaper records of the run, from [`read_escapers`](@ref). With the escape lines
+  of pairs and hierarchies in `log` (esc.11 lists those under the name of their centre of
+  mass) they give `t_remnant_escape_myr`: the first escape, at or after a merger and before
+  the next merger that names one of its two bodies, of a body with one of the two names
 - `cluster_escape`: `nothing`, or a callable
   `cluster_escape(t_merge_nb::Float64, point_nb::NTuple{3,Float64}, names::NTuple{2,Int})`
   returning `(v_esc_nb, t_snapshot_nb)`: the escape speed of the cluster [N-body velocity] at
@@ -1292,10 +1299,18 @@ function gw_merger_catalogue(
     rbar = Float64(rbar_pc)
     vstar = Float64(vstar_kms)
     au_per_nb = rbar * _GWCAT_AU_PER_PC
+    # Escape times [Myr] by name: single escapers (esc.11) and the components of escaping pairs
+    # and hierarchies, which esc.11 lists under the name of their centre of mass
     escape_times = Dict{Int,Vector{Float64}}()
     for e in escapers
         (e.mass_solar > 0 && isfinite(e.time_myr)) || continue
         push!(get!(Vector{Float64}, escape_times, e.name), e.time_myr)
+    end
+    for ev in log.escape
+        isfinite(ev.time_nb) || continue
+        for name in (ev.name1, ev.name2)
+            name > 0 && push!(get!(Vector{Float64}, escape_times, name), ev.time_nb * tstar)
+        end
     end
     span_index = _gwcat_span_index(spans)
     decays = _gwcat_gw_index(log, _GWCAT_PETERS_KINDS)
@@ -1310,10 +1325,19 @@ function gw_merger_catalogue(
     end
     # stable: at equal times the records keep the order coal.24, coll.13
     sort!(records; by = c -> c.time_nb, alg = MergeSort)
+    # Time [Myr] of the next record that names a body of each record: the remnant keeps one of
+    # the two names (the other is a ghost's and does not recur), so this is its next merger
+    next_merger_myr = fill(Inf, length(records))
+    later = Dict{Int,Float64}()
+    for i in reverse(eachindex(records))
+        c = records[i]
+        next_merger_myr[i] = min(get(later, c.name1, Inf), get(later, c.name2, Inf))
+        later[c.name1] = later[c.name2] = c.time_nb * tstar
+    end
 
     remnants = Dict{Int,Int}()
     rows = GWMergerRow[]
-    for c in records
+    for (i, c) in enumerate(records)
         key = _gwcat_key(c.name1, c.name2)
         t = c.time_nb
 
@@ -1384,7 +1408,7 @@ function gw_merger_catalogue(
         t_merge_myr = t * tstar
         t_remnant_escape = NaN
         for name in (c.name1, c.name2), te in get(escape_times, name, Float64[])
-            te ≥ t_merge_myr || continue
+            t_merge_myr ≤ te < next_merger_myr[i] || continue
             (isnan(t_remnant_escape) || te < t_remnant_escape) && (t_remnant_escape = te)
         end
 
