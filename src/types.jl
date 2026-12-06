@@ -246,6 +246,14 @@ bound set.
 - `gw_observer_distance_kpc`: luminosity distance of every pair [kpc]; > 0
 - `gw_observer_t_obs_yr`: LISA observation time [yr]; one of 0.5, 1, 2, 4
 - `gw_observer_seed`: seed of the drawn sky positions and orientation angles
+- `gw_retention`: write `bh_merger_retention.csv`, the retention probability of the
+  remnant of every black-hole merger of the merger catalogue under the natal spin models
+  and under the spins the engine stored ([`bh_merger_retention`](@ref)); requires
+  `gw_catalogues`
+- `gw_retention_draws`: draws of spin directions and merger phase per row; ≥ 1
+- `gw_retention_seed`: seed of these draws
+- `gw_retention_metallicity`: metallicity Z of the natal spin models; finite and ≥ 0
+  (the `zmet` of the run's stellar evolution, when the table is to describe that run)
 - `collision_catalogue`: write `collision_catalogue.csv` (every collision of
   `coll.13` and coalescence of `coal.24` with the progenitor cluster of each
   star, the primordial-pair, mixed-origin and generation flags) when either
@@ -356,6 +364,10 @@ Base.@kwdef struct PostprocessConfig
     gw_observer_distance_kpc::Float64 = 8.0
     gw_observer_t_obs_yr::Float64 = 4.0
     gw_observer_seed::Int = 1
+    gw_retention::Bool = false
+    gw_retention_draws::Int = 20000
+    gw_retention_seed::Int = 1
+    gw_retention_metallicity::Float64 = 0.001
     collision_catalogue::Bool = true
     tde::Bool = true
     binary_survival::Bool = false

@@ -119,6 +119,18 @@ end
     @test cluster_escape_speed(ghost, origin) ≈ 2.0 rtol = 1e-12
     @test_throws ArgumentError cluster_escape_speed(snap, (NaN, 0.0, 0.0))
     @test_throws ArgumentError cluster_escape_speed(snap, (0.0, Inf, 0.0))
+
+    # The provider of the merger catalogue: the last snapshot at or before the merger, whatever their order
+    pair_at(t, m) = _integrals_snapshot([m, m], [-1.0 1.0; 0.0 0.0; 0.0 0.0], zeros(3, 2); t)
+    provider = snapshot_cluster_escape([pair_at(2.0, 4.0), pair_at(1.0, 1.0)])
+    v, t_used = provider(1.5, origin, (0, 0))
+    @test v ≈ 2.0 && t_used == 1.0
+    v, t_used = provider(2.0, origin, (0, 0))
+    @test v ≈ 4.0 && t_used == 2.0
+    v, t_used = provider(9.0, origin, (2, 7))
+    @test v ≈ sqrt(8.0) && t_used == 2.0
+    @test all(isnan, provider(0.5, origin, (0, 0)))
+    @test all(isnan, snapshot_cluster_escape(Snapshot[])(1.0, origin, (0, 0)))
 end
 
 @testset "Reduced systems" begin

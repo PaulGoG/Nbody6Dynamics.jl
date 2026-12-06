@@ -715,7 +715,7 @@ function postprocess(
         else
             @info "Gravitational-wave catalogues of the compact pairs..."
             log = _binary_event_log!(results, joinpath(sim_dir, pp.stdout_file))
-            coalescences = _collision_logs!(results, sim_dir).coalescences
+            collisions, coalescences = _collision_logs!(results, sim_dir)
             spans = get(results, :binary_spans, BinarySpan[])
             band = (pp.gw_band_hz[1], pp.gw_band_hz[2])
             t_now = pp.gw_t_now_myr > 0 ? pp.gw_t_now_myr : NaN
@@ -744,6 +744,9 @@ function postprocess(
                     tstar_myr = scaling.tscale,
                     rbar_pc = scaling.rbar,
                     vstar_kms = scaling.vstar,
+                    collisions = collisions,
+                    escapers = get(results, :escapers, EscaperRecord[]),
+                    cluster_escape = snapshot_cluster_escape(get(results, :snapshots, Snapshot[])),
                 ),
             )
         end
@@ -1350,6 +1353,15 @@ function _finish_pipeline_phases(
                 rng = MersenneTwister(pp.gw_observer_seed),
             ),
         )
+        pp.gw_retention && write_bh_merger_retention(
+            joinpath(products_dir, "bh_merger_retention.csv"),
+            bh_merger_retention(
+                cat.mergers;
+                rng = MersenneTwister(pp.gw_retention_seed),
+                metallicity = pp.gw_retention_metallicity,
+                n_draws = pp.gw_retention_draws,
+            ),
+        )
     end
     if haskey(results, :progenitor_budget) && !isempty(products_dir)
         write_progenitor_budget(
@@ -1661,7 +1673,8 @@ export BinaryPopulationRow, binary_population_series, write_binary_population, s
 export BinaryPairTypeRow, binary_pair_type_series, write_binary_pair_types
 export BinaryDistributionRow, binary_distribution_series, write_binary_distributions
 export CompactBinaryRow, EscapedBinaryRow, GWMergerRow, pair_class
-export compact_binary_catalogue, escaped_binary_catalogue, gw_merger_catalogue
+export compact_binary_catalogue,
+    escaped_binary_catalogue, gw_merger_catalogue, snapshot_cluster_escape
 export bh_remnant_mass,
     bh_remnant_spin,
     bh_recoil,

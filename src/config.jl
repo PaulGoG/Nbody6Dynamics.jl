@@ -613,18 +613,28 @@ function _validate_estimators(pp::PostprocessConfig)
         "must be one of 0.5, 1, 2, 4 [yr] (the observation times of the Robson et al. 2019 " *
         "confusion-noise fit); got $(pp.gw_observer_t_obs_yr)",
     )
+    pp.gw_retention_draws ≥ 1 ||
+        _config_error("postprocess.gw_retention_draws", "must be ≥ 1; got $(pp.gw_retention_draws)")
+    (isfinite(pp.gw_retention_metallicity) && pp.gw_retention_metallicity ≥ 0) || _config_error(
+        "postprocess.gw_retention_metallicity",
+        "must be finite and ≥ 0; got $(pp.gw_retention_metallicity)",
+    )
     pp.gw_catalogues &&
         !pp.parse_stdout &&
         _config_error(
             "postprocess.gw_catalogues",
             "needs parse_stdout = true (the catalogues are built from the stdout capture)",
         )
-    for (key, on) in (("ldc_export", pp.ldc_export), ("gw_observer", pp.gw_observer))
+    for (key, on) in (
+        ("ldc_export", pp.ldc_export),
+        ("gw_observer", pp.gw_observer),
+        ("gw_retention", pp.gw_retention),
+    )
         on &&
             !pp.gw_catalogues &&
             _config_error(
                 "postprocess.$key",
-                "= true needs postprocess.gw_catalogues = true (it reads the compact-binary catalogue)",
+                "= true needs postprocess.gw_catalogues = true (it reads the catalogues of that stage)",
             )
     end
     pp.binary_survival &&

@@ -1081,22 +1081,23 @@ end
 """
     GWMergerRow
 
-One coalescence of two compact components (K* 10–14) in the GW-merger
-catalogue, from [`gw_merger_catalogue`](@ref). Times in Myr unless the suffix
+One merger of two compact components (K* 10–14) in the GW-merger
+catalogue, from [`gw_merger_catalogue`](@ref): a record of coal.24 or of
+coll.13. Times in Myr unless the suffix
 names another unit; `NaN`, `0` and `:none` mark unavailable values. Names,
-types and masses are in the order of the coalescence record. The trigger
+types and masses are in the order of the record. The trigger
 state is the orbit of the last GW decay record (GR KSTIDE, GR KSINT2,
 GR TIDES) of the pair at or before the merger.
 
 | field | meaning | unit |
 |---|---|---|
-| `t_merge_nb`, `t_merge_myr` | time of the coalescence record | NB, Myr |
+| `t_merge_nb`, `t_merge_myr` | time of the record | NB, Myr |
 | `name1`, `name2` | component names | — |
 | `kstar1`, `kstar2` | component types before the merger | — |
 | `pair_class` | [`pair_class`](@ref) of the two types | — |
 | `m1_msun`, `m2_msun` | component masses before the merger | M☉ |
 | `m_remnant_msun`, `mass_lost_msun` | product mass and mass lost, as recorded | M☉ |
-| `channel` | `channel` of the [`CoalescenceRecord`](@ref) | — |
+| `channel` | `channel` of the [`CoalescenceRecord`](@ref) of coal.24; `:collision` for a record of coll.13, where the engine writes the mergers of KS pairs and chains under stellar evolution, the mergers by gravitational radiation among them | — |
 | `a_trigger_au`, `e_trigger` | orbit of the trigger state | au, — |
 | `q_peri_trigger_rs` | its pericentre a(1 − e) over 2GM/c² of the total mass | — |
 | `trigger_kind` | `:q25rs` (pericentre within 25 Schwarzschild radii, or below SEPMRG), `:tgr_lt_torb` (TGR < T_orb), `:chain` (chain coalescence), `:unknown` | — |
@@ -1171,18 +1172,67 @@ function _gwcat_trigger_kind(
     return :unknown
 end
 
+"""Time, names, types, masses and channel of one merger record of coal.24 or coll.13."""
+const _GWCatMerger = @NamedTuple{
+    time_nb::Float64,
+    name1::Int,
+    name2::Int,
+    kstar1::Int,
+    kstar2::Int,
+    mass1_msun::Float64,
+    mass2_msun::Float64,
+    mass_product_msun::Float64,
+    mass_lost_msun::Float64,
+    channel::Symbol,
+}
+
+"""The merger record of a coal.24 record, or of a coll.13 record with the channel `:collision`."""
+_gwcat_merger(c::CoalescenceRecord)::_GWCatMerger = (
+    time_nb = c.time_nb,
+    name1 = c.name1,
+    name2 = c.name2,
+    kstar1 = c.kstar1,
+    kstar2 = c.kstar2,
+    mass1_msun = c.mass1_msun,
+    mass2_msun = c.mass2_msun,
+    mass_product_msun = c.mass_product_msun,
+    mass_lost_msun = c.mass_lost_msun,
+    channel = c.channel,
+)
+_gwcat_merger(c::CollisionRecord)::_GWCatMerger = (
+    time_nb = c.time_nb,
+    name1 = c.name1,
+    name2 = c.name2,
+    kstar1 = c.kstar1,
+    kstar2 = c.kstar2,
+    mass1_msun = c.mass1_msun,
+    mass2_msun = c.mass2_msun,
+    mass_product_msun = c.mass_product_msun,
+    mass_lost_msun = c.mass_lost_msun,
+    channel = :collision,
+)
+
 """
     gw_merger_catalogue(log::BinaryEventLog, coalescences::AbstractVector{CoalescenceRecord},
                         spans::AbstractVector{BinarySpan}; tstar_myr, rbar_pc, vstar_kms,
-                        escapers = EscaperRecord[], cluster_escape = nothing)
+                        collisions = CollisionRecord[], escapers = EscaperRecord[],
+                        cluster_escape = nothing)
         -> Vector{GWMergerRow}
 
-GW-merger catalogue of a run: one [`GWMergerRow`](@ref) per coal.24 record
-whose two component types are compact (K* 10–14), sorted by time.
+GW-merger catalogue of a run: one [`GWMergerRow`](@ref) per record of coal.24 and of
+coll.13 whose two component types are compact (K* 10–14), sorted by time. The engine
+writes a merger to one of the two files, never to both: coal.24 holds the coalescences of
+the Roche and common-envelope route (`coal.f`); with stellar evolution on (`KZ(19) ≥ 3`)
+every merger of a KS pair or inside a chain goes through `mix.f` and is written to
+coll.13, the mergers by gravitational radiation among them. A catalogue built without
+`collisions` therefore lacks those mergers.
 
 # Arguments
 - `log`: event records of the engine log, from [`read_binary_events`](@ref)
 - `coalescences`: coal.24 records, from [`read_coalescence_log`](@ref)
+- `collisions`: coll.13 records, from [`read_collision_log`](@ref); their rows have the
+  `channel` `:collision` (the record does not say what brought the two bodies together:
+  `trigger_kind` does, from the last decay record of the pair)
 - `spans`: binary spans of the run, from [`binary_spans`](@ref)
 - `tstar_myr`, `rbar_pc`, `vstar_kms`: time, length and velocity units T* [Myr], R̄ [pc], V* [km s⁻¹]
 - `escapers`: escaper records of the run, from [`read_escapers`](@ref); the first record at or
@@ -1208,7 +1258,10 @@ stamps. Generations count earlier rows in time order. Throws an
 # Example
 ```julia
 coal = read_coalescence_log(joinpath(dir, "coal.24"))
-rows = gw_merger_catalogue(log, coal, spans; tstar_myr = 0.87, rbar_pc = 2.5, vstar_kms = 2.6)
+coll = read_collision_log(joinpath(dir, "coll.13"))
+rows = gw_merger_catalogue(
+    log, coal, spans; tstar_myr = 0.87, rbar_pc = 2.5, vstar_kms = 2.6, collisions = coll,
+)
 write_gw_merger_catalogue(joinpath(dir, "gw_merger_catalogue.csv"), rows)
 ```
 """
@@ -1219,6 +1272,7 @@ function gw_merger_catalogue(
     tstar_myr::Real,
     rbar_pc::Real,
     vstar_kms::Real,
+    collisions::AbstractVector{CollisionRecord} = CollisionRecord[],
     escapers::AbstractVector{EscaperRecord} = EscaperRecord[],
     cluster_escape = nothing,
 )::Vector{GWMergerRow}
@@ -1239,10 +1293,15 @@ function gw_merger_catalogue(
     decays = _gwcat_gw_index(log, _GWCAT_PETERS_KINDS)
     recoils = _gwcat_gw_index(log, (:gw_recoil,))
     remnant_lines = _gwcat_gw_index(log, (:gw_remnant,))
-    records = sort(
-        filter(c -> _gwcat_compact(c.kstar1, c.kstar2), collect(coalescences));
-        by = c -> c.time_nb,
-    )
+    records = _GWCatMerger[]
+    for c in coalescences
+        _gwcat_compact(c.kstar1, c.kstar2) && push!(records, _gwcat_merger(c))
+    end
+    for c in collisions
+        _gwcat_compact(c.kstar1, c.kstar2) && push!(records, _gwcat_merger(c))
+    end
+    # stable: at equal times the records keep the order coal.24, coll.13
+    sort!(records; by = c -> c.time_nb, alg = MergeSort)
 
     remnants = Dict{Int,Int}()
     rows = GWMergerRow[]
@@ -1352,6 +1411,31 @@ function gw_merger_catalogue(
         )
     end
     return rows
+end
+
+"""
+    snapshot_cluster_escape(snapshots::AbstractVector{Snapshot}) -> Function
+
+Provider of the `cluster_escape` argument of [`gw_merger_catalogue`](@ref) from the
+snapshots of a run. The function it returns takes the time of a merger [N-body], a point
+[N-body length] and the names of the two bodies, and returns
+[`cluster_escape_speed`](@ref) at that point, without the two bodies, in the last snapshot
+at or before the merger, together with the time of that snapshot; `(NaN, NaN)` when no
+snapshot lies at or before the merger. The snapshots may come in any order.
+"""
+function snapshot_cluster_escape(snapshots::AbstractVector{Snapshot})
+    times = Float64[time_nb(s.header) for s in snapshots]
+    order = sortperm(times)
+    return function (t_merge_nb::Float64, point_nb::NTuple{3,Float64}, names::NTuple{2,Int})
+        chosen = 0
+        for i in order
+            times[i] ≤ t_merge_nb || break
+            chosen = i
+        end
+        chosen == 0 && return (NaN, NaN)
+        v_esc_nb = cluster_escape_speed(snapshots[chosen], point_nb; exclude_names = names)
+        return (v_esc_nb, times[chosen])
+    end
 end
 
 # ---------------------------------------------------------------------------

@@ -43,7 +43,10 @@ entries say so.
   name). `bh_merger_retention` turns the catalogue into a table with one row per black-hole merger, spin model
   and orientation: the retention probability at that escape speed for the natal spin models (first-generation
   mergers) and for the spins the engine stored, with a flag for mergers of a later generation in a run without
-  recoil, whose count is an upper limit. `write_bh_merger_retention` writes it.
+  recoil, whose count is an upper limit. `write_bh_merger_retention` writes it. In the pipeline the catalogue
+  stage fills the three columns from the snapshots and the escaper record of the run, and
+  `postprocess.gw_retention = true` writes the table as `bh_merger_retention.csv` (`gw_retention_draws`,
+  `gw_retention_seed`, `gw_retention_metallicity`); `snapshot_cluster_escape` is the provider it uses.
 
 ### Changed
 
@@ -65,6 +68,12 @@ entries say so.
 
 ### Fixed
 
+- The GW-merger catalogue had no row for a merger by gravitational radiation in a run with stellar evolution. It
+  was built from `coal.24`, which the engine writes for the coalescences of the Roche and common-envelope route
+  only; with `KZ(19) ≥ 3` a merger of a KS pair or inside a chain goes through `mix.f` and is written to
+  `coll.13`. `gw_merger_catalogue` now takes the collision records as well (`collisions`, which the pipeline
+  passes) and lists those of two compact bodies with the channel `:collision`; generations count over both
+  files. In a run of 6 000 stars with one merger of two black holes the catalogue had no row and has one now.
 - A restart for a span that ends before the run's end time no longer ends the run. The engine prints `END RUN`
   at the end of the span it was given, and that line was the whole test: `restart_pipeline` post-processed and
   stamped the run, `resume_run` found nothing to resume, a re-entered sweep counted the point as done and a job

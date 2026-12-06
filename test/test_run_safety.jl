@@ -147,7 +147,7 @@
         )
         @test !refused("[postprocess]\nbinary_spans = true\n", "postprocess")
         # stages that read another stage's product refuse to run without it
-        for key in ("ldc_export", "gw_observer")
+        for key in ("ldc_export", "gw_observer", "gw_retention")
             @test refused("[postprocess]\n$key = true\n", "postprocess.$key")
             @test !refused("[postprocess]\n$key = true\ngw_catalogues = true\n", "postprocess")
         end
@@ -162,8 +162,15 @@
             "[visualization.style]\nmarker_min = 10.0\nmarker_max = 4.0\n",
             "visualization.style.marker_max",
         )
+        @test refused("[postprocess]\ngw_retention_draws = 0\n", "postprocess.gw_retention_draws")
+        @test refused(
+            "[postprocess]\ngw_retention_metallicity = -0.001\n",
+            "postprocess.gw_retention_metallicity",
+        )
         pp = PostprocessConfig()
         @test pp.population_m1_min == 0.47 && pp.population_m1_max == 0.76
+        @test (pp.gw_retention, pp.gw_retention_draws, pp.gw_retention_seed) == (false, 20000, 1)
+        @test pp.gw_retention_metallicity == 0.001
     end
 
     @testset "CUDA toolkit of the launch" begin

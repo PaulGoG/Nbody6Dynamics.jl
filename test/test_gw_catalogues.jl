@@ -526,6 +526,58 @@ using StableRNGs: StableRNG
         @test isnan(none.v_esc_cluster_kms) && isnan(none.t_potential_myr)
         pop!(evlog.gw)
 
+        # Mergers of KS pairs under stellar evolution are records of coll.13: rows of the channel
+        # :collision beside those of coal.24, compact pairs only, in time order, generations over both
+        collision(t, n1, n2; k1 = 14, k2 = 14) = CollisionRecord(;
+            time_nb = t,
+            name1 = n1,
+            name2 = n2,
+            kstar1 = k1,
+            kstar2 = k2,
+            kstar_product = max(k1, k2),
+            mass1_msun = 28.0,
+            mass2_msun = 40.0,
+            mass_product_msun = 64.9,
+            mass_lost_msun = 3.1,
+            radius1_rsun = 1e-4,
+            radius2_rsun = 2e-4,
+            distance_over_core_radius = 0.4,
+            separation_rsun = 5e-3,
+            eccentricity = 0.0,
+            period_d = 1e-5,
+        )
+        both = nd.gw_merger_catalogue(
+            evlog,
+            [coal(400.0, 3, 11)],
+            [span];
+            tstar_myr = tstar,
+            rbar_pc = rbar,
+            vstar_kms = vstar,
+            collisions = [
+                collision(500.0, 3, 12),
+                collision(250.0, 3, 7),
+                collision(100.0, 41, 42; k1 = 1, k2 = 0),
+            ],
+        )
+        @test [(m.t_merge_nb, m.channel) for m in both] == [(250.0, :collision), (400.0, :binary), (500.0, :collision)]
+        @test [m.generation for m in both] == [1, 2, 3]
+        @test (both[1].name1, both[1].name2, both[1].m1_msun, both[1].m2_msun) == (3, 7, 28.0, 40.0)
+        @test both[1].m_remnant_msun == 64.9 && both[1].mass_lost_msun == 3.1
+        # the event lines of the pair are found as for a coal.24 record
+        @test both[1].v_kick_kms == 100.0 && both[1].trigger_kind === :q25rs
+        @test both[1].span_primordial
+        # a run whose mergers all went through CMBODY has no row without the collision records
+        @test isempty(
+            nd.gw_merger_catalogue(
+                evlog,
+                CoalescenceRecord[],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+            ),
+        )
+
         @testset "Writers" begin
             dir = mktempdir()
             for (writer, name, data, T) in (
