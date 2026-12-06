@@ -34,7 +34,7 @@ the one whose name the product keeps (engine convention, see
 | `progenitor1`, `progenitor2` | index of the progenitor cluster of each component in `cluster_ranges`; `0` when in no range | — |
 | `mixed` | both progenitors known and different | — |
 | `primordial_pair` | the two names are a primordial `dat.10` pair (2k − 1, 2k), k ≤ `nbin0` | — |
-| `generation` | 1 + the number of earlier rows whose product may carry `name1` or `name2` | — |
+| `generation` | the number of rows in the tree that ends in this one, this one included: 1 + the earlier rows in the histories of the two bodies, the product carrying the rows of both | — |
 | `separation_rsun` | separation at the event; coal.24: R12 · R̄ in R☉ (`NaN` without R̄) | R☉ |
 | `eccentricity`, `period_d` | orbit at the event, as recorded | —, d |
 | `r_centre` | distance from the density centre: coll.13 in core radii (RI/RC), coal.24 in NB (RI) | RC or NB |
@@ -275,9 +275,10 @@ function collision_catalogue(
     sizehint!(rows, length(order))
     for (_, n1, n2, source, i) in order
         generation = 1 + get(products, n1, 0) + (n2 == n1 ? 0 : get(products, n2, 0))
-        products[n1] = get(products, n1, 0) + 1
+        # the product carries the rows of both bodies
+        products[n1] = generation
         # coal.24: either name may be the product's (coal.f, BODY0); the other is a ghost's
-        (source == 2 && n2 != n1) && (products[n2] = get(products, n2, 0) + 1)
+        (source == 2 && n2 != n1) && (products[n2] = generation)
         row = if source == 1
             _collcat_row(collisions[i], table, first_kick, generation; units...)
         else

@@ -257,6 +257,14 @@
             "v2026.07.27",
         )
         @test check_input(input("&INBSE kicktype=1, kicktype = -2 /"), "v2026.07.27") === nothing
+        # a repeat count before the value, as the reader takes it
+        @test_throws r"kicktype = 1 in in\.inp" check_input(
+            input("&INBSE kicktype=1*1 /"),
+            "v2026.07.27",
+        )
+        @test Nbody6Dynamics._recoil_setting(input("&INBSE kicktype=1*-2 /")) === nothing
+        @test Nbody6Dynamics._recoil_setting(input("&INBSE KickType = 0 /")) ==
+              "kicktype = 0 in in.inp"
         # The reference says what a new clone checks out; an engine tree that is there is
         # built as it stands, so its recoil routine is looked at: one without the record
         # line of the corrected routine is refused under any reference
@@ -282,6 +290,38 @@
         @test check_input(input("&INBSE kicktype=-2 /"), "v2026.07.28"; src_dir = old_tree) ===
               nothing
         @test check("v2026.07.28", "off"; src_dir = old_tree) === nothing
+        # What decides is the binary a segment runs (a restart keeps the copy of the run's
+        # first launch): the compiler stores the text of the record line in it
+        old_binary, new_binary = joinpath(bare, "old.avx"), joinpath(bare, "new.avx")
+        recoil_on = input("&INBSE kicktype=1 /")
+        write(
+            old_binary,
+            UInt8[0x7f, 0x45, 0x4c, 0x46, 0x00, codeunits(" GW recoil:  TIME")..., 0x00],
+        )
+        write(
+            new_binary,
+            UInt8[
+                0x7f,
+                0x45,
+                0x4c,
+                0x46,
+                0x00,
+                0xff,
+                codeunits("(' GW remnant:    TIME[NB]")...,
+                0x00,
+            ],
+        )
+        @test_throws r"the engine binary .*old\.avx is older: it does not hold the record line" check_input(
+            recoil_on,
+            "v2026.07.28";
+            src_dir = new_tree,
+            binary = old_binary,
+        )
+        @test check_input(recoil_on, "v2026.07.28"; src_dir = new_tree, binary = new_binary) ===
+              nothing
+        @test check_input(recoil_on, "v2026.07.28"; binary = joinpath(bare, "absent")) === nothing
+        @test check_input(input("&INBSE kicktype=-2 /"), "v2026.07.28"; binary = old_binary) ===
+              nothing
     end
 
     @testset "Engine amendments carried by the fork are not rewritten" begin

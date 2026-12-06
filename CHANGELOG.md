@@ -67,9 +67,11 @@ entries say so.
 - `merger.nbody6.gw_recoil` other than `"off"` is refused on an engine tag of the fork before `v2026.07.28`, and
   so is every launch, restarts included, of an input whose `&INBSE` sets a `kicktype` other than −2 (the last
   entry of the group, as the engine reads it). A reference that is no tag of the fork (a commit, a branch) cannot
-  be placed and gives a warning. The reference names what a new clone checks out, and an engine tree that is
-  already there is built as it stands: a recoil is therefore refused as well when the recoil routine of the tree
-  in `install.install_dir` is the old one, whatever the reference says.
+  be placed and gives a warning. The reference names what a new clone checks out, an engine tree that is already
+  there is built as it stands, and a restart runs the copy of the binary that the run made at its first launch:
+  a recoil is therefore refused as well when the binary a segment is about to run does not hold the corrected
+  routine (the compiler stores the text of its record line in the binary), or when the recoil routine of the
+  tree in `install.install_dir` is the old one, whatever the reference says.
 - `GWEvent` and `GWMergerRow` have more fields (above); code that builds either by position needs the new ones.
 
 ### Fixed
@@ -89,9 +91,10 @@ entries say so.
   escape records, which have more: a decay line rounded up beyond the merger record was not taken as its trigger
   state, and `flag_kept_in_sim` matched the two escape times of a pair to 10⁻⁶, which half of the true matches
   miss. Both comparisons allow for the printed precision now.
-- `generation` of the merger catalogue undercounted when a remnant kept the other of its two names: after the
-  mergers (1, 2) and (1, 3), a merger (3, 4) had generation 2. The remnant carries the mergers of both bodies
-  under either name.
+- `generation` of the merger catalogue and of the collision catalogue undercounted when a remnant kept the other
+  of its two names, or merged again after a merger of two remnants: after the mergers (1, 2) and (1, 3), a merger
+  (3, 4) had generation 2. The remnant carries the mergers of both bodies under either name; the column is the
+  number of mergers in the tree that ends in the row, which the docstrings now say.
 - Without a `GW remnant:` line, `spin1` and `spin2` of the merger catalogue were the spins of the recoil line in
   the order of that line; they are given by its names now.
 - `flag_kept_in_sim` of the escaped-binary catalogue was `true` for every escaping pair, removed by the engine

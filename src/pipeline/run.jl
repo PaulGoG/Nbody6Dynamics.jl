@@ -1018,6 +1018,10 @@ function _execute_simulation(
         build_info = joinpath(dirname(binary), "BUILD_INFO.toml")
         isfile(build_info) && cp(build_info, joinpath(out_dir, "BUILD_INFO.toml"); force = true)
     end
+    # the binary this segment runs is the copy of the run, which a restart keeps: with a
+    # recoil it has to hold the corrected routine, whatever the reference and the tree say
+    recoil = _recoil_setting(input_path)
+    recoil === nothing || _check_recoil_binary(local_binary, recoil)
     input_copy = joinpath(out_dir, basename(input_path))
     abspath(input_path) == abspath(input_copy) || cp(input_path, input_copy; force = true)
 
@@ -1700,29 +1704,71 @@ function _check_recoil_engine(
 end
 
 """
-    _check_recoil_input(inp_path, ref; src_dir = "")
+    _recoil_setting(inp_path) -> Union{Nothing,String}
 
-[`_check_recoil_engine`](@ref) for the engine input `inp_path` as it is launched: the
-`kicktype` of its `&INBSE` group, the last entry of the group as the engine's reader
-keeps it ([`_group_region`](@ref); −2, the engine's default, when the input does not set
-it). The check of every launch, whoever wrote the input.
+The recoil an engine input asks for, in words (`kicktype = 1 in run.inp`); `nothing`
+without one. It is the `kicktype` of the `&INBSE` group, the last entry of the group as
+the engine's reader keeps it, with a repeat count before the value or none
+([`_group_region`](@ref)); −2, the engine's default, is no recoil, and so is an input
+that does not set it.
+"""
+function _recoil_setting(inp_path::AbstractString)::Union{Nothing,String}
+    region = _group_region(read(inp_path, String), "INBSE", 1)
+    region === nothing && return nothing
+    entry = Regex(
+        raw"\bkicktype[ \t\r\n]*=[ \t\r\n]*(?:0*[1-9][0-9]*\*)?([+-]?[0-9]+)(?=[ \t\r\n,;/]|$)",
+        "i",
+    )
+    entries = collect(eachmatch(entry, region.body))
+    isempty(entries) && return nothing
+    kicktype = tryparse(Int, something(last(entries).captures[1]))
+    (kicktype === nothing || kicktype == -2) && return nothing
+    return "kicktype = $kicktype in $(basename(inp_path))"
+end
+
+"""
+    _check_recoil_input(inp_path, ref; src_dir = "", binary = "")
+
+[`_check_recoil_engine`](@ref) for the engine input `inp_path` as it is launched
+([`_recoil_setting`](@ref)), whoever wrote the input: the reference, the engine tree
+`src_dir` and the engine binary `binary` when they are given
+([`_check_recoil_source`](@ref), [`_check_recoil_binary`](@ref)).
 """
 function _check_recoil_input(
     inp_path::AbstractString,
     ref::AbstractString;
     src_dir::AbstractString = "",
+    binary::AbstractString = "",
 )
-    region = _group_region(read(inp_path, String), "INBSE", 1)
-    region === nothing && return nothing
-    entries = collect(
-        eachmatch(r"\bkicktype[ \t\r\n]*=[ \t\r\n]*([+-]?[0-9]+)(?=[ \t\r\n,;/]|$)"i, region.body),
-    )
-    isempty(entries) && return nothing
-    kicktype = tryparse(Int, something(last(entries).captures[1]))
-    (kicktype === nothing || kicktype == -2) && return nothing
-    what = "kicktype = $kicktype in $(basename(inp_path))"
+    what = _recoil_setting(inp_path)
+    what === nothing && return nothing
     _check_recoil_tag(ref, what)
-    return _check_recoil_source(src_dir, what)
+    _check_recoil_source(src_dir, what)
+    return _check_recoil_binary(binary, what)
+end
+
+"""
+    _check_recoil_binary(binary, what)
+
+Refuse the recoil setting `what` (in words) when the engine binary `binary`, the file a
+segment is about to run, is older than the tag with the corrected routine: the compiler
+stores the text of a FORMAT in the binary, and one built before the tag does not hold
+the record line `GW remnant:`. This is the test that decides: the reference and the
+source tree say what would be built, and a restart runs the copy of the binary that the
+run made at its first launch. Nothing is done without the file.
+"""
+function _check_recoil_binary(binary::AbstractString, what::AbstractString)
+    (isempty(binary) || !isfile(binary)) && return nothing
+    findfirst(codeunits("GW remnant:"), read(binary)) === nothing || return nothing
+    throw(
+        ArgumentError(
+            "$what needs the engine fork at $(_RECOIL_ENGINE_TAG) or later, and the engine binary " *
+            "$binary is older: it does not hold the record line `GW remnant:` of the corrected " *
+            "recoil routine. A run keeps the binary of its first launch: rebuild the engine at " *
+            "the tag and start anew, or continue with restart_simulation(...; engine = :backend), " *
+            "or run without a recoil (gw_recoil = \"off\", kicktype = -2)",
+        ),
+    )
 end
 
 """

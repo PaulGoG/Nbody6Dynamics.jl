@@ -1107,7 +1107,7 @@ GR TIDES) of the pair at or before the merger.
 | `v_esc_kms` | VESC of the `GW recoil:` line, √(2M/R + 4)·V* of the pair itself: no escape speed of the cluster (on tags before `v2026.07.28` printed with a KS index that may be stale) | km s⁻¹ |
 | `retained` | `v_kick_kms < v_esc_kms`; `false` when either is `NaN`. With `v_esc_kms` as above this says nothing about the cluster: whether the remnant stays is in `t_remnant_escape_myr`, and `v_esc_cluster_kms` is the escape speed of the cluster | — |
 | `e_at_fref_hi` | e when f₂₂ of the trigger state reaches 10 Hz; `NaN` when already above | — |
-| `generation` | 1 + the number of earlier mergers in the histories of the two bodies: the remnant of a merger carries the mergers of both, under whichever of the two names it keeps | — |
+| `generation` | the number of mergers in the merger tree that ends in this one, this one included: 1 + the earlier mergers in the histories of the two bodies, the remnant of a merger carrying the mergers of both under whichever of the two names it keeps. 1 is a merger of two bodies that have not merged before; the labels of the literature by the generations of the two components (1g+2g, 2g+2g) are not in the catalogue: a 2g+2g merger and a 3g+1g merger both have 3 | — |
 | `span_primordial` | the covering [`BinarySpan`](@ref) is primordial | — |
 | `chi_remnant` | dimensionless spin of the remnant, from the `GW remnant:` line (`NaN` without one) | — |
 | `mass_radiated_msun` | mass removed from the remnant by the engine for the radiated energy, from that line (two black holes; `NaN` without the line) | M☉ |

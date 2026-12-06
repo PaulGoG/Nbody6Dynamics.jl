@@ -576,7 +576,11 @@ adjustment (`adjust.F`), so the adjustment at which a run ends can lie up to `20
 before `TCRIT`. `DTMIN` is the engine's own at the last adjustment of the capture
 `stdout_path` behind `offset` ([`_capture_dtmin`](@ref)): the engine changes it during a
 run when `KZ(16)` or `KZ(17)` is set. Without that line it is the `DTMIN` of the original
-input; 0 when neither gives one.
+input; 0 when neither gives one. The line prints two digits, and under `KZ(17) > 0` the
+engine rescales `DTMIN` between that line and its test (`check.f`, by a factor between
+0.67 and 1.1): the slack is then known to that much, and a run whose end falls into that
+band of the slack can be recorded on the wrong side of it, which costs one adjustment
+interval more or fewer than an uninterrupted run and nothing else.
 """
 function _end_slack(
     original_inp::AbstractString,
