@@ -1387,6 +1387,23 @@ end
           (n = 1000, nnbopt = 40, nbin0 = 25)
     write(as_read, commented * ",DTADJ=0.5,DTADJ=1* DELTAT=1.0 /\n&INDATA NBIN0=25 /\n")
     @test Nbody6Dynamics._input_value(as_read, "DTADJ") == 0.5
+    # the forms of a real: the reader's values, `nothing` where it assigns none
+    for (form, dtadj) in (
+        ("1.", 1.0),
+        (".5", 0.5),
+        ("1D0", 1.0),
+        ("0.5d+00", 0.5),
+        ("+.5E-1", 0.05),
+        ("1.5+3", 1500.0),
+        ("1.5-3", 0.0015),
+        ("1*1.0", 1.0),
+        ("1E", nothing),
+        ("'1.0'", nothing),
+        ("1.0_8", nothing),
+    )
+        write(as_read, commented * ",DTADJ=" * form * " /\n&INDATA NBIN0=25 /\n")
+        @test Nbody6Dynamics._input_value(as_read, "DTADJ") == dtadj
+    end
     # a group that is not closed ends with the text, also behind a comment in other letters
     @test sizes_of(commented * " ! Sterne: é") == (n = 1000, nnbopt = 40, nbin0 = 0)
     @test sizes_of(level0 * "&INDATA NBIN0=25 ! Doppelsterne: é") ==

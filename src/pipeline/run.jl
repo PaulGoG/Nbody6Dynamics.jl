@@ -546,9 +546,10 @@ one the engine's READ assigns, when the input is of the forms the package reads
 at the first start only, it is the last `name=` followed by a number in the group
 of the variable ([`_group_region`](@ref); a namelist READ assigns in the order of
 the entries), in either case of the letters. A number is a decimal constant with a
-digit in it, with a repeat count `r*` directly before it or none, and with a
-separator behind it: a blank, a line end, a comma, a semicolon, the `/` of the group
-or the end of the text. A name without such a number is no entry, as for the reader:
+digit in it (an exponent with the letter `E` or `D`, or without a letter as in
+`1.5+3`), with a repeat count `r*` directly before it or none, and with a separator
+behind it: a blank, a line end, a comma, a semicolon, the `/` of the group or the end
+of the text. The exponent letter `Q` and the reader's `INF` and `NAN` are not read. A name without such a number is no entry, as for the reader:
 a null value (`NBIN0=,`, `NBIN0=1*` before the next name) leaves the variable as it
 was, and so does a number with the `&END` of the group directly behind it.
 `&ININPUT` is the first group of that name the reader finds, `&INDATA` the first one
@@ -583,7 +584,9 @@ function _input_entry(
     entry = Regex(
         "\\b" *
         name *
-        raw"\s*=\s*(?:[0-9]+\*)?([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eEdD][+-]?[0-9]+)?)(?=[\s,;/]|$)",
+        raw"\s*=\s*(?:[0-9]+\*)?" *
+        raw"([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eEdD][+-]?[0-9]+|(?<=[0-9])[+-][0-9]+)?)" *
+        raw"(?=[\s,;/]|$)",
         "i",
     )
     if !(of_input || name == "NBIN0")
