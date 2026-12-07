@@ -875,8 +875,11 @@ using StableRNGs: StableRNG
             collision(150.0, 81, 82; k1 = 1, k2 = 1),
             collision(300.0, 61, 63),
         ]) == [1, 2]
-        # a record that stands twice in a file counts once
+        # a collision with a star that stands twice in a file counts once; a merger of two
+        # compact bodies that stands twice is two rows, the second with the next generation
+        # (the pipeline removes the duplicates of a restart before the catalogue is made)
         @test tree([renamed[1], renamed[2], renamed[2], renamed[3]]) == [1, 2]
+        @test tree([renamed[1], renamed[1], collision(300.0, 61, 63)]) == [1, 2, 3]
         # a name that is not positive identifies no body: such records are not linked
         @test tree([collision(100.0, 0, 62), collision(200.0, 0, 63)]) == [1, 1]
         # Escape times are printed to six digits: one at the time of the merger can lie just

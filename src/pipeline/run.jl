@@ -1828,7 +1828,8 @@ there is no `&INNBODY6` ([`_namelist_block`](@ref), as for [`_ininput_values`](@
 `Level` with either quote character, of which the engine's `CHARACTER*1` keeps the first
 character, and `KZ(19)` from the entry that assigns it (`KZ=`, `KZ(19)=`, `KZ(a:b)=`),
 the last one where several do. Nothing is refused when the group, `Level` or `KZ(19)`
-cannot be read from the input.
+cannot be read from the input; a group that the engine reads and this reading does not
+(a comment inside it, a repeat count) gives a warning when it names Level 0.
 """
 function _check_stellar_level(inp_path::AbstractString)
     text = read(inp_path, String)
@@ -2043,7 +2044,9 @@ Send SIGTERM to `process`, wait up to `grace` seconds for it to exit, and
 send SIGKILL to its process group if it is still running. `process` is the
 launch script, which turns the SIGTERM into a stop request for the engine
 ([`_write_launch_script`](@ref)); an engine that stops within the
-grace leaves a dump, one that does not is killed with the script.
+grace leaves a dump, one that does not is killed with the script, and
+its collection is waited for ([`_REAP_WAIT_SECONDS`](@ref)) so that the
+caller reads its exit status and finds it gone.
 """
 function _terminate(process::Base.Process; grace::Real = _KILL_GRACE_SECONDS)
     kill(process)
@@ -2055,14 +2058,14 @@ function _terminate(process::Base.Process; grace::Real = _KILL_GRACE_SECONDS)
         # The signal goes before the report: a report may fail (closed console
         # pipe) and the kill must not depend on it.
         _kill_group(getpid(process), Base.SIGKILL)
-        @warn "Engine still running $(grace) s after the stop request (SIGTERM); SIGKILL sent " *
-              "to its process group"
         # The kill is certain; the callers read the exit status and test for a running
         # process next, so the collection of the process is waited for, with a bound.
         collected = time() + _REAP_WAIT_SECONDS
         while process_running(process) && time() < collected
             sleep(0.05)
         end
+        @warn "Engine still running $(grace) s after the stop request (SIGTERM); SIGKILL sent " *
+              "to its process group"
     end
     return nothing
 end

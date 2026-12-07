@@ -202,6 +202,16 @@
         @test occursin("export CUDA_HOME='/usr/local/cuda-13.1'\n", read(script, String))
     end
 
+    @testset "An engine that ignores the stop request is killed and collected" begin
+        # The stand-in ignores SIGTERM: after the grace its process group is killed, and the
+        # call returns when the process has been collected, so that its exit status can be read
+        stubborn = run(detach(`bash -c "trap '' TERM; sleep 60"`); wait = false)
+        t0 = time()
+        @test_logs (:warn, r"SIGKILL sent") Nbody6Dynamics._terminate(stubborn; grace = 0.5)
+        @test !process_running(stubborn)
+        @test time() - t0 < 0.5 + Nbody6Dynamics._REAP_WAIT_SECONDS + 1
+    end
+
     @testset "A recoil needs the engine tag with the corrected routine" begin
         check = Nbody6Dynamics._check_recoil_engine
         @test Nbody6Dynamics._fork_tag_number("v2026.07.28") == 28

@@ -871,7 +871,7 @@ smax = 0.5
 
 [merger.nbody6.kz]
 "40" = 2
-"19" = 4
+"19" = 1
 
 [merger.stellar]
 kz19 = 0
@@ -886,7 +886,7 @@ dtplot = 2.0
         @test cfg_nb.nbody6.kz16 == 1 && cfg_nb.nbody6.rs0 == 0.0
         @test cfg_nb.nbody6.tcomp == 7200.0 && cfg_nb.nbody6.tcrtp0 == 500.0
         @test cfg_nb.nbody6.isernb == 20 && cfg_nb.nbody6.ncrit == 5 && cfg_nb.nbody6.smax == 0.5
-        @test cfg_nb.nbody6.kz == Dict(40 => 2, 19 => 4)
+        @test cfg_nb.nbody6.kz == Dict(40 => 2, 19 => 1)
         @test cfg_nb.stellar.kz19 == 0 && cfg_nb.stellar.level == "0"
         @test cfg_nb.stellar.zmet == 0.02 &&
               cfg_nb.stellar.epoch0 == -1.0 &&
@@ -963,7 +963,7 @@ dtplot = 2.0
         @test occursin("N=220,NFIX=1,NCRIT=5,", txt2) &&
               occursin(",NNBOPT=30,NRUN=1,NCOMM=1,", txt2)
         @test occursin("SMAX=0.5,", txt2) && occursin("Level='0' /", txt2)
-        @test occursin("KZ(11:20)=0 0 0 0 0 1 0 0 4 0", txt2)   # KZ(12) off with kz19 = 0; override 19 → 4
+        @test occursin("KZ(11:20)=0 0 0 0 0 1 0 0 1 0", txt2)   # KZ(12) off with kz19 = 0; override 19 → 1
         @test occursin("KZ(31:40)=0 0 0 0 0 0 0 0 0 2", txt2)
         @test occursin("BODY1=20,BODYN=0.5,NBIN0=0,NHI0=0,ZMET=0.02,EPOCH0=-1,DTPLOT=2 /", txt2)
 

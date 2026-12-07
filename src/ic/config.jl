@@ -1956,11 +1956,11 @@ function _validate_binary_physics(p::Nbody6ParameterSpec, s::StellarSpec)
         "recoil option among them; stellar evolution (KZ(19) ≥ 3) needs Level \"A\", \"B\" or " *
         "\"C\"; got KZ(19) = $kz19",
     )
-    (p.gw_recoil != "off" && s.kz19 < 3) && _config_error(
+    (p.gw_recoil != "off" && kz19 < 3) && _config_error(
         "merger.nbody6.gw_recoil",
         "= \"$(p.gw_recoil)\" requires stellar evolution (merger.stellar.kz19 ≥ 3): the recoil " *
         "is applied by the collision and coalescence routines of the stellar-evolution path; " *
-        "got kz19 = $(s.kz19)",
+        "got KZ(19) = $kz19",
     )
     kz27 = get(p.kz, 27, p.binary_physics == "full" ? 3 : 0)
     (p.post_newtonian != "off" && kz27 < 3) && _config_error(
@@ -1969,11 +1969,11 @@ function _validate_binary_physics(p::Nbody6ParameterSpec, s::StellarSpec)
         "or merger.nbody6.kz 27 = 3), which decays unperturbed pairs and holds the merger test; " *
         "got KZ(27) = $kz27",
     )
-    (p.binary_physics == "full" && s.kz19 < 3) && _config_error(
+    (p.binary_physics == "full" && kz19 < 3) && _config_error(
         "merger.nbody6.binary_physics",
         "= \"full\" requires stellar evolution (merger.stellar.kz19 ≥ 3): the " *
         "gravitational-wave decay, tides and Roche transfer act on the stellar types; " *
-        "got kz19 = $(s.kz19)",
+        "got KZ(19) = $kz19",
     )
     return nothing
 end

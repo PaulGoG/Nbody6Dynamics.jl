@@ -1277,8 +1277,9 @@ does not say whether the two bodies merged as a KS pair or inside a chain (the e
   in ascending order; all of them are left out of the sources. It gives `v_esc_cluster_kms`
   (times `vstar_kms`) and `t_potential_myr` (times `tstar_myr`). The provider of
   [`snapshot_cluster_escape`](@ref) evaluates the potential at the centre of mass of the
-  first two `names` in its snapshot when both are there with a positive mass and finite
-  coordinates, else at `point_nb`
+  first two `names` in its snapshot when both are there with a positive mass and the
+  coordinates of a placed body (finite, and not those of a ghost parked by the engine), else
+  at `point_nb`
 
 The trigger state is the latest GW decay [`GWEvent`](@ref) (`:gw_decay_step`,
 `:gw_ksint`, `:gw_tides`) of the same unordered pair with
@@ -1375,8 +1376,9 @@ function gw_merger_catalogue(
     no_history = Set{Int}()
     rows = GWMergerRow[]
     for (i, c) in enumerate(records)
-        # The counts of two bodies with separate histories are summed. A record that names one
-        # history twice (the same name, or a record repeated in the file) adds nothing
+        # The counts of two bodies with separate histories are summed; a record that names one
+        # history twice (the same name, or a record repeated in the file) brings one count. A
+        # repeated record of two compact bodies is still a second row, with the next generation
         shared = c.name2 == c.name1 || c.name2 in get(histories, c.name1, no_history)
         inherited = get(remnants, c.name1, 0) + (shared ? 0 : get(remnants, c.name2, 0))
         # a new set, shared by the two names, never modified after this record

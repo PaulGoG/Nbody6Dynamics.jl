@@ -394,6 +394,24 @@
         @test !isfile(nd._claim_path(free) * ".break")
     end
 
+    @testset "a replacement file of this process left without a note" begin
+        # A creation that raised behind its link can leave the file of a replacement that names
+        # this process and that the exit hook does not know: the next attempt removes it, and
+        # the one after it takes the replacement
+        run_dir = joinpath(mktempdir(), "left")
+        breaker = nd._claim_path(run_dir) * ".break"
+        write(breaker, nd._claim_text("resume_run"))
+        @test !nd._take_breaker(breaker, nd._claim_text("resume_run"))
+        @test !isfile(breaker) && isempty(nd._HELD_BREAKERS)
+        @test nd._take_breaker(breaker, nd._claim_text("resume_run"))
+        nd._drop_breaker(breaker)
+        @test !isfile(breaker) && isempty(nd._HELD_BREAKERS)
+        # the file of another process is left where it is
+        write(breaker, "host = \"$(gethostname())\"\npid = 1\nstarted = \"1\"\nentry = \"x\"\n")
+        @test !nd._take_breaker(breaker, nd._claim_text("resume_run"))
+        @test isfile(breaker) && isempty(nd._HELD_BREAKERS)
+    end
+
     @testset "a holder that cannot be inspected is not taken as ended" begin
         me = Dict{String,Any}(
             "host" => gethostname(),

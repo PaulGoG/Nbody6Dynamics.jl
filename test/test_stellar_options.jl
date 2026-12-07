@@ -167,6 +167,18 @@
         )
         @test_throws r"merger\.stellar\.level" nd.load_merger_config(overridden(0, 3))
         @test nd.load_merger_config(overridden(3, 0)).stellar.level == "0"
+        # the recoil and the full binary set need the stellar evolution that is written as well
+        recoil_with(kz19, entry) = (
+            p = stellar_config(""; kz19 = kz19);
+            write(
+                p,
+                read(p, String) *
+                "\n[merger.nbody6]\ngw_recoil = \"nr_fits\"\n\n[merger.nbody6.kz]\n19 = $entry\n",
+            );
+            p
+        )
+        @test_throws r"merger\.nbody6\.gw_recoil" nd.load_merger_config(recoil_with(3, 0))
+        @test nd.load_merger_config(recoil_with(0, 3)).nbody6.gw_recoil == "nr_fits"
     end
 
     @testset "engine echo" begin
