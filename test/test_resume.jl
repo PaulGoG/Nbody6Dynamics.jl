@@ -803,6 +803,14 @@ end
     @test Nbody6Dynamics._capture_dtmin(out) == 1.0e-6
     @test Nbody6Dynamics._end_slack(slack_inp, out) ≈ 2.0e-5
     @test span_status("completed", run_dir, 2, out) == "span_end"
+    # The line prints two digits. Where they are those of the input's DTMIN the engine has not
+    # changed it, and the input's value is the exact one: 1.24e-4 printed as 1.2E-04
+    rounded_inp = joinpath(run_dir, "output", "rounded.inp")
+    write(rounded_inp, head * "&ININPUT\nN=100,NNBOPT=10,TCRIT=12.00245,DTMIN=1.24E-04 /\n")
+    write(out, adjust("1.20000E+01") * dtmin_line("1.2E-04") * end_run("12.00000000"))
+    @test Nbody6Dynamics._end_slack(rounded_inp, out) ≈ 20 * 1.24e-4
+    write(out, adjust("1.20000E+01") * dtmin_line("1.3E-04") * end_run("12.00000000"))
+    @test Nbody6Dynamics._end_slack(rounded_inp, out) ≈ 20 * 1.3e-4
     write(out, adjust("1.20000E+01") * dtmin_line("1.8E-03") * end_run("12.00000000"))
     @test span_status("completed", run_dir, 2, out) == "completed"
     @test isnan(Nbody6Dynamics._capture_dtmin(joinpath(run_dir, "absent")))
@@ -1080,6 +1088,44 @@ end
         @test read(joinpath(kill_refused, "RUN_INFO.toml"), String) == open_record
         @test sort(readdir(joinpath(kill_refused, "output"))) == refused_files
     end
+    # A recoil that the engine of the run cannot honour is refused before anything is written:
+    # the binary of the run (the stand-in here) does not hold the record line of the corrected
+    # routine. Record, output directory and binary stay as they are, for a resume and a restart
+    kill_recoil = cp(killed, joinpath(base, "runs", "kill_recoil"))
+    recoil_input = joinpath(kill_recoil, "output", info(kill_recoil)["run"]["input_file"])
+    write(
+        recoil_input,
+        read(recoil_input, String) * "\n&INSSE /\n\n&INBSE kicktype=1 /\n\n&INCOLL /\n",
+    )
+    recoil_record = read(joinpath(kill_recoil, "RUN_INFO.toml"), String)
+    recoil_files = sort(readdir(joinpath(kill_recoil, "output")))
+    recoil_binary = read(joinpath(kill_recoil, "output", "nbody6++"))
+    @test_throws r"does not hold the record line" resume_run(kill_recoil)
+    @test_throws r"does not hold the record line" restart_simulation(kill_recoil; tcrit_extra = 1.0)
+    @test read(joinpath(kill_recoil, "RUN_INFO.toml"), String) == recoil_record
+    @test sort(readdir(joinpath(kill_recoil, "output"))) == recoil_files
+    @test read(joinpath(kill_recoil, "output", "nbody6++")) == recoil_binary
+    # The first launch tests the binary it has copied into the run; an engine that holds the
+    # line (here in a comment of the stand-in) is launched with the recoil
+    plain_input = read(joinpath(base, "in.inp"), String)
+    plain_engine = read(engine_path, String)
+    write(
+        joinpath(base, "in.inp"),
+        plain_input * "\n&INSSE /\n\n&INBSE kicktype=1 /\n\n&INCOLL /\n",
+    )
+    @test_throws r"does not hold the record line" run_simulation(
+        cfg();
+        base_dir = base,
+        run_id = "recoil_refused",
+    )
+    @test !isfile(joinpath(base, "runs", "recoil_refused", "output", "out1000"))
+    write(engine_path, plain_engine * "# GW remnant:\n")
+    recoil_run = withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
+        run_simulation(cfg(); base_dir = base, run_id = "recoil_launched")
+    end
+    @test info(recoil_run)["run"]["status"] == "completed"
+    write(engine_path, plain_engine)
+    write(joinpath(base, "in.inp"), plain_input)
     # The cost estimate is made from what the engine reads, for the original input as
     # for the restart input of the preflight: a note before the first group that names
     # N does not let a resume pass the budget, move output aside and be refused at the

@@ -37,17 +37,17 @@ end
 
 Start time of the process `pid` on this host in clock ticks since boot, as text (field
 22 of `/proc/<pid>/stat`): with the pid it names one process, where a pid alone is used
-again. `""` when the process does not exist or the file cannot be read (no `/proc`).
+again. `""` when the file cannot be read for any reason: the process does not exist,
+its entry is hidden or closed to this user (`/proc` mounted with `hidepid`), or there
+is no `/proc`.
 """
 function _process_start(pid::Integer)::String
-    path = "/proc/$(pid)/stat"
-    isfile(path) || return ""
     return try
         # the command name, in parentheses, may hold blanks: the fields are counted behind it
-        fields = split(last(rsplit(read(path, String), ')'; limit = 2)))
+        fields = split(last(rsplit(read("/proc/$(pid)/stat", String), ')'; limit = 2)))
         length(fields) ≥ 20 ? String(fields[20]) : ""
     catch e
-        e isa Union{SystemError,Base.IOError} || rethrow()
+        e isa Union{SystemError,Base.IOError,ArgumentError,EOFError} || rethrow()
         ""
     end
 end
@@ -55,38 +55,58 @@ end
 """
     _process_exists(pid) -> Bool
 
-Whether a process `pid` runs on this host: its entry under `/proc`, unless that is
-the entry of a process that has ended and waits for its parent to collect it (state
-`Z` or `X` in `/proc/<pid>/stat`); without `/proc`, the answer of the null signal (a
-process of another user counts).
+Whether a process `pid` runs on this host, by the null signal (`kill(pid, 0)`): `true`
+when it is delivered or refused for want of permission (a process of another user),
+`false` when no such process exists (`ESRCH`) and for a pid that is not positive. The
+system call reaches a process whose `/proc` entry this user cannot see. A process that
+has ended and waits for its parent to collect it (state `Z` or `X` in
+`/proc/<pid>/stat`) still answers the signal: it counts as ended where that file can be
+read.
 """
 function _process_exists(pid::Integer)::Bool
-    pid > 0 || return false
-    if isdir("/proc")
-        isdir("/proc/$(pid)") || return false
-        state = try
-            strip(last(rsplit(read("/proc/$(pid)/stat", String), ')'; limit = 2)))
-        catch e
-            e isa Union{SystemError,Base.IOError} || rethrow()
-            return false
-        end
-        return !(startswith(state, 'Z') || startswith(state, 'X'))
+    0 < pid ≤ typemax(Cint) || return false
+    if ccall(:kill, Cint, (Cint, Cint), pid, 0) != 0
+        Libc.errno() == Libc.ESRCH && return false
     end
-    return ccall(:kill, Cint, (Cint, Cint), pid, 0) == 0 || Libc.errno() == Libc.EPERM
+    state = try
+        # the state letter is the first field behind the command name in parentheses
+        lstrip(last(rsplit(read("/proc/$(pid)/stat", String), ')'; limit = 2)))
+    catch e
+        e isa Union{SystemError,Base.IOError,ArgumentError,EOFError} || rethrow()
+        ""
+    end
+    return !(startswith(state, 'Z') || startswith(state, 'X'))
+end
+
+"""
+    _pid_namespace() -> String
+
+PID namespace of this process, the target of the link `/proc/self/ns/pid` (for example
+`pid:[4026531836]`); `""` when it cannot be read. Pids name processes only within one
+namespace: a container that shares the host name sees other processes under them.
+"""
+function _pid_namespace()::String
+    return try
+        readlink("/proc/self/ns/pid")
+    catch e
+        e isa Union{SystemError,Base.IOError} || rethrow()
+        ""
+    end
 end
 
 """
     _claim_text(entry) -> String
 
 The claim of this process as TOML: `host`, `pid`, `started` (the process start time,
-[`_process_start`](@ref)), `time`, the entry point `entry`, and the Slurm job when the
-process runs in one.
+[`_process_start`](@ref)), `pid_namespace` ([`_pid_namespace`](@ref)), `time`, the entry
+point `entry`, and the Slurm job when the process runs in one.
 """
 function _claim_text(entry::AbstractString)::String
     claim = Dict{String,Any}(
         "host" => gethostname(),
         "pid" => Int(getpid()),
         "started" => _process_start(getpid()),
+        "pid_namespace" => _pid_namespace(),
         "time" => Dates.format(Dates.now(), "yyyy-mm-dd HH:MM:SS"),
         "entry" => String(entry),
     )
@@ -174,18 +194,25 @@ end
     _claim_state(claim) -> Symbol
 
 Whether the holder of `claim` ([`_read_claim`](@ref)) still exists: `:alive` or
-`:ended` for a claim of this host, by its pid and process start time
-([`_process_start`](@ref)); `:unknown` for a claim that cannot be checked from here: one
-of another host, one without a holder, and one of this host without a start time whose
-pid is in use (the pid alone does not tell its process from a later one).
+`:ended` for a claim of this host, by its pid ([`_process_exists`](@ref)) and process
+start time ([`_process_start`](@ref)); `:unknown` for a claim that cannot be checked from
+here: one of another host, one without a holder, one of another PID namespace
+([`_pid_namespace`](@ref); a claim without the key is taken to be of this one), one
+whose pid is in use by a process whose start time cannot be read (hidden by `hidepid`),
+and one without a start time whose pid is in use (the pid alone does not tell its
+process from a later one). A holder that cannot be inspected is never taken as ended.
 """
 function _claim_state(claim::AbstractDict)::Symbol
     pid = get(claim, "pid", nothing)
     (get(claim, "host", "") == gethostname() && pid isa Integer) || return :unknown
+    namespace = string(get(claim, "pid_namespace", ""))
+    (isempty(namespace) || namespace == _pid_namespace()) || return :unknown
     _process_exists(pid) || return :ended
     started = string(get(claim, "started", ""))
     isempty(started) && return :unknown
-    return started == _process_start(pid) ? :alive : :ended
+    current = _process_start(pid)
+    isempty(current) && return :unknown
+    return started == current ? :alive : :ended
 end
 
 """
@@ -257,13 +284,27 @@ end
 """
     _take_breaker(breaker, text) -> Bool
 
-Create the file of a replacement for this process ([`_create_exclusive`](@ref)) and note
-it for the exit hook; `false` when another process holds it.
+Create the file of a replacement for this process ([`_create_exclusive`](@ref)), noted
+for the exit hook before it is created, so that an exit between the two finds it; the
+note is withdrawn when the creation fails or finds the file there. `false` when another
+process holds it, or another task of this process holds or is taking it (its note is
+left alone).
 """
 function _take_breaker(breaker::AbstractString, text::AbstractString)::Bool
-    _create_exclusive(breaker, text) || return false
-    lock(() -> push!(_HELD_BREAKERS, String(breaker)), _HELD_CLAIMS_LOCK)
-    return true
+    name = String(breaker)
+    noted = lock(_HELD_CLAIMS_LOCK) do
+        name in _HELD_BREAKERS && return false
+        push!(_HELD_BREAKERS, name)
+        return true
+    end
+    noted || return false
+    taken = false
+    try
+        taken = _create_exclusive(name, text)
+    finally
+        taken || lock(() -> delete!(_HELD_BREAKERS, name), _HELD_CLAIMS_LOCK)
+    end
+    return taken
 end
 
 """Remove the file of a replacement that this process created ([`_take_breaker`](@ref))."""
@@ -366,8 +407,28 @@ function _with_launch_claim(
                 _HELD_CLAIMS[key] = depth + 1
                 return ""
             end
-            attempt = _try_launch_claim(run_dir; entry = entry)
-            isempty(attempt) && (_HELD_CLAIMS[key] = 1)
+            # noted before the file can exist, so that an exit inside the attempt finds the
+            # claim it has created; the hook removes only a file that holds this process's
+            # own claim, so a note without a file is harmless
+            _HELD_CLAIMS[key] = 1
+            attempt = ""
+            returned = false
+            try
+                attempt = _try_launch_claim(run_dir; entry = entry)
+                returned = true
+            finally
+                if !returned
+                    # an attempt that raised does not leave a claim it created behind it
+                    try
+                        _release_claim_file(key)
+                    catch e
+                        e isa Union{SystemError,Base.IOError} || rethrow()
+                    end
+                    delete!(_HELD_CLAIMS, key)
+                elseif !isempty(attempt)
+                    delete!(_HELD_CLAIMS, key)
+                end
+            end
             return attempt
         end
         isempty(refusal) && break
@@ -396,14 +457,28 @@ end
 
 Process-exit hook: remove the launch claims this process still holds and the files of a
 replacement it has open (an exit inside an entry point, as after a termination signal).
-Only files that hold this process's own claim are removed.
+Only files that hold this process's own claim are removed, so a path noted for a file
+that was never created, or that another process holds, is left as it is.
 """
 function _release_claims_at_exit()
     # the lock is taken when it is free and not waited for: the hook may run at a safepoint
     # inside a task that holds it
     locked = trylock(_HELD_CLAIMS_LOCK)
     try
-        for path in vcat(collect(keys(_HELD_CLAIMS)), collect(_HELD_BREAKERS))
+        # each table is read on its own: one caught in the middle of an update costs its
+        # own entries (their files stay, as after a kill) and not those of the other
+        paths = String[]
+        try
+            append!(paths, keys(_HELD_CLAIMS))
+        catch e
+            e isa InterruptException && rethrow()
+        end
+        try
+            append!(paths, _HELD_BREAKERS)
+        catch e
+            e isa InterruptException && rethrow()
+        end
+        for path in paths
             try
                 _release_claim_file(path)
             catch e

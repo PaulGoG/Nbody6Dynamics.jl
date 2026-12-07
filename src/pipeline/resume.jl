@@ -575,8 +575,12 @@ How far below its end time the engine ends a run: it tests `TTOT > TCRIT − 20 
 adjustment (`adjust.F`), so the adjustment at which a run ends can lie up to `20 DTMIN`
 before `TCRIT`. `DTMIN` is the engine's own at the last adjustment of the capture
 `stdout_path` behind `offset` ([`_capture_dtmin`](@ref)): the engine changes it during a
-run when `KZ(16)` or `KZ(17)` is set. Without that line it is the `DTMIN` of the original
-input; 0 when neither gives one. The line prints two digits, and under `KZ(17) > 0` the
+run when `KZ(16)` or `KZ(17)` is set, at `check.f` under `KZ(2) > 1` and in
+`chmod_chain.f` under `KZ(16) > 2`, and the printed value covers all of these. The line
+prints two digits: where the printed value equals the `DTMIN` of the original input at
+those digits (they differ by at most half a unit of the second digit of the print), the
+input's value is taken, since the print is that value rounded. Without that line it is
+the `DTMIN` of the original input; 0 when neither gives one. Under `KZ(17) > 0` the
 engine rescales `DTMIN` between that line and its test (`check.f`, by a factor between
 0.67 and 1.1): the slack is then known to that much, and a run whose end falls into that
 band of the slack can be recorded on the wrong side of it, which costs one adjustment
@@ -587,10 +591,18 @@ function _end_slack(
     stdout_path::AbstractString = "";
     offset::Integer = 0,
 )::Float64
-    dtmin = isempty(stdout_path) ? NaN : _capture_dtmin(stdout_path; offset = offset)
-    if !(isfinite(dtmin) && dtmin > 0)
-        given = _input_value(original_inp, "DTMIN")
-        dtmin = given === nothing ? NaN : given
+    printed = isempty(stdout_path) ? NaN : _capture_dtmin(stdout_path; offset = offset)
+    given = _input_value(original_inp, "DTMIN")
+    input_dtmin = given === nothing ? NaN : given
+    dtmin = if !(isfinite(printed) && printed > 0)
+        input_dtmin
+    elseif isfinite(input_dtmin) &&
+           input_dtmin > 0 &&
+           abs(printed - input_dtmin) ≤ 0.5 * exp10(floor(log10(printed)) - 1) * (1 + 1.0e-9)
+        # the print is the input's value at two digits
+        input_dtmin
+    else
+        printed
     end
     return (isfinite(dtmin) && dtmin > 0) ? 20.0 * dtmin : 0.0
 end
@@ -1149,14 +1161,20 @@ function _confirm_segment_ended(run_dir::AbstractString)::String
 end
 
 """
-    _restart_preflight(cfg, base_dir, original_inp, tcrit_extra; tcrtp0 = nothing, kz = nothing)
+    _restart_preflight(cfg, base_dir, original_inp, tcrit_extra; tcrtp0 = nothing, kz = nothing,
+                       engine = :run, out_dir = dirname(original_inp))
 
 The checks of a restart launch that need no write, made before the run directory is
 changed: the restart input ([`_restart_inp_text`](@ref): `tcrit_extra`, `kz`, the
-blocks of the original input), the engine binary ([`_find_binary`](@ref)), and a cost
-budget that refuses ([`_launch_cost_estimate`](@ref), whose log lines are left to the
-launch). Each raises as at the launch; the estimate is made from the text of the
-restart input, in a temporary file, since that is what the launch reads.
+blocks of the original input), the engine binary ([`_find_binary`](@ref)), the recoil
+and the stellar Level of the restart input against the reference, the engine tree and
+the binary the segment will run ([`_check_recoil_input`](@ref)), and a cost budget that
+refuses ([`_launch_cost_estimate`](@ref)). Each raises as at the launch, whose log lines
+are left to it. The input checks read the text of the restart input, in a temporary
+`restart.inp`, since that is what the launch reads: its `&INBSE` group and its Level are
+those of the original input, whose groups it copies ([`_restart_blocks`](@ref)). The
+binary is the run's copy in `out_dir`, or the backend build that replaces it with
+`engine = :backend` or where the run holds no copy, tested before it is copied.
 """
 function _restart_preflight(
     cfg::Nbody6Config,
@@ -1165,17 +1183,20 @@ function _restart_preflight(
     tcrit_extra::Real;
     tcrtp0::Union{Nothing,Real} = nothing,
     kz = nothing,
+    engine::Symbol = :run,
+    out_dir::AbstractString = dirname(original_inp),
 )
     restart_text = _restart_inp_text(original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
-    _find_binary(
-        _resolve_path(base_dir, cfg.install.install_dir),
-        cfg.simulation.binary_name,
-        cfg.build,
-    )
-    mktemp() do path, io
-        write(io, restart_text)
-        close(io)
+    src_dir = _resolve_path(base_dir, cfg.install.install_dir)
+    binary = _find_binary(src_dir, cfg.simulation.binary_name, cfg.build)
+    # the binary `_execute_simulation` launches: the run's copy unless it is replaced
+    run_binary = joinpath(out_dir, basename(binary))
+    launched = (engine == :backend || !isfile(run_binary)) ? binary : run_binary
+    mktempdir() do dir
+        path = joinpath(dir, "restart.inp")
+        write(path, restart_text)
         with_logger(NullLogger()) do
+            _check_recoil_input(path, cfg.install.ref; src_dir = src_dir, binary = launched)
             _launch_cost_estimate(cfg, path, tcrit_extra; record_dir = dirname(original_inp))
         end
     end
@@ -1414,8 +1435,9 @@ function _resume_run(
         ),
     )
 
-    # Input, engine binary and a refusing cost budget, before anything is written
-    _restart_preflight(cfg, base_dir, original_inp, remaining)
+    # Input, engine binary, recoil and Level, and a refusing cost budget, before anything
+    # is written
+    _restart_preflight(cfg, base_dir, original_inp, remaining; out_dir = out_dir)
     open_end === nothing || _close_open_segment(run_dir, last, open_end)
     discarded = _discard_after(out_dir, stdout_path, marker; segment = index, last_status = status)
     if !isempty(discarded["moved"])

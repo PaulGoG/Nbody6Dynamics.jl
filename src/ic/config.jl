@@ -861,7 +861,10 @@ Stellar-evolution settings of `merger.inp` (`[merger.stellar]`):
 - `kz19`: `KZ(19)`, evolution and mass-loss scheme; `0` = off, `1`–`2`
   supernova schemes, `≥ 3` Eggleton–Tout–Hurley (SSE); ≥ 0
 - `level`: SSE/BSE parameter level (Kamlah et al. 2022): `"A"`, `"B"`,
-  `"C"`, or `"0"` (no level: the engine reads no option group)
+  `"C"`, or `"0"` (no level: the engine reads no option group and leaves
+  every option of `&INSSE`, `&INBSE` and `&INCOLL` unset, the recoil option
+  `kicktype` among them, which then selects a recoil). Stellar evolution
+  (`kz19 ≥ 3`) needs `"A"`, `"B"` or `"C"`; `"0"` with `kz19 ≥ 3` is refused
 - `zmet`: metal abundance; `0.0001 ≤ zmet ≤ 0.03` (the engine's own bounds)
 - `epoch0`: formation time of the population [Myr]; ≤ 0 (age at start is
   `−epoch0`)
@@ -2070,12 +2073,19 @@ function _validate_imbh_configuration(
     return nothing
 end
 
-"""Fail-fast bounds of `[merger.stellar]` (the engine's own limits on `zmet`; `level` one of A, B, C, 0)."""
+"""Fail-fast bounds of `[merger.stellar]` (the engine's own limits on `zmet`; `level` one of A, B, C, 0, and 0 only without stellar evolution)."""
 function _validate_stellar(s::StellarSpec, output::MergerOutputSpec)
     s.kz19 ≥ 0 || _config_error("merger.stellar.kz19", "must be ≥ 0; got $(s.kz19)")
     s.level in ("A", "B", "C", "0") || _config_error(
         "merger.stellar.level",
         "must be one of \"A\", \"B\", \"C\", \"0\"; got \"$(s.level)\"",
+    )
+    # READSE sets and reads no stellar option under Level '0': kicktype stays 0, a recoil
+    (s.level == "0" && s.kz19 ≥ 3) && _config_error(
+        "merger.stellar.level",
+        "\"0\" leaves every option of &INSSE, &INBSE and &INCOLL unset in the engine, the " *
+        "recoil option among them; stellar evolution (kz19 ≥ 3) needs Level \"A\", \"B\" or " *
+        "\"C\"; got kz19 = $(s.kz19)",
     )
     (0.0001 ≤ s.zmet ≤ 0.03) ||
         _config_error("merger.stellar.zmet", "must satisfy 0.0001 ≤ zmet ≤ 0.03; got $(s.zmet)")

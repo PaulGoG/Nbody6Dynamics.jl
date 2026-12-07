@@ -865,9 +865,19 @@ function _restart_simulation(
     cfg = load_config(joinpath(run_dir, "config.toml"))
     base_dir === nothing && (base_dir = cfg.config_dir)
     # Everything that can refuse the launch comes before the first write: the
-    # arguments, the engine binary and a refusing cost budget, a segment still
+    # arguments, the engine binary, the recoil and the Level of the restart input
+    # against the binary that will run, a refusing cost budget, a segment still
     # running (before a dump is looked for beside it), then the dump
-    _restart_preflight(cfg, base_dir, original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
+    _restart_preflight(
+        cfg,
+        base_dir,
+        original_inp,
+        tcrit_extra;
+        tcrtp0 = tcrtp0,
+        kz = kz,
+        engine = engine,
+        out_dir = out_dir,
+    )
     stdout_path = joinpath(out_dir, cfg.postprocess.stdout_file)
     segments = get(info, "segments", Any[])
     if !isempty(segments) && _last_status(segments[end], stdout_path) == "running"
@@ -976,7 +986,8 @@ function _execute_simulation(
     # A restart takes its sizes from the dump, which the same build wrote.
     is_restart || _check_engine_limits(input_path, _engine_limits(src_dir))
     # A recoil needs the engine tag with the corrected routine, whoever wrote the input and
-    # whichever segment this is (a restart input carries the &INBSE group of the original)
+    # whichever segment this is (a restart input carries the &INBSE group of the original);
+    # Level '0' with stellar evolution leaves kicktype at 0, a recoil, on any tag
     _check_recoil_input(input_path, cfg.install.ref; src_dir = src_dir)
     # Known at the first launch, not when the run is to be continued
     refusal = is_restart ? "" : _restart_refusal(input_path)
@@ -1092,172 +1103,17 @@ function _execute_simulation(
         end
         # Taken once: `getpid` throws for a process that has already exited.
         script_pid = Int(getpid(process))
-
-        # The record of the segment exists while the engine runs, so a
-        # pipeline killed before the engine exits leaves it on file.
-        opening = Dict{String,Any}(
-            "index" => segment,
-            "kind" => is_restart ? "restart" : "initial",
-            "status" => "running",
-            "date" => launch_date,
-            "input" => basename(input_copy),
-            "dump" => is_restart ? restart.dump : "",
-            "tcrit_extra" => is_restart ? restart.tcrit_extra : 0.0,
-            "engine" =>
-                (restart !== nothing && haskey(restart, :engine)) ? String(restart.engine) : "run",
-            "t_start" => t_start_nb,
-            "host" => gethostname(),
-            "pid" => script_pid,
-            "package_commit" => provenance["package_commit"],
-            "stdout_offset" => stdout_offset,
-            "record_offsets" => record_offsets,
-            "stop_requested" => "",
-        )
-        (restart !== nothing && haskey(restart, :rerun)) && (opening["rerun"] = restart.rerun)
-        isempty(sim.gpu_list) || (opening["gpu_list"] = copy(sim.gpu_list))
-        estimate === nothing || merge!(opening, _cost_fields(estimate))
-        # `pid` is the launch script, the engine's parent and the process a
-        # stop request (SIGTERM) is addressed to; `engine_pid` is the engine.
-        launched_engine = _engine_pid(out_dir; process = process)
-        launched_engine === nothing || (opening["engine_pid"] = launched_engine)
-        slurm_job_id = get(ENV, "SLURM_JOB_ID", "")
-        isempty(slurm_job_id) || (opening["slurm_job_id"] = slurm_job_id)
-        restart !== nothing &&
-            haskey(restart, :discarded) &&
-            (opening["discarded"] = restart.discarded)
-        if restart !== nothing && haskey(restart, :kz) && restart.kz !== nothing
-            opening["kz_overrides"] = Dict{String,Int}(string(k) => v for (k, v) in restart.kz)
-        end
-        _open_segment(run_dir, run_id, opening; input_file = basename(input_copy))
         # Known to the exit hook until reaped, so a terminated driver stops it.
         engine_pid = Int32(script_pid)
-        _register_engine(
-            _ActiveEngine(
-                engine_pid,
-                String(run_dir),
-                String(out_dir),
-                String(stdout_path),
-                stdout_offset,
-                segment,
-                t_start,
-                sim.stop_margin,
-            ),
-        )
 
-        # The helper tasks below hand an operator interrupt to this task, the
-        # one waiting on the engine: SIGINT lands in whichever task is current.
-        waiting = current_task()
-
-        # The launch script is the engine's parent: the sampler follows the
-        # process tree below it (the engine, or an mpirun launcher and its ranks).
-        monitor = if sim.telemetry_interval > 0
-            _start_telemetry(
-                run_dir,
-                script_pid,
-                t_start;
-                interval = sim.telemetry_interval,
-                gpu_probe = cfg.build.enable_gpu,
-                gpu_list = sim.gpu_list,
-                csv_name = segment == 1 ? "telemetry.csv" : "telemetry_$(segment).csv",
-                interrupt_to = waiting,
-            )
-        else
-            nothing
-        end
-
-        # Start-up watchdog: terminate a run that never advances past t = 0.
-        watchdog =
-            sim.startup_timeout > 0 ?
-            _start_startup_watchdog(
-                stdout_path,
-                process,
-                sim.startup_timeout;
-                interrupt_to = waiting,
-                offset = stdout_offset,
-            ) : nothing
-        # Stall watchdog: stop an engine whose output stops advancing after start-up.
-        staller =
-            sim.stall_timeout > 0 ?
-            _start_stall_watchdog(
-                out_dir,
-                stdout_path,
-                process,
-                sim.stall_timeout;
-                interrupt_to = waiting,
-                offset = stdout_offset,
-            ) : nothing
-        # Stellar-evolution options: the engine's echo against the input's
-        # groups; READSE falls back to the Level values on a malformed group
-        # and reports it only by a stdout line.
-        echo_check = _start_echo_check(
-            input_copy,
-            stdout_path,
-            process;
-            offset = stdout_offset,
-            interrupt_to = waiting,
-            on_result = r -> _annotate_segment(
-                run_dir,
-                segment,
-                Dict{String,Any}(
-                    "stellar_echo" => r.status,
-                    "stellar_echo_mismatches" => collect(String, r.mismatches),
-                ),
-            ),
-        )
-        # Completion monitor: an engine that printed END RUN but never exits
-        # is terminated after the grace period and recorded as completed.
-        completion =
-            sim.exit_grace > 0 ?
-            _start_completion_monitor(
-                stdout_path,
-                process,
-                sim.exit_grace;
-                interrupt_to = waiting,
-                offset = stdout_offset,
-            ) : nothing
-        # Wall budget: a stop request `stop_margin` seconds before it expires,
-        # termination at the budget.
-        stopper =
-            sim.wall_budget > 0 ?
-            _start_stop_timer(
-                out_dir,
-                process,
-                sim.wall_budget,
-                sim.stop_margin;
-                interrupt_to = waiting,
-            ) : nothing
-        # Checkpoint retention: only the newest periodic dumps are kept.
-        pruner =
-            sim.checkpoint_keep > 0 ?
-            _start_dump_pruner(
-                out_dir,
-                process,
-                sim.checkpoint_keep;
-                protect = is_restart ? String[restart.dump] : String[],
-                interrupt_to = waiting,
-            ) : nothing
-
-        # Live ticker is opt-in and interactive-only; the Fortran stdout is
-        # captured to out1000 regardless.
-        try
-            if sim.monitor && stderr isa Base.TTY
-                _monitor_stdout_file(
-                    stdout_path,
-                    process,
-                    t_start;
-                    live = sim.live_diagnostics,
-                    live_interval = sim.live_interval,
-                )
-            end
-            wait(process)
-        catch e
-            # Any exception here (an operator interrupt, a failing monitor)
-            # leaves the engine without a waiting driver. Stop first, report
-            # after: the console may be gone with whoever sent the interrupt,
-            # and a report that fails must not leave the engine running. The
-            # SIGTERM is a stop request; the engine may stop with a dump within
-            # the grace, and the record holds the outcome.
-            interrupted = e isa InterruptException
+        # An exception while the engine runs (an operator interrupt, a failing
+        # monitor, a record that cannot be written) leaves it without a waiting
+        # driver. Stop first, record after: the console may be gone with whoever
+        # sent the interrupt, and a report that fails must not leave the engine
+        # running. The SIGTERM is a stop request; the engine may stop with a dump
+        # within the grace, and the record, when it was opened, holds the outcome.
+        # Returns the status recorded and the dump of the stop.
+        function stop_and_record(interrupted::Bool)
             _terminate(process)
             int_status = _segment_status(
                 stdout_path;
@@ -1292,6 +1148,195 @@ function _execute_simulation(
                     "stop_dump" => int_dump,
                 ),
             )
+            return (int_status, int_dump)
+        end
+
+        # From the start of the engine to the wait below, an exception stops the
+        # engine as well: the wait for its pid, the record and the helper tasks
+        # come before the handler of the wait. The sampler stops only on request.
+        sampler = Ref{Union{Nothing,TelemetryMonitor}}(nothing)
+        launched = try
+            # The record of the segment exists while the engine runs, so a
+            # pipeline killed before the engine exits leaves it on file.
+            opening = Dict{String,Any}(
+                "index" => segment,
+                "kind" => is_restart ? "restart" : "initial",
+                "status" => "running",
+                "date" => launch_date,
+                "input" => basename(input_copy),
+                "dump" => is_restart ? restart.dump : "",
+                "tcrit_extra" => is_restart ? restart.tcrit_extra : 0.0,
+                "engine" =>
+                    (restart !== nothing && haskey(restart, :engine)) ?
+                    String(restart.engine) : "run",
+                "t_start" => t_start_nb,
+                "host" => gethostname(),
+                "pid" => script_pid,
+                "package_commit" => provenance["package_commit"],
+                "stdout_offset" => stdout_offset,
+                "record_offsets" => record_offsets,
+                "stop_requested" => "",
+            )
+            (restart !== nothing && haskey(restart, :rerun)) &&
+                (opening["rerun"] = restart.rerun)
+            isempty(sim.gpu_list) || (opening["gpu_list"] = copy(sim.gpu_list))
+            estimate === nothing || merge!(opening, _cost_fields(estimate))
+            # `pid` is the launch script, the engine's parent and the process a
+            # stop request (SIGTERM) is addressed to; `engine_pid` is the engine.
+            launched_engine = _engine_pid(out_dir; process = process)
+            launched_engine === nothing || (opening["engine_pid"] = launched_engine)
+            slurm_job_id = get(ENV, "SLURM_JOB_ID", "")
+            isempty(slurm_job_id) || (opening["slurm_job_id"] = slurm_job_id)
+            restart !== nothing &&
+                haskey(restart, :discarded) &&
+                (opening["discarded"] = restart.discarded)
+            if restart !== nothing && haskey(restart, :kz) && restart.kz !== nothing
+                opening["kz_overrides"] = Dict{String,Int}(string(k) => v for (k, v) in restart.kz)
+            end
+            _open_segment(run_dir, run_id, opening; input_file = basename(input_copy))
+            _register_engine(
+                _ActiveEngine(
+                    engine_pid,
+                    String(run_dir),
+                    String(out_dir),
+                    String(stdout_path),
+                    stdout_offset,
+                    segment,
+                    t_start,
+                    sim.stop_margin,
+                ),
+            )
+
+            # The helper tasks below hand an operator interrupt to this task, the
+            # one waiting on the engine: SIGINT lands in whichever task is current.
+            waiting = current_task()
+
+            # The launch script is the engine's parent: the sampler follows the
+            # process tree below it (the engine, or an mpirun launcher and its ranks).
+            monitor = if sim.telemetry_interval > 0
+                _start_telemetry(
+                    run_dir,
+                    script_pid,
+                    t_start;
+                    interval = sim.telemetry_interval,
+                    gpu_probe = cfg.build.enable_gpu,
+                    gpu_list = sim.gpu_list,
+                    csv_name = segment == 1 ? "telemetry.csv" : "telemetry_$(segment).csv",
+                    interrupt_to = waiting,
+                )
+            else
+                nothing
+            end
+            sampler[] = monitor
+
+            # Start-up watchdog: terminate a run that never advances past t = 0.
+            watchdog =
+                sim.startup_timeout > 0 ?
+                _start_startup_watchdog(
+                    stdout_path,
+                    process,
+                    sim.startup_timeout;
+                    interrupt_to = waiting,
+                    offset = stdout_offset,
+                ) : nothing
+            # Stall watchdog: stop an engine whose output stops advancing after start-up.
+            staller =
+                sim.stall_timeout > 0 ?
+                _start_stall_watchdog(
+                    out_dir,
+                    stdout_path,
+                    process,
+                    sim.stall_timeout;
+                    interrupt_to = waiting,
+                    offset = stdout_offset,
+                ) : nothing
+            # Stellar-evolution options: the engine's echo against the input's
+            # groups; READSE falls back to the Level values on a malformed group
+            # and reports it only by a stdout line.
+            echo_check = _start_echo_check(
+                input_copy,
+                stdout_path,
+                process;
+                offset = stdout_offset,
+                interrupt_to = waiting,
+                on_result = r -> _annotate_segment(
+                    run_dir,
+                    segment,
+                    Dict{String,Any}(
+                        "stellar_echo" => r.status,
+                        "stellar_echo_mismatches" => collect(String, r.mismatches),
+                    ),
+                ),
+            )
+            # Completion monitor: an engine that printed END RUN but never exits
+            # is terminated after the grace period and recorded as completed.
+            completion =
+                sim.exit_grace > 0 ?
+                _start_completion_monitor(
+                    stdout_path,
+                    process,
+                    sim.exit_grace;
+                    interrupt_to = waiting,
+                    offset = stdout_offset,
+                ) : nothing
+            # Wall budget: a stop request `stop_margin` seconds before it expires,
+            # termination at the budget.
+            stopper =
+                sim.wall_budget > 0 ?
+                _start_stop_timer(
+                    out_dir,
+                    process,
+                    sim.wall_budget,
+                    sim.stop_margin;
+                    interrupt_to = waiting,
+                ) : nothing
+            # Checkpoint retention: only the newest periodic dumps are kept.
+            pruner =
+                sim.checkpoint_keep > 0 ?
+                _start_dump_pruner(
+                    out_dir,
+                    process,
+                    sim.checkpoint_keep;
+                    protect = is_restart ? String[restart.dump] : String[],
+                    interrupt_to = waiting,
+                ) : nothing
+            (; opening, monitor, watchdog, staller, echo_check, completion, stopper, pruner)
+        catch e
+            interrupted = e isa InterruptException
+            try
+                stop_and_record(interrupted)
+            finally
+                started = sampler[]
+                started === nothing || (started.stop_requested = true)
+                if !process_running(process)
+                    _deregister_engine(engine_pid)
+                    # The script removes the file itself unless it was killed with its group.
+                    rm(joinpath(out_dir, _ENGINE_PID_FILE); force = true)
+                end
+            end
+            cause = interrupted ? "Interrupted" : "Exception at the launch ($(typeof(e)))"
+            @warn "$(cause); the engine was terminated before the driver waited on it"
+            rethrow()
+        end
+        (; opening, monitor, watchdog, staller, echo_check, completion, stopper, pruner) = launched
+
+        # Live ticker is opt-in and interactive-only; the Fortran stdout is
+        # captured to out1000 regardless.
+        try
+            if sim.monitor && stderr isa Base.TTY
+                _monitor_stdout_file(
+                    stdout_path,
+                    process,
+                    t_start;
+                    live = sim.live_diagnostics,
+                    live_interval = sim.live_interval,
+                )
+            end
+            wait(process)
+        catch e
+            # Stop first, report after (`stop_and_record`)
+            interrupted = e isa InterruptException
+            int_status, int_dump = stop_and_record(interrupted)
             watchdog === nothing || (watchdog.stop[] = true)
             staller === nothing || (staller.stop[] = true)
             completion === nothing || (completion.stop[] = true)
@@ -1710,10 +1755,26 @@ The recoil an engine input asks for, in words (`kicktype = 1 in run.inp`); `noth
 without one. It is the `kicktype` of the `&INBSE` group, the last entry of the group as
 the engine's reader keeps it, with a repeat count before the value or none
 ([`_group_region`](@ref)); −2, the engine's default, is no recoil, and so is an input
-that does not set it.
+that does not set it. The group is the one the engine's READs reach, each from the line
+below the end of the group read before it: the first `&ININPUT` of the input, the first
+`&INSSE` below it, the first `&INBSE` below that, as [`_input_entry`](@ref) finds
+`&INDATA`. An input in which that chain breaks before `&INBSE` (no `&INSSE` below
+`&ININPUT`, a group that ends on the last line) is judged by the first `&INBSE` of the
+file.
 """
 function _recoil_setting(inp_path::AbstractString)::Union{Nothing,String}
-    region = _group_region(read(inp_path, String), "INBSE", 1)
+    text = read(inp_path, String)
+    from = 1
+    for group in ("ININPUT", "INSSE")
+        found = _group_region(text, group, from)
+        below = found === nothing ? nothing : findnext('\n', text, found.stop)
+        if below === nothing
+            from = 1
+            break
+        end
+        from = below
+    end
+    region = _group_region(text, "INBSE", from)
     region === nothing && return nothing
     entry = Regex(
         raw"\bkicktype[ \t\r\n]*=[ \t\r\n]*(?:0*[1-9][0-9]*\*)?([+-]?[0-9]+)(?=[ \t\r\n,;/]|$)",
@@ -1732,7 +1793,9 @@ end
 [`_check_recoil_engine`](@ref) for the engine input `inp_path` as it is launched
 ([`_recoil_setting`](@ref)), whoever wrote the input: the reference, the engine tree
 `src_dir` and the engine binary `binary` when they are given
-([`_check_recoil_source`](@ref), [`_check_recoil_binary`](@ref)).
+([`_check_recoil_source`](@ref), [`_check_recoil_binary`](@ref)). An input with
+`Level = '0'` and stellar evolution is refused first, on any reference
+([`_check_stellar_level`](@ref)).
 """
 function _check_recoil_input(
     inp_path::AbstractString,
@@ -1740,11 +1803,61 @@ function _check_recoil_input(
     src_dir::AbstractString = "",
     binary::AbstractString = "",
 )
+    _check_stellar_level(inp_path)
     what = _recoil_setting(inp_path)
     what === nothing && return nothing
     _check_recoil_tag(ref, what)
     _check_recoil_source(src_dir, what)
     return _check_recoil_binary(binary, what)
+end
+
+"""
+    _check_stellar_level(inp_path)
+
+Refuse the engine input `inp_path` with an `ArgumentError` when its `&ININPUT` group
+sets `Level = '0'` together with `KZ(19) ≥ 3`. Under Level `'0'` the engine's `READSE`
+(`input.F`) sets and reads none of the options of `&INSSE`, `&INBSE` and `&INCOLL`: they
+keep the zeros of static storage, and `kicktype = 0` is a recoil, which the coalescence
+and collision routines of stellar evolution apply to a merger of two compact remnants.
+
+The group is the one the engine reads behind `&INNBODY6`, the first of the input when
+there is no `&INNBODY6` ([`_namelist_block`](@ref), as for [`_ininput_values`](@ref)):
+`Level` with either quote character, of which the engine's `CHARACTER*1` keeps the first
+character, and `KZ(19)` from the entry that assigns it (`KZ=`, `KZ(19)=`, `KZ(a:b)=`),
+the last one where several do. Nothing is refused when the group, `Level` or `KZ(19)`
+cannot be read from the input.
+"""
+function _check_stellar_level(inp_path::AbstractString)
+    text = read(inp_path, String)
+    block = try
+        opening = _namelist_block(text, "INNBODY6", 1, inp_path)
+        _namelist_block(text, "ININPUT", opening === nothing ? 1 : opening.next, inp_path)
+    catch e
+        e isa ErrorException || rethrow()
+        nothing
+    end
+    block === nothing && return nothing
+    level = ""
+    kz19 = nothing
+    for entry in block.entries
+        if entry.name == "LEVEL"
+            isempty(entry.values) || (level = block.text[first(entry.values)])
+        elseif entry.name == "KZ" && entry.first <= 19 < entry.first + length(entry.values)
+            kz19 = tryparse(Int, block.text[entry.values[19 - entry.first + 1]])
+        end
+    end
+    # the first character behind an opening quote is the one the engine keeps
+    kept = lstrip(level, ('\'', '"'))
+    startswith(kept, '0') || return nothing
+    (kz19 === nothing || kz19 < 3) && return nothing
+    throw(
+        ArgumentError(
+            "$(basename(inp_path)) sets Level = '0' with KZ(19) = $kz19: Level '0' leaves " *
+            "every option of &INSSE, &INBSE and &INCOLL unset in the engine, the recoil option " *
+            "among them (kicktype = 0, a recoil, in place of −2); stellar evolution " *
+            "(KZ(19) ≥ 3) needs Level 'A', 'B' or 'C'",
+        ),
+    )
 end
 
 """

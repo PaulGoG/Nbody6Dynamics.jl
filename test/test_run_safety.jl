@@ -265,6 +265,35 @@
         @test Nbody6Dynamics._recoil_setting(input("&INBSE kicktype=1*-2 /")) === nothing
         @test Nbody6Dynamics._recoil_setting(input("&INBSE KickType = 0 /")) ==
               "kicktype = 0 in in.inp"
+        # the engine reads &INSSE and then the first &INBSE below it: a group above is not read
+        ordered = joinpath(dir, "ordered.inp")
+        write(
+            ordered,
+            "&INNBODY6 KSTART=1 /\n&ININPUT N=100,NNBOPT=10,TCRIT=1.0,Level='C' /\n" *
+            "&INBSE kicktype=-2 /\n&INSSE /\n&INBSE kicktype=1 /\n&INCOLL /\n",
+        )
+        @test Nbody6Dynamics._recoil_setting(ordered) == "kicktype = 1 in ordered.inp"
+        @test_throws r"kicktype = 1 in ordered\.inp" check_input(ordered, "v2026.07.27")
+        # Level '0' with stellar evolution: the engine sets and reads none of the options, and
+        # kicktype is then 0, a recoil (seen on the engine: a pair of black holes merged with
+        # the kick option 0). Refused on any reference
+        level0(kz, level) = (
+            p = joinpath(dir, "level0.inp");
+            write(
+                p,
+                "&INNBODY6 KSTART=1 /\n&ININPUT N=100,NNBOPT=10,TCRIT=1.0,\n" *
+                "KZ(1:10)=1 1 2 0 0 0 3 2 3 2\nKZ(11:20)=$kz\nLevel=$level /\n" *
+                "&INSSE /\n&INBSE /\n&INCOLL /\n",
+            );
+            p
+        )
+        @test_throws r"level0\.inp sets Level = '0' with KZ\(19\) = 3" check_input(
+            level0("0 1 0 0 2 0 0 1 3 0", "'0'"),
+            "v2026.07.28",
+        )
+        @test_throws ArgumentError check_input(level0("0 1 0 0 2 0 0 1 3 0", "\"0\""), "main")
+        @test check_input(level0("0 1 0 0 2 0 0 1 0 0", "'0'"), "v2026.07.28") === nothing
+        @test check_input(level0("0 1 0 0 2 0 0 1 3 0", "'C'"), "v2026.07.28") === nothing
         # The reference says what a new clone checks out; an engine tree that is there is
         # built as it stands, so its recoil routine is looked at: one without the record
         # line of the corrected routine is refused under any reference

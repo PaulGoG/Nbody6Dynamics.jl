@@ -153,9 +153,12 @@
         @test_logs (:warn, r"eddington_factor = 100.0") match_mode = :any load(
             "eddington_factor = 100.0",
         )
-        # without option keys the Level-0 and kz19 = 0 configurations load as before
-        @test load(""; level = "0").stellar.option_set == "level"
+        # without option keys the kz19 = 0 configurations load as before, at any Level
+        @test load(""; level = "0", kz19 = 0).stellar.option_set == "level"
         @test load(""; kz19 = 0).stellar.option_set == "level"
+        # Level "0" with stellar evolution: the engine reads no option group then and its
+        # recoil option stays at 0, a recoil
+        @test_throws r"merger\.stellar\.level" load(""; level = "0")
     end
 
     @testset "engine echo" begin

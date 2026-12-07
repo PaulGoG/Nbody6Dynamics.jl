@@ -393,4 +393,43 @@
         @test count(==("refused"), answers) == length(answers) - 1
         @test !isfile(nd._claim_path(free) * ".break")
     end
+
+    @testset "a holder that cannot be inspected is not taken as ended" begin
+        me = Dict{String,Any}(
+            "host" => gethostname(),
+            "pid" => Int(getpid()),
+            "started" => nd._process_start(getpid()),
+        )
+        @test nd._claim_state(me) === :alive
+        @test nd._claim_state(merge(me, Dict("started" => "1"))) === :ended
+        # the claim records the PID namespace of its holder: in another one the pid names
+        # another process or none, and the claim cannot be checked
+        @test occursin("pid_namespace = \"$(nd._pid_namespace())\"", nd._claim_text("x"))
+        @test nd._claim_state(merge(me, Dict("pid_namespace" => nd._pid_namespace()))) === :alive
+        @test nd._claim_state(merge(me, Dict("pid_namespace" => "pid:[1]"))) === :unknown
+        @test nd._claim_state(merge(me, Dict("pid_namespace" => ""))) === :alive
+        # the null signal reaches a process of another user (pid 1 here), whose entry under
+        # /proc a host may hide; no process has a pid that is not positive
+        @test nd._process_exists(1)
+        @test !nd._process_exists(0) && !nd._process_exists(-5)
+        # a process that has ended and is not yet collected by its parent still answers the
+        # signal: its state in /proc says that it has ended
+        child = run(pipeline(`sleep 30`; stdout = devnull); wait = false)
+        child_pid = Int(getpid(child))
+        claim = Dict{String,Any}(
+            "host" => gethostname(),
+            "pid" => child_pid,
+            "started" => nd._process_start(child_pid),
+        )
+        @test nd._claim_state(claim) === :alive
+        # stopped without a wait of this process on it: libuv collects it at its own time, so
+        # the state seen is that of an ended process, collected or not
+        ccall(:kill, Cint, (Cint, Cint), child_pid, 9)
+        ended = false
+        for _ in 1:100
+            (ended = nd._claim_state(claim) === :ended) && break
+            sleep(0.05)
+        end
+        @test ended
+    end
 end
