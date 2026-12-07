@@ -16,8 +16,9 @@ entries say so.
   lie seconds for a resume and minutes for a sweep point that generates its initial conditions first; a second
   driver that reached the run in that time found it resumable too, and two engines wrote into one output
   directory. The second process is now refused with the holder's pid, host and entry point. A claim of this host
-  whose process has ended (pid and start time) is replaced; a claim of another host is refused until
-  `confirm_segment_ended` has removed it on the caller's statement. A job waits up to a minute for the claim of
+  whose process has ended (pid and start time) is replaced; a claim of another host, and one of this host whose
+  process cannot be inspected (its `/proc` entry hidden from this user, or a holder in another PID namespace,
+  which the claim records), is refused until `confirm_segment_ended` has removed it on the caller's statement. A job waits up to a minute for the claim of
   the call that submitted it, and a job that is refused leaves a ledger row with the status `refused`. The exit
   hooks release the claims of a process that ends on SIGINT or SIGTERM; the manual says what does not release one.
   A claim is replaced or removed for another process only while a second file, `<run_dir>.claim.break`, is held;
@@ -41,9 +42,13 @@ entries say so.
   routine of `v2026.07.28` and with published values.
 - Whether a merger remnant stays in its cluster. `cluster_escape_speed` gives the escape speed at a point of a
   snapshot from the potential of its stars. `gw_merger_catalogue` takes the escaper record and a provider of that
-  speed and gains the columns `v_esc_cluster_kms` (at the place of the merger, without the two bodies),
-  `t_potential_myr` (the snapshot used) and `t_remnant_escape_myr` (the first escape of a body with one of the two
-  names before the remnant merges again, as a single escaper or as a component of an escaping pair). `bh_merger_retention` turns the catalogue into a table with one row per black-hole merger, spin model
+  speed and gains the columns `v_esc_cluster_kms` (in the last snapshot at or before the merger, at the centre
+  of mass of the two bodies there, which follows a host that moves; without the two bodies and those they
+  absorbed before), `t_potential_myr` (the snapshot used) and `t_remnant_escape_myr` (the first escape of the
+  remnant before it merges again, as a single escaper or as a component of an escaping pair, under either of its
+  two names or the name a later collision with a star gave it). The provider is called with the names as a
+  vector, the two of the record first. A run with the static black hole of `[merger.mbh]` gets no escape speed:
+  the potential of the black hole is not among the stars of a snapshot. `bh_merger_retention` turns the catalogue into a table with one row per black-hole merger, spin model
   and orientation: the retention probability at that escape speed for the natal spin models (first-generation
   mergers) and for the spins the engine stored for the two bodies (runs from `v2026.07.28`), with a flag for
   mergers of a later generation in a run without recoil, whose count is an upper limit. `write_bh_merger_retention` writes it. In the pipeline the catalogue
@@ -73,6 +78,13 @@ entries say so.
   routine (the compiler stores the text of its record line in the binary), or when the recoil routine of the
   tree in `install.install_dir` is the old one, whatever the reference says.
 - `GWEvent` and `GWMergerRow` have more fields (above); code that builds either by position needs the new ones.
+- `merger.stellar.level = "0"` together with stellar evolution (`kz19 ≥ 3`) is refused, in a configuration and
+  in an engine input at every launch. Under Level '0' the engine sets and reads none of the options of `&INSSE`,
+  `&INBSE` and `&INCOLL`; they stay at zero, and a recoil option of zero is a recoil: a pair of black holes
+  merged with a kick on such an input. Level "0" stays the setting of a run without stellar evolution
+  (`kz19 = 0`), as in the shipped configurations.
+- A resume or a restart that is refused for its recoil is refused before anything is written: the record, the
+  output directory and the engine copy of the run stay as they were.
 
 ### Fixed
 
@@ -94,12 +106,15 @@ entries say so.
 - `generation` of the merger catalogue and of the collision catalogue undercounted when a remnant kept the other
   of its two names, or merged again after a merger of two remnants: after the mergers (1, 2) and (1, 3), a merger
   (3, 4) had generation 2. The remnant carries the mergers of both bodies under either name; the column is the
-  number of mergers in the tree that ends in the row, which the docstrings now say.
+  number of mergers in the tree that ends in the row, which the docstrings now say. In the merger catalogue the
+  tree is followed through the records of every pair of types: the engine names the product of a collision after
+  the heavier body, so a remnant that takes up a heavier star continues under the name of the star.
 - Without a `GW remnant:` line, `spin1` and `spin2` of the merger catalogue were the spins of the recoil line in
   the order of that line; they are given by its names now.
 - `flag_kept_in_sim` of the escaped-binary catalogue was `true` for every escaping pair, removed by the engine
   or not: it looked for a component name in `esc.11`, where the engine lists a removed pair under the name of
-  its centre of mass. A record under that name (`name_cm` of the escape line) now counts.
+  its centre of mass. A record under that name (`name_cm` of the escape line) now counts, and for the line of
+  an escaping hierarchy, which names no centre of mass, a record with a negative name at that time.
 - A restart for a span that ends before the run's end time no longer ends the run. The engine prints `END RUN`
   at the end of the span it was given, and that line was the whole test: `restart_pipeline` post-processed and
   stamped the run, `resume_run` found nothing to resume, a re-entered sweep counted the point as done and a job

@@ -295,7 +295,7 @@ The resolved values appear in `merger_summary.txt` and in `merger_ic.toml` (`[nb
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `kz19` | Int | `3` | `KZ(19)`, stellar evolution and mass-loss scheme: `0` off (HR diagnostics `KZ(12)` are then switched off too), `1`–`2` supernova schemes, `≥ 3` Eggleton–Tout–Hurley [Hurley2000](@cite), with binaries after [Hurley2002](@cite); must be ≥ 0 |
-| `level` | String | `"C"` | SSE/BSE parameter level [Kamlah2022](@cite); one of `"A"`, `"B"`, `"C"`, `"0"` (no level: the engine's independent defaults) |
+| `level` | String | `"C"` | SSE/BSE parameter level [Kamlah2022](@cite); one of `"A"`, `"B"`, `"C"`, `"0"` (no level: the engine sets and reads none of the stellar options; for runs without stellar evolution only, refused with `kz19 ≥ 3`) |
 | `zmet` | Float | `0.001` | Metal abundance; `0.0001 ≤ zmet ≤ 0.03` (the engine's own bounds) |
 | `epoch0` | Float | `0.0` | Formation time of the population [Myr]; must be ≤ 0 (the age at start is `−epoch0`) |
 | `dtplot` | Float | `1.0` | Interval of the stellar-evolution diagnostics (`sev.83_*`) [NB]; must be > 0 and ≥ `deltat` |
