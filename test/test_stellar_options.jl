@@ -159,6 +159,14 @@
         # Level "0" with stellar evolution: the engine reads no option group then and its
         # recoil option stays at 0, a recoil
         @test_throws r"merger\.stellar\.level" load(""; level = "0")
+        # judged on the KZ(19) that is written: an entry of merger.nbody6.kz counts
+        overridden(kz19, entry) = (
+            p = stellar_config(""; level = "0", kz19 = kz19);
+            write(p, read(p, String) * "\n[merger.nbody6.kz]\n19 = $entry\n");
+            p
+        )
+        @test_throws r"merger\.stellar\.level" nd.load_merger_config(overridden(0, 3))
+        @test nd.load_merger_config(overridden(3, 0)).stellar.level == "0"
     end
 
     @testset "engine echo" begin

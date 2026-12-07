@@ -302,7 +302,17 @@ function _take_breaker(breaker::AbstractString, text::AbstractString)::Bool
     try
         taken = _create_exclusive(name, text)
     finally
-        taken || lock(() -> delete!(_HELD_BREAKERS, name), _HELD_CLAIMS_LOCK)
+        if !taken
+            # a creation that raised behind its link does not leave the file behind: only a
+            # file that holds this process's own claim is removed
+            try
+                _release_claim_file(name)
+            catch e
+                e isa Union{SystemError,Base.IOError} || rethrow()
+            finally
+                lock(() -> delete!(_HELD_BREAKERS, name), _HELD_CLAIMS_LOCK)
+            end
+        end
     end
     return taken
 end
@@ -423,8 +433,9 @@ function _with_launch_claim(
                         _release_claim_file(key)
                     catch e
                         e isa Union{SystemError,Base.IOError} || rethrow()
+                    finally
+                        delete!(_HELD_CLAIMS, key)
                     end
-                    delete!(_HELD_CLAIMS, key)
                 elseif !isempty(attempt)
                     delete!(_HELD_CLAIMS, key)
                 end

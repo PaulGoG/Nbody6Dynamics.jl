@@ -294,6 +294,13 @@
         @test_throws ArgumentError check_input(level0("0 1 0 0 2 0 0 1 3 0", "\"0\""), "main")
         @test check_input(level0("0 1 0 0 2 0 0 1 0 0", "'0'"), "v2026.07.28") === nothing
         @test check_input(level0("0 1 0 0 2 0 0 1 3 0", "'C'"), "v2026.07.28") === nothing
+        # a group the engine reads and the package cannot take entry by entry (a comment inside
+        # it): the rule cannot be applied, and a Level 0 in it is said
+        commented = level0("0 1 0 0 2 0 0 1 3 0 ! stellar evolution", "'0'")
+        @test (@test_logs (:warn, r"cannot be read entry by entry") check_input(
+            commented,
+            "v2026.07.28",
+        )) === nothing
         # The reference says what a new clone checks out; an engine tree that is there is
         # built as it stands, so its recoil routine is looked at: one without the record
         # line of the corrected routine is refused under any reference

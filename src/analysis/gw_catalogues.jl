@@ -1119,7 +1119,7 @@ GR TIDES) of the pair at or before the merger.
 | `chi_remnant` | dimensionless spin of the remnant, from the `GW remnant:` line (`NaN` without one) | — |
 | `mass_radiated_msun` | mass removed from the remnant by the engine for the radiated energy, from that line (two black holes; `NaN` without the line) | M☉ |
 | `kick_option`, `bh_spin_option` | `kicktype` and `bhspinfl` of the run, from that line (`KICK_OPTION_ABSENT` and −1 without it) | — |
-| `v_esc_cluster_kms` | escape speed from the cluster at the place of the merger: [`cluster_escape_speed`](@ref) in the snapshot the `cluster_escape` argument chose, times `vstar_kms`, without the two bodies and every body of their histories (the bodies they absorbed). With [`snapshot_cluster_escape`](@ref) the place is the centre of mass of the two bodies in that snapshot when both are in it with a positive mass and finite coordinates, which follows a host cluster that moves between the snapshot and the merger, else the position of the `GW recoil:` line; `NaN` without that argument or without a recoil line | km s⁻¹ |
+| `v_esc_cluster_kms` | escape speed from the cluster at the place of the merger: [`cluster_escape_speed`](@ref) in the snapshot the `cluster_escape` argument chose, times `vstar_kms`, without the two bodies and every body of their histories (the bodies they absorbed). With [`snapshot_cluster_escape`](@ref) the place is the centre of mass of the two bodies in that snapshot when both are in it with a positive mass and the coordinates of a placed body, which follows a host cluster that moves between the snapshot and the merger (in a host at rest the place is then that of the pair up to one output interval before the merger), else the position of the `GW recoil:` line; `NaN` without that argument or without a recoil line | km s⁻¹ |
 | `t_potential_myr` | time of the snapshot that potential is from | Myr |
 | `t_remnant_escape_myr` | time at which the remnant leaves the run before it merges again: the first record, at or after the merger and before the next merger of the remnant, of an escaper with one of its names and a mass above zero (esc.11) or of an escaping pair or hierarchy with one of them among the components its escape line names. Its names are `name1`, `name2` and both names of every later collision with a body that is not compact, before the next merger, that names one of its names already (the product can take the name of the other body). `NaN` when there is none: the remnant stayed or merged again, left as the outer body of a hierarchy or in a quadruple (those lines do not name it), or the run keeps its escapers | Myr |
 
@@ -1375,13 +1375,16 @@ function gw_merger_catalogue(
     no_history = Set{Int}()
     rows = GWMergerRow[]
     for (i, c) in enumerate(records)
+        # The counts of two bodies with separate histories are summed. A record that names one
+        # history twice (the same name, or a record repeated in the file) adds nothing
+        shared = c.name2 == c.name1 || c.name2 in get(histories, c.name1, no_history)
+        inherited = get(remnants, c.name1, 0) + (shared ? 0 : get(remnants, c.name2, 0))
         # a new set, shared by the two names, never modified after this record
         history = union(get(histories, c.name1, no_history), get(histories, c.name2, no_history))
         c.name1 > 0 && push!(history, c.name1)
         c.name2 > 0 && push!(history, c.name2)
         c.name1 > 0 && (histories[c.name1] = history)
         c.name2 > 0 && (histories[c.name2] = history)
-        inherited = get(remnants, c.name1, 0) + (c.name2 == c.name1 ? 0 : get(remnants, c.name2, 0))
         if !is_compact[i]
             c.name1 > 0 && (remnants[c.name1] = inherited)
             c.name2 > 0 && (remnants[c.name2] = inherited)
@@ -1545,8 +1548,9 @@ snapshots of a run. The function it returns takes the time of a merger [N-body],
 the merger, together with the time of that snapshot; `(NaN, NaN)` when no snapshot lies at
 or before the merger. The potential is evaluated at the centre of mass of the first two
 `names` in that snapshot (their positions there, weighted by their masses there) when both
-are in it with a positive mass and finite coordinates, which follows a host cluster that
-moves between the snapshot and the merger; otherwise at the point. The snapshots may come
+are in it with a positive mass and the coordinates of a placed body (finite, and not those
+of a ghost that the engine has parked far outside the system), which follows a host cluster
+that moves between the snapshot and the merger; otherwise at the point. The snapshots may come
 in any order.
 """
 function snapshot_cluster_escape(snapshots::AbstractVector{Snapshot})
@@ -1572,12 +1576,21 @@ function snapshot_cluster_escape(snapshots::AbstractVector{Snapshot})
     end
 end
 
-"""Index of the body `name` in `snap` with a positive mass and finite coordinates; 0 without one."""
+"""
+Coordinate [N-body length] from which a body of a snapshot is taken as parked, not placed: the
+engine moves the ghost of a merged hierarchy to x = 10⁶ (`merge.f`) and, for a hierarchy above
+a triple, writes its restored mass with that coordinate (`output.F`).
+"""
+const _GWCAT_PARKED_COORDINATE = 1.0e5
+
+"""
+Index of the body `name` in `snap` with a positive mass and coordinates that are finite and
+below [`_GWCAT_PARKED_COORDINATE`](@ref) in magnitude; 0 without one.
+"""
 function _gwcat_snapshot_body(snap::Snapshot, name::Int)::Int
     for i in eachindex(snap.name)
         (Int(snap.name[i]) == name && snap.mass[i] > 0) || continue
-        (isfinite(snap.pos[1, i]) && isfinite(snap.pos[2, i]) && isfinite(snap.pos[3, i])) &&
-            return i
+        all(k -> abs(snap.pos[k, i]) < _GWCAT_PARKED_COORDINATE, 1:3) && return i
     end
     return 0
 end

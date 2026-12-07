@@ -151,6 +151,16 @@ end
     @test v ≈ sqrt(2 * (6.0 / 2 + 2.0 / 3)) && t_used == 1.0
     # a third name is no source
     @test follow(1.5, origin, (1, 2, 4))[1] ≈ sqrt(2 * 6.0 / 2)
+    # A ghost that the engine has parked far outside the system (x = 10⁶, with its mass
+    # restored in the snapshot of a hierarchy above a triple) is no place of the pair: the point
+    parked = _integrals_snapshot(
+        [1.0, 3.0, 6.0, 2.0],
+        [9.0 1.0e6 10.5 13.5; 0.0 0.0 2.0 0.0; 0.0 0.0 0.0 0.0],
+        zeros(3, 4);
+        t = 1.0,
+    )
+    @test snapshot_cluster_escape([parked])(1.5, (10.5, 0.0, 0.0), (1, 2))[1] ≈
+          sqrt(2 * (6.0 / 2 + 2.0 / 3))
     # one of the two bodies is not in the snapshot: the point given, the names left out
     v, _ = follow(1.5, (10.5, 0.0, 0.0), (1, 9))
     @test v ≈ sqrt(2 * (3.0 / 0.5 + 6.0 / 2 + 2.0 / 3))
@@ -183,6 +193,16 @@ end
         origin,
         (0, 0),
     )[1] ≈ 2.0
+    # nor with the external Plummer sphere of KZ(14) = 3 or 4 of a run made elsewhere
+    tidal(kz14) = [zeros(Int, 13); kz14; zeros(Int, 36)]
+    for kz14 in (3, 4)
+        @test (@test_logs (:warn, r"external Plummer potential") nd._catalogue_cluster_escape(
+            snaps,
+            units(1.0, 1.0);
+            kz = tidal(kz14),
+        )) === nothing
+    end
+    @test nd._catalogue_cluster_escape(snaps, units(1.0, 1.0); kz = tidal(2)) !== nothing
 end
 
 @testset "Reduced systems" begin

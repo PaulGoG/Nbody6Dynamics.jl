@@ -1945,8 +1945,17 @@ function _validate_tidal(t::TidalSpec)
     return nothing
 end
 
-"""Refuse `binary_physics = "full"` without stellar evolution (`kz19 ≥ 3`): the gravitational-wave decay, tides and Roche transfer of the set act on the stellar types; refuse `post_newtonian` without the Peters path `KZ(27) = 3`, which decays unperturbed pairs and holds the merger test."""
+"""Refuse Level "0" with stellar evolution (`KZ(19) ≥ 3` as written, an entry of `merger.nbody6.kz` included): the engine reads no stellar option then and its recoil option stays at 0, a recoil. Refuse `binary_physics = "full"` without stellar evolution (`kz19 ≥ 3`): the gravitational-wave decay, tides and Roche transfer of the set act on the stellar types; refuse `post_newtonian` without the Peters path `KZ(27) = 3`, which decays unperturbed pairs and holds the merger test."""
 function _validate_binary_physics(p::Nbody6ParameterSpec, s::StellarSpec)
+    # READSE sets and reads no stellar option under Level '0': kicktype stays 0, a recoil.
+    # Judged on the KZ(19) that is written, an entry of merger.nbody6.kz included
+    kz19 = get(p.kz, 19, s.kz19)
+    (s.level == "0" && kz19 ≥ 3) && _config_error(
+        "merger.stellar.level",
+        "\"0\" leaves every option of &INSSE, &INBSE and &INCOLL unset in the engine, the " *
+        "recoil option among them; stellar evolution (KZ(19) ≥ 3) needs Level \"A\", \"B\" or " *
+        "\"C\"; got KZ(19) = $kz19",
+    )
     (p.gw_recoil != "off" && s.kz19 < 3) && _config_error(
         "merger.nbody6.gw_recoil",
         "= \"$(p.gw_recoil)\" requires stellar evolution (merger.stellar.kz19 ≥ 3): the recoil " *
@@ -2073,19 +2082,12 @@ function _validate_imbh_configuration(
     return nothing
 end
 
-"""Fail-fast bounds of `[merger.stellar]` (the engine's own limits on `zmet`; `level` one of A, B, C, 0, and 0 only without stellar evolution)."""
+"""Fail-fast bounds of `[merger.stellar]` (the engine's own limits on `zmet`; `level` one of A, B, C, 0)."""
 function _validate_stellar(s::StellarSpec, output::MergerOutputSpec)
     s.kz19 ≥ 0 || _config_error("merger.stellar.kz19", "must be ≥ 0; got $(s.kz19)")
     s.level in ("A", "B", "C", "0") || _config_error(
         "merger.stellar.level",
         "must be one of \"A\", \"B\", \"C\", \"0\"; got \"$(s.level)\"",
-    )
-    # READSE sets and reads no stellar option under Level '0': kicktype stays 0, a recoil
-    (s.level == "0" && s.kz19 ≥ 3) && _config_error(
-        "merger.stellar.level",
-        "\"0\" leaves every option of &INSSE, &INBSE and &INCOLL unset in the engine, the " *
-        "recoil option among them; stellar evolution (kz19 ≥ 3) needs Level \"A\", \"B\" or " *
-        "\"C\"; got kz19 = $(s.kz19)",
     )
     (0.0001 ≤ s.zmet ≤ 0.03) ||
         _config_error("merger.stellar.zmet", "must satisfy 0.0001 ≤ zmet ≤ 0.03; got $(s.zmet)")

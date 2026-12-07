@@ -578,7 +578,7 @@ before `TCRIT`. `DTMIN` is the engine's own at the last adjustment of the captur
 run when `KZ(16)` or `KZ(17)` is set, at `check.f` under `KZ(2) > 1` and in
 `chmod_chain.f` under `KZ(16) > 2`, and the printed value covers all of these. The line
 prints two digits: where the printed value equals the `DTMIN` of the original input at
-those digits (they differ by at most half a unit of the second digit of the print), the
+those digits (the input's value printed with two digits is the printed value), the
 input's value is taken, since the print is that value rounded. Without that line it is
 the `DTMIN` of the original input; 0 when neither gives one. Under `KZ(17) > 0` the
 engine rescales `DTMIN` between that line and its test (`check.f`, by a factor between
@@ -598,7 +598,7 @@ function _end_slack(
         input_dtmin
     elseif isfinite(input_dtmin) &&
            input_dtmin > 0 &&
-           abs(printed - input_dtmin) ≤ 0.5 * exp10(floor(log10(printed)) - 1) * (1 + 1.0e-9)
+           @sprintf("%.1E", input_dtmin) == @sprintf("%.1E", printed)
         # the print is the input's value at two digits
         input_dtmin
     else

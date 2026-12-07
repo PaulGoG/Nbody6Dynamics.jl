@@ -1156,6 +1156,21 @@ function _execute_simulation(
         # come before the handler of the wait. The sampler stops only on request.
         sampler = Ref{Union{Nothing,TelemetryMonitor}}(nothing)
         launched = try
+            # Registered first: a driver that is terminated while it waits for the pid
+            # of the engine or writes the record stops the engine through the exit hook,
+            # which closes no record where none was opened yet.
+            _register_engine(
+                _ActiveEngine(
+                    engine_pid,
+                    String(run_dir),
+                    String(out_dir),
+                    String(stdout_path),
+                    stdout_offset,
+                    segment,
+                    t_start,
+                    sim.stop_margin,
+                ),
+            )
             # The record of the segment exists while the engine runs, so a
             # pipeline killed before the engine exits leaves it on file.
             opening = Dict{String,Any}(
@@ -1194,18 +1209,6 @@ function _execute_simulation(
                 opening["kz_overrides"] = Dict{String,Int}(string(k) => v for (k, v) in restart.kz)
             end
             _open_segment(run_dir, run_id, opening; input_file = basename(input_copy))
-            _register_engine(
-                _ActiveEngine(
-                    engine_pid,
-                    String(run_dir),
-                    String(out_dir),
-                    String(stdout_path),
-                    stdout_offset,
-                    segment,
-                    t_start,
-                    sim.stop_margin,
-                ),
-            )
 
             # The helper tasks below hand an operator interrupt to this task, the
             # one waiting on the engine: SIGINT lands in whichever task is current.
@@ -1836,7 +1839,19 @@ function _check_stellar_level(inp_path::AbstractString)
         e isa ErrorException || rethrow()
         nothing
     end
-    block === nothing && return nothing
+    if block === nothing
+        # A group the engine reads but the package cannot take entry by entry (a comment
+        # inside it, a repeat count): the rule cannot be applied, which is said when the
+        # group names Level 0
+        region = _group_region(text, "ININPUT", 1)
+        if region !== nothing && occursin(r"\blevel[ \t\r\n]*=[ \t\r\n]*['\"]?0"i, region.body)
+            @warn "$(basename(inp_path)) sets Level = '0' in an &ININPUT group that cannot be " *
+                  "read entry by entry: not checked whether KZ(19) ≥ 3, with which the engine " *
+                  "runs stellar evolution on unset options and applies a recoil to a merger " *
+                  "of two compact bodies"
+        end
+        return nothing
+    end
     level = ""
     kz19 = nothing
     for entry in block.entries
@@ -2018,6 +2033,9 @@ end
 """Seconds a terminated engine gets to exit after SIGTERM before SIGKILL."""
 const _KILL_GRACE_SECONDS = 15.0
 
+"""Seconds [`_terminate`](@ref) waits, after the SIGKILL, for the process to be collected."""
+const _REAP_WAIT_SECONDS = 5.0
+
 """
     _terminate(process; grace = _KILL_GRACE_SECONDS)
 
@@ -2039,6 +2057,12 @@ function _terminate(process::Base.Process; grace::Real = _KILL_GRACE_SECONDS)
         _kill_group(getpid(process), Base.SIGKILL)
         @warn "Engine still running $(grace) s after the stop request (SIGTERM); SIGKILL sent " *
               "to its process group"
+        # The kill is certain; the callers read the exit status and test for a running
+        # process next, so the collection of the process is waited for, with a bound.
+        collected = time() + _REAP_WAIT_SECONDS
+        while process_running(process) && time() < collected
+            sleep(0.05)
+        end
     end
     return nothing
 end

@@ -811,6 +811,13 @@ end
     @test Nbody6Dynamics._end_slack(rounded_inp, out) ≈ 20 * 1.24e-4
     write(out, adjust("1.20000E+01") * dtmin_line("1.3E-04") * end_run("12.00000000"))
     @test Nbody6Dynamics._end_slack(rounded_inp, out) ≈ 20 * 1.3e-4
+    # at a print of 1.0×10^k the values that round to it start half a unit of the last digit
+    # below: 9.6e-5 prints as 9.6E-05, so a print of 1.0E-04 is another value
+    write(rounded_inp, head * "&ININPUT\nN=100,NNBOPT=10,TCRIT=12.00245,DTMIN=9.6E-05 /\n")
+    write(out, adjust("1.20000E+01") * dtmin_line("1.0E-04") * end_run("12.00000000"))
+    @test Nbody6Dynamics._end_slack(rounded_inp, out) ≈ 20 * 1.0e-4
+    write(out, adjust("1.20000E+01") * dtmin_line("9.6E-05") * end_run("12.00000000"))
+    @test Nbody6Dynamics._end_slack(rounded_inp, out) ≈ 20 * 9.6e-5
     write(out, adjust("1.20000E+01") * dtmin_line("1.8E-03") * end_run("12.00000000"))
     @test span_status("completed", run_dir, 2, out) == "completed"
     @test isnan(Nbody6Dynamics._capture_dtmin(joinpath(run_dir, "absent")))
@@ -1102,6 +1109,12 @@ end
     recoil_binary = read(joinpath(kill_recoil, "output", "nbody6++"))
     @test_throws r"does not hold the record line" resume_run(kill_recoil)
     @test_throws r"does not hold the record line" restart_simulation(kill_recoil; tcrit_extra = 1.0)
+    # with the backend build in place of the run's copy, that build is tested before it is copied
+    @test_throws r"does not hold the record line" restart_simulation(
+        kill_recoil;
+        tcrit_extra = 1.0,
+        engine = :backend,
+    )
     @test read(joinpath(kill_recoil, "RUN_INFO.toml"), String) == recoil_record
     @test sort(readdir(joinpath(kill_recoil, "output"))) == recoil_files
     @test read(joinpath(kill_recoil, "output", "nbody6++")) == recoil_binary
@@ -1126,6 +1139,42 @@ end
     @test info(recoil_run)["run"]["status"] == "completed"
     write(engine_path, plain_engine)
     write(joinpath(base, "in.inp"), plain_input)
+    # An exception between the start of the engine and the wait on it stops the engine. Here
+    # the record cannot be written (a directory in the place of its scratch file): no engine is
+    # left, no pid file, no record, nothing registered for the exit hook
+    engines_of(dir) = read(ignorestatus(`pgrep -f $(joinpath(dir, "output"))`), String)
+    blocked = joinpath(base, "runs", "blocked_record")
+    mkpath(joinpath(blocked, "RUN_INFO.toml.tmp"))
+    @test_logs (:warn, r"the engine was terminated before the driver waited on it") match_mode =
+        :any @test_throws Exception run_simulation(
+        cfg();
+        base_dir = base,
+        run_id = "blocked_record",
+    )
+    @test isempty(Nbody6Dynamics._ACTIVE_ENGINES[])
+    @test !isfile(joinpath(blocked, "output", "engine.pid"))
+    @test !isfile(joinpath(blocked, "RUN_INFO.toml"))
+    @test isempty(engines_of(blocked))
+    # One raised after the record was opened closes it: the telemetry sampler cannot open its
+    # file (a directory in its place)
+    sampled = joinpath(base, "runs", "blocked_sampler")
+    mkpath(joinpath(sampled, "telemetry.csv"))
+    cfg()
+    write(
+        cfg_path,
+        replace(read(cfg_path, String), "telemetry_interval = 0.0" => "telemetry_interval = 0.2"),
+    )
+    @test_logs (:warn, r"the engine was terminated before the driver waited on it") match_mode =
+        :any @test_throws Exception run_simulation(
+        load_config(cfg_path);
+        base_dir = base,
+        run_id = "blocked_sampler",
+    )
+    sampled_segment = only(info(sampled)["segments"])
+    @test sampled_segment["stop_requested"] == "exception"
+    @test sampled_segment["status"] != "running"
+    @test isempty(Nbody6Dynamics._ACTIVE_ENGINES[])
+    @test isempty(engines_of(sampled))
     # The cost estimate is made from what the engine reads, for the original input as
     # for the restart input of the preflight: a note before the first group that names
     # N does not let a resume pass the budget, move output aside and be refused at the

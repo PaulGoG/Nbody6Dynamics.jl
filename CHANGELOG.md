@@ -47,8 +47,10 @@ entries say so.
   absorbed before), `t_potential_myr` (the snapshot used) and `t_remnant_escape_myr` (the first escape of the
   remnant before it merges again, as a single escaper or as a component of an escaping pair, under either of its
   two names or the name a later collision with a star gave it). The provider is called with the names as a
-  vector, the two of the record first. A run with the static black hole of `[merger.mbh]` gets no escape speed:
-  the potential of the black hole is not among the stars of a snapshot. `bh_merger_retention` turns the catalogue into a table with one row per black-hole merger, spin model
+  vector, the two of the record first. A body that the engine has parked far outside the system (the ghost of
+  a merged hierarchy) is no place of the pair: the position of the recoil line is used then. A run with the
+  static black hole of `[merger.mbh]`, or with the external Plummer sphere of `KZ(14) = 3` or `4` of a run made
+  elsewhere, gets no escape speed: that potential is not among the stars of a snapshot. `bh_merger_retention` turns the catalogue into a table with one row per black-hole merger, spin model
   and orientation: the retention probability at that escape speed for the natal spin models (first-generation
   mergers) and for the spins the engine stored for the two bodies (runs from `v2026.07.28`), with a flag for
   mergers of a later generation in a run without recoil, whose count is an upper limit. `write_bh_merger_retention` writes it. In the pipeline the catalogue
@@ -78,8 +80,8 @@ entries say so.
   routine (the compiler stores the text of its record line in the binary), or when the recoil routine of the
   tree in `install.install_dir` is the old one, whatever the reference says.
 - `GWEvent` and `GWMergerRow` have more fields (above); code that builds either by position needs the new ones.
-- `merger.stellar.level = "0"` together with stellar evolution (`kz19 ≥ 3`) is refused, in a configuration and
-  in an engine input at every launch. Under Level '0' the engine sets and reads none of the options of `&INSSE`,
+- `merger.stellar.level = "0"` together with stellar evolution (`KZ(19) ≥ 3`, from `kz19` or an entry of
+  `merger.nbody6.kz`) is refused, in a configuration and in an engine input at every launch. Under Level '0' the engine sets and reads none of the options of `&INSSE`,
   `&INBSE` and `&INCOLL`; they stay at zero, and a recoil option of zero is a recoil: a pair of black holes
   merged with a kick on such an input. Level "0" stays the setting of a run without stellar evolution
   (`kz19 = 0`), as in the shipped configurations.

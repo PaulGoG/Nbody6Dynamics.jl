@@ -223,10 +223,11 @@ end
     _catalogue_cluster_escape(snapshots, scaling; kz = Int[]) -> Union{Nothing,Function}
 
 [`snapshot_cluster_escape`](@ref) for the merger catalogue of the pipeline, or `nothing`
-with a warning in two cases. The first is a run with the static black hole of
-`[merger.mbh]` (`KZ(44) > 0` in `kz`, the options of the stdout capture): its potential is
-not among the stars of the snapshots, and the escape speed without it would be too low.
-The second is a length or a velocity unit of the stdout capture that differs from that of
+with a warning in two cases. The first is a run with a binding potential that is not
+among the stars of the snapshots, without which the escape speed would be too low: the
+static black hole of `[merger.mbh]` (`KZ(44) > 0` in `kz`, the options of the stdout
+capture) or the external Plummer sphere of `KZ(14) = 3` or `4`, which the package does not
+write but a run made elsewhere can have. The second is a length or a velocity unit of the stdout capture that differs from that of
 the snapshots: the catalogue divides the positions of the recoil lines by the length unit
 and multiplies the escape speed by the velocity unit, and a capture without the two has
 them as 1 ([`extract_scaling`](@ref)). An empty `kz` (no options echo) is taken as a run
@@ -242,6 +243,12 @@ function _catalogue_cluster_escape(
         @warn "The run has the static black hole of [merger.mbh] (KZ(44) = $(kz[44])), whose " *
               "potential the snapshots do not hold: the merger catalogue is written without the " *
               "escape speed of the cluster"
+        return nothing
+    end
+    if length(kz) ≥ 14 && kz[14] in (3, 4)
+        @warn "The run has the external Plummer potential of KZ(14) = $(kz[14]), which the " *
+              "snapshots do not hold: the merger catalogue is written without the escape speed " *
+              "of the cluster"
         return nothing
     end
     h = first(snapshots).header

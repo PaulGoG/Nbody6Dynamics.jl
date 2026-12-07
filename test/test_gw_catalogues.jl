@@ -875,6 +875,8 @@ using StableRNGs: StableRNG
             collision(150.0, 81, 82; k1 = 1, k2 = 1),
             collision(300.0, 61, 63),
         ]) == [1, 2]
+        # a record that stands twice in a file counts once
+        @test tree([renamed[1], renamed[2], renamed[2], renamed[3]]) == [1, 2]
         # a name that is not positive identifies no body: such records are not linked
         @test tree([collision(100.0, 0, 62), collision(200.0, 0, 63)]) == [1, 1]
         # Escape times are printed to six digits: one at the time of the merger can lie just
