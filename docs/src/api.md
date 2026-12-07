@@ -171,6 +171,10 @@ read_collision_log
 CollisionRecord
 read_coalescence_log
 CoalescenceRecord
+read_gw_handoff
+GWHandoffRecord
+handoff_kind
+handoff_route
 read_cmbody_log
 CMBodyRecord
 read_binary_stage_log
@@ -490,6 +494,9 @@ write_escaped_binary_catalogue
 GWMergerRow
 gw_merger_catalogue
 write_gw_merger_catalogue
+GWHandoffRow
+gw_handoff_table
+write_gw_handoff
 snapshot_cluster_escape
 write_ldc_galactic_binaries
 GWObserverRow

@@ -105,6 +105,7 @@ end
     include("test_binary_population.jl")
     include("test_gw_catalogues.jl")
     include("test_bh_merger_remnants.jl")
+    include("test_gw_handoff.jl")
     include("test_collision_catalogue.jl")
     include("test_survival.jl")
     include("test_diagnostics.jl")

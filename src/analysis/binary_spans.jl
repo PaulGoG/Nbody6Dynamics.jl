@@ -1325,7 +1325,7 @@ function _clean_join(previous::AbstractDict, seg::AbstractDict)::Bool
 end
 
 """Event files the engine appends across segments; their sizes at each launch are recorded."""
-const _APPENDED_RECORD_FILES = ("coll.13", "coal.24")
+const _APPENDED_RECORD_FILES = ("coll.13", "coal.24", "gwhand.47")
 
 """
     _record_time_limit(file, t) -> Float64

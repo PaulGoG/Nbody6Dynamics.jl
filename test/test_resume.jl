@@ -1057,7 +1057,8 @@ end
     fresh = withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing) do
         run_simulation(cfg(); base_dir = base, run_id = "left_over")
     end
-    @test info(fresh)["segments"][1]["record_offsets"] == Dict("coll.13" => 0, "coal.24" => 0)
+    @test info(fresh)["segments"][1]["record_offsets"] ==
+          Dict("coll.13" => 0, "coal.24" => 0, "gwhand.47" => 0)
 
     # 3. Killed segment of a checkpointed run
     killed = withenv("FAKE_CHECKPOINT" => "1", "FAKE_DIE_AT" => "5") do

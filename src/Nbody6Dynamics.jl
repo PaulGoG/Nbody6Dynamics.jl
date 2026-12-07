@@ -110,6 +110,7 @@ include("pipeline/gpu_validation.jl")
 # I/O readers
 # ---------------------------------------------------------------------------
 include("io/io.jl")
+include("io/gw_handoff.jl")
 
 # ---------------------------------------------------------------------------
 # Potential, bound sets and integrals of snapshots
@@ -139,6 +140,7 @@ include("analysis/binary_census.jl")
 include("analysis/gw_observables.jl")
 include("analysis/binary_population_series.jl")
 include("analysis/gw_catalogues.jl")
+include("analysis/gw_handoff.jl")
 include("analysis/bh_merger_remnants.jl")
 include("analysis/collision_catalogue.jl")
 include("analysis/survival.jl")
@@ -796,6 +798,26 @@ function postprocess(
                     ),
                 ),
             )
+            # Hand-off records of compact pairs (engine fork tags after v2026.07.28)
+            handoff_path = joinpath(sim_dir, "gwhand.47")
+            if isfile(handoff_path)
+                if isfinite(scaling.zmbar) && scaling.zmbar > 0
+                    @info "Hand-off table of the compact pairs (gwhand.47)..."
+                    handoff = _handoff_records(
+                        handoff_path,
+                        _read_toml_or_empty(joinpath(dirname(sim_dir), "RUN_INFO.toml")),
+                    )
+                    results[:gw_handoff] = gw_handoff_table(
+                        handoff;
+                        tstar_myr = scaling.tscale,
+                        rbar_pc = scaling.rbar,
+                        zmbar_msun = scaling.zmbar,
+                        vstar_kms = scaling.vstar,
+                    )
+                else
+                    @warn "No M* in the stdout capture: hand-off table of gwhand.47 skipped"
+                end
+            end
         end
     end
     lap!("gw_catalogues")
@@ -1434,6 +1456,9 @@ function _finish_pipeline_phases(
             ),
         )
     end
+    if haskey(results, :gw_handoff) && !isempty(products_dir)
+        write_gw_handoff(joinpath(products_dir, "gw_handoff.csv"), results[:gw_handoff])
+    end
     if haskey(results, :progenitor_budget) && !isempty(products_dir)
         write_progenitor_budget(
             joinpath(products_dir, "progenitor_budget.csv"),
@@ -1696,6 +1721,7 @@ export KSPairListing, KSPairRecord, read_ks_pair_listing, read_all_ks_pair_listi
 export WidePairListing, WidePairRecord, read_wide_pair_listing, read_all_wide_pair_listings
 export HierarchyListingRecord, read_hierarchy_listing, HierarchyLogRecord, read_hierarchy_log
 export CollisionRecord, read_collision_log, CoalescenceRecord, read_coalescence_log
+export GWHandoffRecord, read_gw_handoff, handoff_kind, handoff_route
 export CMBodyRecord, read_cmbody_log, BinaryStageRecord, read_binary_stage_log
 export DegenerateRecord, read_degenerate_log, EscapedBinaryRecord, read_escaped_binary_log
 export HardestBinaryRecord, read_hardest_binary_log
@@ -1757,6 +1783,7 @@ export bh_remnant_mass,
     bh_merger_retention,
     write_bh_merger_retention
 export write_compact_binary_catalogue, write_escaped_binary_catalogue, write_gw_merger_catalogue
+export GWHandoffRow, gw_handoff_table, write_gw_handoff
 export write_ldc_galactic_binaries,
     GWObserverRow, gw_observer_catalogue, write_gw_observer_catalogue
 export peters_semi_major_axis, band_residence, eccentricity_after

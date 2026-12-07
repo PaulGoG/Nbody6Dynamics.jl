@@ -4,6 +4,24 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Added
+
+- Hand-off records of compact pairs. An engine tag after `v2026.07.28` writes `gwhand.47`: one line with the
+  state of a pair of compact bodies at the engine's coalescence test, and at the first check of a bound pair at
+  or above each of f₂₂ = 2 f_orb = 10⁻⁴, 10⁻³, 10⁻², 0.1, 1 and 10 Hz. `read_gw_handoff` reads the file into
+  `GWHandoffRecord`s (relative position and velocity, the engine's a and e, the Taylor data of the centre of
+  mass, perturbers, the nearest of them; `handoff_kind`, `handoff_route`), and `gw_handoff_table` gives one row
+  per record in physical units with the elements formed from the state vectors: a, e, pericentre in
+  Schwarzschild radii, f₂₂, Peters time, the orientation of the orbital plane in the frame of the run, true and
+  mean anomaly (with a flag where the stored phase is not that of the time of the record: an unperturbed pair,
+  a pair under slow-down), position, velocity, acceleration and jerk of the centre of mass, and a mark on a rung
+  that a restart or a new regularization wrote again. With `postprocess.gw_catalogues = true` the pipeline
+  writes the table as `gw_handoff.csv` when the run has the file (`write_gw_handoff`). The size of the file is
+  recorded at each launch with those of `coll.13` and `coal.24`, so the records a restart writes again are
+  removed.
+
 ## [0.13.0] — 2026-12-07
 
 ### Added
