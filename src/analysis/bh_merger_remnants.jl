@@ -216,14 +216,15 @@ function _bhrem_hbr16_spin(
         s += _BHREM_HBR16_K[i, j] * η^i * aeff^(j - 1)
     end
     ℓ = abs(Lisco - 2atot * (Eisco - 1) + s)
-    χf =
-        sqrt(
-            χ1^2 +
-            χ2^2 * q^4 +
-            2χ1 * χ2 * q^2 * cosθ12 +
-            2(χ1 * cos(θ1c) + χ2 * q^2 * cos(θ2c)) * ℓ * q +
-            (ℓ * q)^2,
-        ) / (1 + q)^2
+    # With the corrected polar angles the bracket is no squared norm: it is slightly
+    # negative around the zero of the remnant spin, where the spin is taken as zero
+    bracket =
+        χ1^2 +
+        χ2^2 * q^4 +
+        2χ1 * χ2 * q^2 * cosθ12 +
+        2(χ1 * cos(θ1c) + χ2 * q^2 * cos(θ2c)) * ℓ * q +
+        (ℓ * q)^2
+    χf = sqrt(max(bracket, 0.0)) / (1 + q)^2
     return min(χf, 1.0)
 end
 
@@ -244,7 +245,10 @@ E, L the specific energy and orbital angular momentum at the ISCO of a Kerr hole
 ã. The coefficients kᵢⱼ are those of the paper's (3, 4) table; k₀₀ is fixed so that equal
 masses without spins give χ = 0.68646. The paper fits the angle correction 0.024 with its
 smaller coefficient set; its use with the (3, 4) table is a choice shared with the engine
-routine, which moves the spin by at most the scatter of the fit, 0.006.
+routine, which moves the spin by at most the scatter of the fit, 0.006. With the
+corrected angles the bracket of the first line is not a squared norm; where it is
+negative (around the zero of the remnant spin: a heavier hole spinning against the
+orbit at q ≲ 0.3) the spin is zero, as in the engine routine.
 
 | argument | meaning | unit |
 |---|---|---|

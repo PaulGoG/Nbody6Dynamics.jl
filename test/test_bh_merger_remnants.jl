@@ -35,6 +35,10 @@ using StableRNGs: StableRNG
         m_small = 1.0e-6
         radiated = 1 + m_small - bh_remnant_mass(1.0, m_small, 0.0, 0.0)
         @test isapprox(radiated / m_small, 1 - 2 * sqrt(2) / 3; rtol = 1e-4)
+        # and of the prograde ISCO of an extreme Kerr hole, 1 - 1/√3 (equal spins: the
+        # spin-difference terms of the fit vanish)
+        radiated = 1 + m_small - bh_remnant_mass(1.0, m_small, 1.0, 1.0)
+        @test isapprox(radiated / m_small, 1 - 1 / sqrt(3); rtol = 2e-4)
         # either order of the bodies, the spins with their masses
         @test bh_remnant_mass(20.0, 30.0, 0.3, 0.7) == bh_remnant_mass(30.0, 20.0, 0.7, 0.3)
         # any one unit of mass
@@ -61,6 +65,34 @@ using StableRNGs: StableRNG
         end
         # test-particle limit: the spin of the heavier hole
         @test isapprox(bh_remnant_spin(1.0e-9, 0.7, 0.3, 0.2, -0.4, 0.1), 0.7; atol = 1e-7)
+        # Around the zero of the remnant spin the bracket under the square root is negative
+        # (the angle correction makes it no squared norm) and KGWSPN returns zero; values of
+        # the engine function at such a point and at two points beside it
+        @test bh_remnant_spin(0.25, 0.85, 0.85, -0.998369, -0.407, 0.35419) == 0.0
+        @test isapprox(
+            bh_remnant_spin(0.25, 0.85, 0.85, -0.99, -0.407, 0.35419),
+            6.3956479570457039e-2;
+            atol = 1e-13,
+        )
+        @test isapprox(
+            bh_remnant_spin(0.25, 0.85, 0.85, -0.9, -0.5, 0.2),
+            2.1657137022160453e-1;
+            atol = 1e-13,
+        )
+        r0 = bh_merger_remnant(32.0, 8.0, 0.85, 0.85; cos_theta1 = -0.998369, cos_theta2 = -0.407, delta_phi = π)
+        @test r0.chi_remnant == 0.0
+        # the natal pair of the Geneva model for 32 + 8 M☉ at Z = 0.0005 (0.85, 0.85) reaches
+        # that region in 4 of 10⁴ isotropic draws: the probability has to come back
+        geneva = bh_retention_probability(
+            32.0,
+            8.0,
+            100.0;
+            rng = StableRNG(1),
+            n_draws = 20_000,
+            spin_model = :geneva,
+            metallicity = 0.0005,
+        )
+        @test 0 ≤ geneva.p_retained ≤ 1
         @test 0 ≤ bh_remnant_spin(1.0, 1.0, 1.0, 1.0, 1.0, 1.0) ≤ 1
         @test_throws ArgumentError bh_remnant_spin(0.0, 0.5, 0.5, 1.0, 1.0, 1.0)
         @test_throws ArgumentError bh_remnant_spin(1.5, 0.5, 0.5, 1.0, 1.0, 1.0)
