@@ -220,16 +220,30 @@ function _collision_logs!(results::Dict{Symbol,Any}, sim_dir::AbstractString)
 end
 
 """
-    _catalogue_cluster_escape(snapshots, scaling) -> Union{Nothing,Function}
+    _catalogue_cluster_escape(snapshots, scaling; kz = Int[]) -> Union{Nothing,Function}
 
 [`snapshot_cluster_escape`](@ref) for the merger catalogue of the pipeline, or `nothing`
-with a warning when the length or the velocity unit of the stdout capture differs from
-that of the snapshots: the catalogue divides the positions of the recoil lines by the
-length unit and multiplies the escape speed by the velocity unit, and a capture without
-the two has them as 1 ([`extract_scaling`](@ref)).
+with a warning in two cases. The first is a run with the static black hole of
+`[merger.mbh]` (`KZ(44) > 0` in `kz`, the options of the stdout capture): its potential is
+not among the stars of the snapshots, and the escape speed without it would be too low.
+The second is a length or a velocity unit of the stdout capture that differs from that of
+the snapshots: the catalogue divides the positions of the recoil lines by the length unit
+and multiplies the escape speed by the velocity unit, and a capture without the two has
+them as 1 ([`extract_scaling`](@ref)). An empty `kz` (no options echo) is taken as a run
+without the black hole.
 """
-function _catalogue_cluster_escape(snapshots::AbstractVector{Snapshot}, scaling)
+function _catalogue_cluster_escape(
+    snapshots::AbstractVector{Snapshot},
+    scaling;
+    kz::AbstractVector{<:Integer} = Int[],
+)
     isempty(snapshots) && return nothing
+    if length(kz) ≥ 44 && kz[44] > 0
+        @warn "The run has the static black hole of [merger.mbh] (KZ(44) = $(kz[44])), whose " *
+              "potential the snapshots do not hold: the merger catalogue is written without the " *
+              "escape speed of the cluster"
+        return nothing
+    end
     h = first(snapshots).header
     agrees(a, b) = isfinite(a) && isfinite(b) && isapprox(a, b; rtol = 1e-3)
     if !(agrees(rbar(h), scaling.rbar) && agrees(vstar(h), scaling.vstar))
@@ -770,7 +784,8 @@ function postprocess(
                     escapers = get(results, :escapers, EscaperRecord[]),
                     cluster_escape = _catalogue_cluster_escape(
                         get(results, :snapshots, Snapshot[]),
-                        scaling,
+                        scaling;
+                        kz = results[:diagnostics].kz,
                     ),
                 ),
             )

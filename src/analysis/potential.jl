@@ -98,8 +98,10 @@ in the potential of the stars of `snap`: `√(−2Φ)` in N-body velocity units
 Massless stars (the ghosts the engine leaves behind a merger), stars with a
 non-finite coordinate and the names in `exclude_names` are left out, which
 removes the mutual potential of the two bodies of a merger from the potential
-at their place. The cluster is taken as isolated, so in a tidal field the value
-is an upper bound of the speed needed to reach the tidal boundary. Returns
+at their place. The potential is that of the stars of the snapshot alone. In a
+tidal field the value is an upper bound of the speed needed to reach the tidal
+boundary; a mass that is not among the stars, such as the static black hole of
+`[merger.mbh]`, is not included, and with one the value is a lower bound. Returns
 `NaN` when no star is left or the potential is not negative; throws
 `ArgumentError` for a point that is not finite.
 """

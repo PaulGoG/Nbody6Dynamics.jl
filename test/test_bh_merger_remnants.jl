@@ -79,7 +79,15 @@ using StableRNGs: StableRNG
             2.1657137022160453e-1;
             atol = 1e-13,
         )
-        r0 = bh_merger_remnant(32.0, 8.0, 0.85, 0.85; cos_theta1 = -0.998369, cos_theta2 = -0.407, delta_phi = π)
+        r0 = bh_merger_remnant(
+            32.0,
+            8.0,
+            0.85,
+            0.85;
+            cos_theta1 = -0.998369,
+            cos_theta2 = -0.407,
+            delta_phi = π,
+        )
         @test r0.chi_remnant == 0.0
         # the natal pair of the Geneva model for 32 + 8 M☉ at Z = 0.0005 (0.85, 0.85) reaches
         # that region in 4 of 10⁴ isotropic draws: the probability has to come back

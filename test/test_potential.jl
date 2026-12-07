@@ -135,6 +135,26 @@ end
     @test Float64(Float32(0.3)) > 0.3
     @test snapshot_cluster_escape([pair_at(0.3, 1.0)])(0.3, origin, (0, 0))[1] ≈ 2.0
 
+    # The potential is taken where the two bodies are in the snapshot (their centre of mass
+    # there), which follows a host that moves between the snapshot and the merger; every name
+    # given is left out of the sources
+    moved = _integrals_snapshot(
+        [1.0, 3.0, 6.0, 2.0],
+        [9.0 11.0 10.5 13.5; 0.0 0.0 2.0 0.0; 0.0 0.0 0.0 0.0],
+        zeros(3, 4);
+        t = 1.0,
+    )
+    follow = snapshot_cluster_escape([moved])
+    # bodies 1 and 2 (masses 1 and 3) at x = 9 and 11: centre of mass at x = 10.5; source 3
+    # (mass 6) at distance 2 from it, source 4 (mass 2) at distance 3
+    v, t_used = follow(1.5, origin, (1, 2))
+    @test v ≈ sqrt(2 * (6.0 / 2 + 2.0 / 3)) && t_used == 1.0
+    # a third name is no source
+    @test follow(1.5, origin, (1, 2, 4))[1] ≈ sqrt(2 * 6.0 / 2)
+    # one of the two bodies is not in the snapshot: the point given, the names left out
+    v, _ = follow(1.5, (10.5, 0.0, 0.0), (1, 9))
+    @test v ≈ sqrt(2 * (3.0 / 0.5 + 6.0 / 2 + 2.0 / 3))
+
     # The pipeline gives the catalogue no provider when the units of the stdout capture are not
     # those of the snapshots (a capture without them has a length and a velocity unit of 1)
     nd = Nbody6Dynamics
@@ -150,6 +170,19 @@ end
         units(1.0, 3.2),
     )) === nothing
     @test nd._catalogue_cluster_escape(Snapshot[], units(1.0, 1.0)) === nothing
+    # nor in a run with the static black hole (KZ(44) of the options the capture echoes), whose
+    # potential the snapshots do not hold: the speed without it would be too low
+    options(kz44) = [zeros(Int, 43); kz44; zeros(Int, 6)]
+    @test (@test_logs (:warn, r"static black hole") nd._catalogue_cluster_escape(
+        snaps,
+        units(1.0, 1.0);
+        kz = options(1),
+    )) === nothing
+    @test nd._catalogue_cluster_escape(snaps, units(1.0, 1.0); kz = options(0))(
+        1.5,
+        origin,
+        (0, 0),
+    )[1] ≈ 2.0
 end
 
 @testset "Reduced systems" begin

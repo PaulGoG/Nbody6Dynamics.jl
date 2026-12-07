@@ -270,6 +270,30 @@
         @test isapprox(g.mass_radiated_msun, g.m1_msun + g.m2_msun - g.m_remnant_msun; rtol = 3e-6)
         @test !g.overflow && !r.overflow
         @test isnan(g.v_esc_kms) && g.index1 == 0
+        # The same line with the values of a merger with spins under kicktype = −2: each of the 26
+        # values differs from its neighbours, so an exchange of two fields would show. The numbers
+        # are those of a line of the routine for 30 + 20 M☉ with spins 0.7 and 0.3 (the first of the
+        # record lines in test_bh_merger_remnants.jl), written into the fields of the line above;
+        # with the recoil off the kick speed is zero and the fits are printed all the same
+        spinning =
+            " GW remnant:    TIME[NB] NAM12 K12   2.503906250E+02         7         3  14  14 PAT" *
+            "H KICKTYPE BHSPINFL    1  -2   5 M12[M*]   3.0000000E+01  2.0000000E+01 CHI12   7.00" *
+            "000E-01  3.00000E-01 COSTH12 DPHI PHASE  -4.37695E-01 -3.40201E-01  2.47831E+00  2.1" *
+            "9644E-01 Q ETA   6.66667E-01  2.40000E-01 VM VPERP VPAR VFIT VKICK[km/s]   1.07385E+" *
+            "02 -5.68370E+01  1.33215E+03  1.34141E+03  0.00000E+00 MF[M*] CHIF DM[M*]   4.803124" *
+            "4E+01  6.05443E-01  1.96876E+00"
+        s = first(parse_one(spinning))
+        @test s.kind === :gw_remnant && s.time_nb == 250.390625
+        @test (s.name1, s.name2, s.kstar1, s.kstar2) == (7, 3, 14, 14)
+        @test (s.path, s.kick_option, s.bh_spin_option) == (1, -2, 5)
+        @test (s.m1_msun, s.m2_msun, s.spin1, s.spin2) == (30.0, 20.0, 0.7, 0.3)
+        @test (s.cos_theta1, s.cos_theta2) == (-0.437695, -0.340201)
+        @test (s.delta_phi, s.merger_phase) == (2.47831, 0.219644)
+        @test (s.q_ratio, s.eta) == (0.666667, 0.24)
+        @test (s.v_m_kms, s.v_perp_kms, s.v_par_kms) == (107.385, -56.837, 1332.15)
+        @test (s.v_fit_kms, s.v_kick_kms) == (1341.41, 0.0)
+        @test (s.m_remnant_msun, s.chi_remnant, s.mass_radiated_msun) ==
+              (48.031244, 0.605443, 1.96876)
     end
 
     @testset "GR CAPTURE and GR FLYBY (GWCAPT)" begin

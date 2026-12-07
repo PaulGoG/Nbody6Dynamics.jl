@@ -856,7 +856,7 @@ counted from the escape.
 | `t_band_in_myr`, `t_band_out_myr` | times to the entry of f₂₂ into the band and to its exit ([`band_residence`](@ref)) | Myr |
 | `f_gw22_now_hz`, `e_now`, `a_now_au` | state at `t_now_myr` after GW decay since the escape ([`eccentricity_after`](@ref)) | Hz, —, au |
 | `t_to_merge_from_now_myr` | coalescence time of that state | Myr |
-| `flag_kept_in_sim` | `false` when esc.11 lists the pair within a relative 10⁻⁶ of `t_esc_myr` (the engine removed it), `true` otherwise. The engine writes a removed pair to esc.11 under the name of its centre of mass (`name_cm`); a record under the name of a component counts as well | — |
+| `flag_kept_in_sim` | `false` when esc.11 lists the pair at `t_esc_myr`, within the relative tolerance that the printed digits of the two times admit (the engine removed it), `true` otherwise. The engine writes a removed pair to esc.11 under the name of its centre of mass (`name_cm`); a record under the name of a component counts as well. The `HIARCH ESCAPE` line of a hierarchy prints no c.m. name, and esc.11 lists the hierarchy under the negative name of its centre of mass: for such a row a record with a negative name at the escape time counts | — |
 | `amp_ldc22_kpc` | LDC 22-mode amplitude [`gw_amplitude_ldc`](@ref)(𝓜, f₂₂) of the escape orbit at 1 kpc | kpc |
 | `h2_avg_kpc` | orientation-averaged strain of the n = 2 harmonic, [`gw_harmonic_strain`](@ref) at 1 kpc | kpc |
 | `hc2_kpc` | characteristic strain of the n = 2 harmonic, [`gw_characteristic_strain`](@ref) at 1 kpc | kpc |
@@ -1021,11 +1021,18 @@ function escaped_binary_catalogue(
                 t_left = gw_inspiral_time(m1, m2, a_now, e_now) / _GWCAT_YR_PER_MYR
             end
         end
-        # esc.11 lists an escaping pair under the name of its centre of mass
+        # esc.11 lists an escaping pair under the name of its centre of mass, and an escaping
+        # hierarchy under the negative name of its centre of mass, which the HIARCH ESCAPE line
+        # does not print
+        hierarchy = rec.kind === :hierarchy_escape
         listed = any(
             r ->
-                (r.name == n1 || r.name == n2 || (rec.name_cm != 0 && r.name == rec.name_cm)) &&
-                abs(r.time_myr - t_esc_myr) ≤ _GWCAT_ESC_RTOL * abs(t_esc_myr),
+                (
+                    r.name == n1 ||
+                    r.name == n2 ||
+                    (rec.name_cm != 0 && r.name == rec.name_cm) ||
+                    (hierarchy && r.name < 0)
+                ) && abs(r.time_myr - t_esc_myr) ≤ _GWCAT_ESC_RTOL * abs(t_esc_myr),
             escapers,
         )
         push!(
@@ -1101,26 +1108,30 @@ GR TIDES) of the pair at or before the merger.
 | `channel` | `channel` of the [`CoalescenceRecord`](@ref) of coal.24; `:collision` for a record of coll.13, where the engine writes the mergers of KS pairs and chains under stellar evolution, the mergers by gravitational radiation among them | — |
 | `a_trigger_au`, `e_trigger` | orbit of the trigger state | au, — |
 | `q_peri_trigger_rs` | its pericentre a(1 − e) over 2GM/c² of the total mass | — |
-| `trigger_kind` | the engine's coalescence test met by the trigger state: `:q25rs` (the pericentre the decay record prints behind its step, or a(1 − e) of the record, within 25 Schwarzschild radii, or below SEPMRG), `:tgr_lt_torb` (TGR < T_orb); else `:chain` for a chain coalescence of coal.24; else `:inspiral` when the Peters time of the state ends before the merger record, within 10⁻⁵ of the time (the six printed digits of a decay record); else `:unknown` | — |
+| `trigger_kind` | the engine's coalescence test met by the trigger state: `:q25rs` (the pericentre the decay record prints behind its step, or a(1 − e) of the record, within 25 Schwarzschild radii), `:tgr_lt_torb` (TGR < T_orb); else `:chain` for a chain coalescence of coal.24; else `:inspiral` when the Peters time of the state ends at the merger record: it equals the time from the decay record to the merger record within 10⁻⁵ of the time (the six printed digits of a decay record); else `:unknown` | — |
 | `v_kick_kms` | recoil speed of the matching `GW recoil:` line | km s⁻¹ |
 | `spin1`, `spin2` | dimensionless spins of `name1` and `name2` before the merger, from the `GW remnant:` line (engine fork ≥ `v2026.07.28`), matched by name. Without that line they are the two spins of the `GW recoil:` line, by its names, which on the older tags are the remnant spin of an aligned-spin fit, written twice | — |
 | `v_esc_kms` | VESC of the `GW recoil:` line, √(2M/R + 4)·V* of the pair itself: no escape speed of the cluster (on tags before `v2026.07.28` printed with a KS index that may be stale) | km s⁻¹ |
 | `retained` | `v_kick_kms < v_esc_kms`; `false` when either is `NaN`. With `v_esc_kms` as above this says nothing about the cluster: whether the remnant stays is in `t_remnant_escape_myr`, and `v_esc_cluster_kms` is the escape speed of the cluster | — |
 | `e_at_fref_hi` | e when f₂₂ of the trigger state reaches 10 Hz; `NaN` when already above | — |
-| `generation` | the number of mergers in the merger tree that ends in this one, this one included: 1 + the earlier mergers in the histories of the two bodies, the remnant of a merger carrying the mergers of both under whichever of the two names it keeps. 1 is a merger of two bodies that have not merged before; the labels of the literature by the generations of the two components (1g+2g, 2g+2g) are not in the catalogue: a 2g+2g merger and a 3g+1g merger both have 3 | — |
+| `generation` | the number of mergers in the merger tree that ends in this one, this one included: 1 + the earlier mergers in the histories of the two bodies, the remnant of a merger carrying the mergers of both under whichever of the two names it keeps, also through a later collision with a body that is not compact (a record of either file that makes no row). 1 is a merger of two bodies that have not merged before; the labels of the literature by the generations of the two components (1g+2g, 2g+2g) are not in the catalogue: a 2g+2g merger and a 3g+1g merger both have 3 | — |
 | `span_primordial` | the covering [`BinarySpan`](@ref) is primordial | — |
 | `chi_remnant` | dimensionless spin of the remnant, from the `GW remnant:` line (`NaN` without one) | — |
 | `mass_radiated_msun` | mass removed from the remnant by the engine for the radiated energy, from that line (two black holes; `NaN` without the line) | M☉ |
 | `kick_option`, `bh_spin_option` | `kicktype` and `bhspinfl` of the run, from that line (`KICK_OPTION_ABSENT` and −1 without it) | — |
-| `v_esc_cluster_kms` | escape speed from the cluster at the place of the merger: [`cluster_escape_speed`](@ref) at the position of the `GW recoil:` line, without the two bodies, in the snapshot the `cluster_escape` argument chose, times `vstar_kms`; `NaN` without that argument or without a recoil line | km s⁻¹ |
+| `v_esc_cluster_kms` | escape speed from the cluster at the place of the merger: [`cluster_escape_speed`](@ref) in the snapshot the `cluster_escape` argument chose, times `vstar_kms`, without the two bodies and every body of their histories (the bodies they absorbed). With [`snapshot_cluster_escape`](@ref) the place is the centre of mass of the two bodies in that snapshot when both are in it with a positive mass and finite coordinates, which follows a host cluster that moves between the snapshot and the merger, else the position of the `GW recoil:` line; `NaN` without that argument or without a recoil line | km s⁻¹ |
 | `t_potential_myr` | time of the snapshot that potential is from | Myr |
-| `t_remnant_escape_myr` | time at which the remnant leaves the run before it merges again: the first record, at or after the merger and before the next merger that names `name1` or `name2`, of an escaper with one of the two names and a mass above zero (esc.11) or of an escaping pair or hierarchy with one of them among the components its escape line names. `NaN` when there is none: the remnant stayed or merged again, left as the outer body of a hierarchy or in a quadruple (those lines do not name it), or the run keeps its escapers | Myr |
+| `t_remnant_escape_myr` | time at which the remnant leaves the run before it merges again: the first record, at or after the merger and before the next merger of the remnant, of an escaper with one of its names and a mass above zero (esc.11) or of an escaping pair or hierarchy with one of them among the components its escape line names. Its names are `name1`, `name2` and both names of every later collision with a body that is not compact, before the next merger, that names one of its names already (the product can take the name of the other body). `NaN` when there is none: the remnant stayed or merged again, left as the outer body of a hierarchy or in a quadruple (those lines do not name it), or the run keeps its escapers | Myr |
 
 The remnant of a merger takes the name of the progenitor with the larger
 initial mass (`coal.f` exchanges the names when BODY0(I1) < BODY0(I2)),
 which the coal.24 record does not carry; the absorbed body becomes a ghost
 and its name does not recur, so a later record that names either component
-of an earlier merger concerns its remnant, and `generation` counts both.
+of an earlier merger concerns its remnant, and `generation` counts both. A
+collision of the remnant with a body that is not compact (`cmbody.f` names
+the product after the heavier body) passes the remnant on under the name of
+that body, so the lineage of a remnant, its next merger and its escape are
+followed through the records of every pair of types.
 """
 Base.@kwdef struct GWMergerRow
     t_merge_nb::Float64
@@ -1158,7 +1169,7 @@ end
 
 """
 Trigger class of a merger from the last GW decay record of the pair (`nothing` without one).
-`inspiral_done` says that the Peters time of that record ends before the merger record.
+`inspiral_done` says that the Peters time of that record ends at the merger record.
 """
 function _gwcat_trigger_kind(
     ev::Union{Nothing,GWEvent},
@@ -1169,7 +1180,6 @@ function _gwcat_trigger_kind(
     inspiral_done::Bool,
 )::Symbol
     if ev !== nothing
-        ev.qperi_nb < ev.sep_merge_nb && return :q25rs
         # the engine's test: the pericentre behind the step against the radius it prints
         ev.qperi_nb < _GWCAT_TRIGGER_RS * ev.rschw_nb && return :q25rs
         a_au * (1 - e) ≤ _GWCAT_TRIGGER_RS * rs_au && return :q25rs
@@ -1255,22 +1265,32 @@ does not say whether the two bodies merged as a KS pair or inside a chain (the e
 - `escapers`: escaper records of the run, from [`read_escapers`](@ref). With the escape lines
   of pairs and hierarchies in `log` (esc.11 lists those under the name of their centre of
   mass) they give `t_remnant_escape_myr`: the first escape, at or after a merger and before
-  the next merger that names one of its two bodies, of a body with one of the two names
+  the next merger of the remnant, of a body with one of the names of the remnant
 - `cluster_escape`: `nothing`, or a callable
-  `cluster_escape(t_merge_nb::Float64, point_nb::NTuple{3,Float64}, names::NTuple{2,Int})`
-  returning `(v_esc_nb, t_snapshot_nb)`: the escape speed of the cluster [N-body velocity] at
-  `point_nb` [N-body length, the frame of the snapshots] without the bodies `names`, and the
-  N-body time of the snapshot it used (`(NaN, NaN)` when it has none). It is called once per
-  merger whose `GW recoil:` line carries a finite position, with that position over R̄ and the
-  names of the record, and gives `v_esc_cluster_kms` (times `vstar_kms`) and `t_potential_myr`
-  (times `tstar_myr`)
+  `cluster_escape(t_merge_nb::Float64, point_nb::NTuple{3,Float64}, names::Vector{Int})`
+  returning `(v_esc_nb, t_snapshot_nb)`: the escape speed of the cluster [N-body velocity]
+  without the bodies `names`, and the N-body time of the snapshot it used (`(NaN, NaN)` when
+  it has none). It is called once per merger whose `GW recoil:` line carries a finite
+  position, with that position over R̄ as `point_nb` [N-body length, the frame of the
+  snapshots] and as `names` the two names of the record followed by the other names of the
+  histories of the two bodies (the bodies they absorbed in earlier mergers and collisions)
+  in ascending order; all of them are left out of the sources. It gives `v_esc_cluster_kms`
+  (times `vstar_kms`) and `t_potential_myr` (times `tstar_myr`). The provider of
+  [`snapshot_cluster_escape`](@ref) evaluates the potential at the centre of mass of the
+  first two `names` in its snapshot when both are there with a positive mass and finite
+  coordinates, else at `point_nb`
 
 The trigger state is the latest GW decay [`GWEvent`](@ref) (`:gw_decay_step`,
 `:gw_ksint`, `:gw_tides`) of the same unordered pair with
-`time_nb ≤ t_merge_nb`; the recoil columns come from the `:gw_recoil` event of
-the pair nearest in time. The covering span is the first span of the pair
-with `t_form_nb ≤ t_merge_nb ≤ t_end_nb + 0.01 NB`, the tolerance of the F9.2
-stamps. Generations count earlier rows in time order. Throws an
+`time_nb ≤ t_merge_nb`, where `time_nb` may lie up to a relative 10⁻⁵ above
+`t_merge_nb` (a decay line prints six digits of its time, a decay at the time of
+the merger can be printed above it); the recoil columns come from the
+`:gw_recoil` event of the pair nearest in time. The covering span is the first
+span of the pair with `t_form_nb ≤ t_merge_nb ≤ t_end_nb + 0.01 NB`, the
+tolerance of the F9.2 stamps. Generations count earlier rows in time order,
+the remnant followed by name through the records of coal.24 and coll.13 of
+every pair of types: a collision with a body that is not compact adds no
+merger but can pass the remnant on under the name of that body. Throws an
 `ArgumentError` for a non-positive unit.
 
 # Example
@@ -1319,28 +1339,55 @@ function gw_merger_catalogue(
     decays = _gwcat_gw_index(log, _GWCAT_PETERS_KINDS)
     recoils = _gwcat_gw_index(log, (:gw_recoil,))
     remnant_lines = _gwcat_gw_index(log, (:gw_remnant,))
+    # Every record of both files: a collision of a remnant with a body that is not compact can
+    # give the product the name of that body, under which the remnant merges or escapes later.
+    # Rows are made for the compact pairs only
     records = _GWCatMerger[]
     for c in coalescences
-        _gwcat_compact(c.kstar1, c.kstar2) && push!(records, _gwcat_merger(c))
+        push!(records, _gwcat_merger(c))
     end
     for c in collisions
-        _gwcat_compact(c.kstar1, c.kstar2) && push!(records, _gwcat_merger(c))
+        push!(records, _gwcat_merger(c))
     end
     # stable: at equal times the records keep the order coal.24, coll.13
     sort!(records; by = c -> c.time_nb, alg = MergeSort)
-    # Time [Myr] of the next record that names a body of each record: the remnant keeps one of
-    # the two names (the other is a ghost's and does not recur), so this is its next merger
+    is_compact = Bool[_gwcat_compact(c.kstar1, c.kstar2) for c in records]
+    # Time [Myr] of the next compact merger of the product of each record: the product keeps one
+    # of the two names (the other is a ghost's and does not recur), and a record that is not
+    # compact passes the product on under one of its two names
     next_merger_myr = fill(Inf, length(records))
     later = Dict{Int,Float64}()
     for i in reverse(eachindex(records))
         c = records[i]
-        next_merger_myr[i] = min(get(later, c.name1, Inf), get(later, c.name2, Inf))
-        later[c.name1] = later[c.name2] = c.time_nb * tstar
+        t_later = min(get(later, c.name1, Inf), get(later, c.name2, Inf))
+        if is_compact[i]
+            next_merger_myr[i] = t_later
+            t_later = c.time_nb * tstar
+        end
+        # a name that is not positive identifies no body and links no records
+        c.name1 > 0 && (later[c.name1] = t_later)
+        c.name2 > 0 && (later[c.name2] = t_later)
     end
 
+    # Compact mergers and names of the bodies in the history of the body that carries each name
     remnants = Dict{Int,Int}()
+    histories = Dict{Int,Set{Int}}()
+    no_history = Set{Int}()
     rows = GWMergerRow[]
     for (i, c) in enumerate(records)
+        # a new set, shared by the two names, never modified after this record
+        history = union(get(histories, c.name1, no_history), get(histories, c.name2, no_history))
+        c.name1 > 0 && push!(history, c.name1)
+        c.name2 > 0 && push!(history, c.name2)
+        c.name1 > 0 && (histories[c.name1] = history)
+        c.name2 > 0 && (histories[c.name2] = history)
+        inherited = get(remnants, c.name1, 0) + (c.name2 == c.name1 ? 0 : get(remnants, c.name2, 0))
+        if !is_compact[i]
+            c.name1 > 0 && (remnants[c.name1] = inherited)
+            c.name2 > 0 && (remnants[c.name2] = inherited)
+            continue
+        end
+
         key = _gwcat_key(c.name1, c.name2)
         t = c.time_nb
 
@@ -1367,10 +1414,12 @@ function gw_merger_catalogue(
                 e_hi = _gwcat_time_to_frequency(mt1, mt2, a_trig, e_trig, _GWCAT_FREF_HZ[2], :f22).e
                 # The engine tests for the coalescence behind the last decay it applied, so the last
                 # record can lie above the test: the decay ran into it when the Peters time of the
-                # record ends before the merger record, within the resolution of the record's time
+                # record ends at the merger record, within the resolution of the record's time. A
+                # record far before the merger whose Peters time ended long ago does not qualify
                 t_gw_myr = gw_inspiral_time(mt1, mt2, a_trig, e_trig) / _GWCAT_YR_PER_MYR
                 gap_myr = max(t - trigger.time_nb, 0.0) * tstar
-                inspiral_done = t_gw_myr ≤ gap_myr + _GWCAT_RECORD_TIME_RESOLUTION * abs(t) * tstar
+                tol_myr = _GWCAT_RECORD_TIME_RESOLUTION * abs(t) * tstar
+                inspiral_done = t_gw_myr ≤ gap_myr + tol_myr && gap_myr ≤ t_gw_myr + tol_myr
             end
         end
 
@@ -1398,16 +1447,19 @@ function gw_merger_catalogue(
         end
 
         span = _gwcat_covering_span(span_index, c.name1, c.name2, t, _SPAN_JOIN_TOL)
-        generation =
-            1 + get(remnants, c.name1, 0) + (c.name2 == c.name1 ? 0 : get(remnants, c.name2, 0))
+        generation = 1 + inherited
         # Either name may be the remnant's (coal.f, cmbody.f: the larger mass); the other is
         # a ghost's. Both carry the mergers of the two bodies from here on
-        remnants[c.name1] = generation
-        remnants[c.name2] = generation
+        c.name1 > 0 && (remnants[c.name1] = generation)
+        c.name2 > 0 && (remnants[c.name2] = generation)
 
         v_esc_cluster = t_potential = NaN
         if cluster_escape !== nothing && recoil !== nothing && all(isfinite, recoil.x1_pc)
-            result = cluster_escape(t, recoil.x1_pc ./ rbar, (c.name1, c.name2))
+            # the two bodies, then those they absorbed before, which an earlier snapshot can
+            # still hold as massive bodies
+            exclude = Int[c.name1, c.name2]
+            append!(exclude, sort!([n for n in history if n != c.name1 && n != c.name2]))
+            result = cluster_escape(t, recoil.x1_pc ./ rbar, exclude)
             v_esc_nb::Float64 = Float64(result[1])
             t_snapshot_nb::Float64 = Float64(result[2])
             v_esc_cluster = v_esc_nb * vstar
@@ -1419,8 +1471,19 @@ function gw_merger_catalogue(
         escape_from = t_merge_myr - _GWCAT_RECORD_TIME_RESOLUTION * abs(t_merge_myr)
         t_next = next_merger_myr[i]
         escape_until = isfinite(t_next) ? t_next - _GWCAT_RECORD_TIME_RESOLUTION * abs(t_next) : Inf
+        # Names of the remnant until its next merger: the two of the record and both names of
+        # every later record that is not compact and names one of them already
+        lineage = Int[n for n in (c.name1, c.name2) if n > 0]
+        for j in (i + 1):length(records)
+            d = records[j]
+            d.time_nb * tstar < t_next || break
+            is_compact[j] && continue
+            (d.name1 in lineage || d.name2 in lineage) || continue
+            (d.name1 > 0 && !(d.name1 in lineage)) && push!(lineage, d.name1)
+            (d.name2 > 0 && !(d.name2 in lineage)) && push!(lineage, d.name2)
+        end
         t_remnant_escape = NaN
-        for name in (c.name1, c.name2), te in get(escape_times, name, Float64[])
+        for name in lineage, te in get(escape_times, name, Float64[])
             escape_from ≤ te < escape_until || continue
             (isnan(t_remnant_escape) || te < t_remnant_escape) && (t_remnant_escape = te)
         end
@@ -1477,15 +1540,23 @@ end
 
 Provider of the `cluster_escape` argument of [`gw_merger_catalogue`](@ref) from the
 snapshots of a run. The function it returns takes the time of a merger [N-body], a point
-[N-body length] and the names of the two bodies, and returns
-[`cluster_escape_speed`](@ref) at that point, without the two bodies, in the last snapshot
-at or before the merger, together with the time of that snapshot; `(NaN, NaN)` when no
-snapshot lies at or before the merger. The snapshots may come in any order.
+[N-body length] and `names`, the two bodies of the merger first, and returns
+[`cluster_escape_speed`](@ref) without the bodies `names` in the last snapshot at or before
+the merger, together with the time of that snapshot; `(NaN, NaN)` when no snapshot lies at
+or before the merger. The potential is evaluated at the centre of mass of the first two
+`names` in that snapshot (their positions there, weighted by their masses there) when both
+are in it with a positive mass and finite coordinates, which follows a host cluster that
+moves between the snapshot and the merger; otherwise at the point. The snapshots may come
+in any order.
 """
 function snapshot_cluster_escape(snapshots::AbstractVector{Snapshot})
     times = Float64[time_nb(s.header) for s in snapshots]
     order = sortperm(times)
-    return function (t_merge_nb::Float64, point_nb::NTuple{3,Float64}, names::NTuple{2,Int})
+    return function (
+        t_merge_nb::Float64,
+        point_nb::NTuple{3,Float64},
+        names::Union{Tuple{Vararg{Integer}},AbstractVector{<:Integer}},
+    )
         chosen = 0
         # the header holds the time as a Float32, which can lie above the time it stands for
         latest = t_merge_nb + 1.0e-6 * max(1.0, abs(t_merge_nb))
@@ -1494,9 +1565,41 @@ function snapshot_cluster_escape(snapshots::AbstractVector{Snapshot})
             chosen = i
         end
         chosen == 0 && return (NaN, NaN)
-        v_esc_nb = cluster_escape_speed(snapshots[chosen], point_nb; exclude_names = names)
+        snap = snapshots[chosen]
+        place = _gwcat_pair_centre(snap, names, point_nb)
+        v_esc_nb = cluster_escape_speed(snap, place; exclude_names = names)
         return (v_esc_nb, times[chosen])
     end
+end
+
+"""Index of the body `name` in `snap` with a positive mass and finite coordinates; 0 without one."""
+function _gwcat_snapshot_body(snap::Snapshot, name::Int)::Int
+    for i in eachindex(snap.name)
+        (Int(snap.name[i]) == name && snap.mass[i] > 0) || continue
+        (isfinite(snap.pos[1, i]) && isfinite(snap.pos[2, i]) && isfinite(snap.pos[3, i])) &&
+            return i
+    end
+    return 0
+end
+
+"""Centre of mass of the first two `names` in `snap` when both are found by `_gwcat_snapshot_body`, else `point`."""
+function _gwcat_pair_centre(
+    snap::Snapshot,
+    names::Union{Tuple{Vararg{Integer}},AbstractVector{<:Integer}},
+    point::NTuple{3,Float64},
+)::NTuple{3,Float64}
+    length(names) ≥ 2 || return point
+    i1 = _gwcat_snapshot_body(snap, Int(names[1]))
+    i2 = _gwcat_snapshot_body(snap, Int(names[2]))
+    (i1 == 0 || i2 == 0) && return point
+    m1 = Float64(snap.mass[i1])
+    m2 = Float64(snap.mass[i2])
+    M = m1 + m2
+    return (
+        (m1 * Float64(snap.pos[1, i1]) + m2 * Float64(snap.pos[1, i2])) / M,
+        (m1 * Float64(snap.pos[2, i1]) + m2 * Float64(snap.pos[2, i2])) / M,
+        (m1 * Float64(snap.pos[3, i1]) + m2 * Float64(snap.pos[3, i2])) / M,
+    )
 end
 
 # ---------------------------------------------------------------------------

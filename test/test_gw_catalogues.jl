@@ -369,7 +369,34 @@ using StableRNGs: StableRNG
         )
         @test !at(250.5 * tstar * (1 + 8.0e-6)).flag_kept_in_sim
         @test at(250.5 * tstar * (1 + 1.0e-4)).flag_kept_in_sim
+        # The line of an escaping hierarchy names the inner pair and no centre of mass; esc.11
+        # lists the hierarchy under the negative name of its centre of mass
+        evlog.escape[end] = BinaryEscapeEvent(;
+            (k => getfield(as_logged, k) for k in fieldnames(BinaryEscapeEvent) if k !== :kind)...,
+            kind = :hierarchy_escape,
+        )
+        in_hierarchy(name) = only(
+            nd.escaped_binary_catalogue(
+                evlog;
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                escapers = [EscaperRecord(250.5 * tstar, 60.0, 0.0, 10.0, 14, name, 0.0, 0.0)],
+            ),
+        )
+        @test !in_hierarchy(-10007).flag_kept_in_sim
+        @test in_hierarchy(10008).flag_kept_in_sim
         evlog.escape[end] = as_logged
+        # for the line of a pair a negative name at that time is another system's
+        @test only(
+            nd.escaped_binary_catalogue(
+                evlog;
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                escapers = [EscaperRecord(250.5 * tstar, 60.0, 0.0, 10.0, 14, -10007, 0.0, 0.0)],
+            ),
+        ).flag_kept_in_sim
         x = only(
             nd.escaped_binary_catalogue(
                 evlog;
@@ -513,7 +540,7 @@ using StableRNGs: StableRNG
                 x2_pc = (1.0, -0.5, 0.25),
             ),
         )
-        calls = Tuple{Float64,NTuple{3,Float64},NTuple{2,Int}}[]
+        calls = Tuple{Float64,NTuple{3,Float64},Vector{Int}}[]
         escape(t, point, names) = (push!(calls, (t, point, names)); (2.5f0, 699))
         gone(t_nb, name, mass) = EscaperRecord(t_nb * tstar, mass, 0.1, 50.0, 14, name, 0.0, 0.0)
         located = nd.gw_merger_catalogue(
@@ -533,7 +560,39 @@ using StableRNGs: StableRNG
             ],
         )
         # the position in N-body length (2 pc per unit here), the names of the record
-        @test calls == [(700.0, (0.5, -0.25, 0.125), (21, 22))]
+        @test calls == [(700.0, (0.5, -0.25, 0.125), [21, 22])]
+        # behind the two names come the bodies the two absorbed before (here a star taken by
+        # body 21 in a collision), which the provider leaves out as sources
+        absorbed = CollisionRecord(;
+            time_nb = 650.0,
+            name1 = 90,
+            name2 = 21,
+            kstar1 = 1,
+            kstar2 = 14,
+            kstar_product = 14,
+            mass1_msun = 1.0,
+            mass2_msun = 30.0,
+            mass_product_msun = 31.0,
+            mass_lost_msun = 0.0,
+            radius1_rsun = 1.0,
+            radius2_rsun = 1e-4,
+            distance_over_core_radius = 0.4,
+            separation_rsun = 5e-3,
+            eccentricity = 0.0,
+            period_d = 1e-5,
+        )
+        empty!(calls)
+        nd.gw_merger_catalogue(
+            evlog,
+            [coal(700.0, 21, 22)],
+            [span];
+            tstar_myr = tstar,
+            rbar_pc = 2.0,
+            vstar_kms = vstar,
+            cluster_escape = escape,
+            collisions = [absorbed],
+        )
+        @test calls == [(700.0, (0.5, -0.25, 0.125), [21, 22, 90])]
         @test located[2].v_esc_cluster_kms == 2.5 * vstar
         @test located[2].t_potential_myr == 699.0 * tstar
         # not the record before the merger, not the massless ghost, the earlier of the two behind it
@@ -690,6 +749,23 @@ using StableRNGs: StableRNG
         push!(evlog.gw, near(1e-7, 0.5))
         @test merged_at(301.0).trigger_kind === :unknown
         pop!(evlog.gw)
+        # nor is a pair whose last record lies far before the merger, with a Peters time that
+        # ended long ago: something else brought the two bodies together
+        push!(evlog.gw, near(1.3e-10, 0.0))
+        @test merged_at(800.0).trigger_kind === :unknown
+        pop!(evlog.gw)
+        # the engine's second test: a decay time below one period, at any pericentre
+        push!(
+            evlog.gw,
+            GWEvent(;
+                (
+                    k => getfield(near(1e-7, 0.5), k) for k in fieldnames(GWEvent) if k !== :t_gr_nb
+                )...,
+                t_gr_nb = 1e-15,
+            ),
+        )
+        @test merged_at(301.0).trigger_kind === :tgr_lt_torb
+        pop!(evlog.gw)
 
         # The engine's own test is on the pericentre behind the decay step, which the record
         # prints with the Schwarzschild radius: 24.99 of them here, where a(1 − e) is above 25
@@ -764,6 +840,43 @@ using StableRNGs: StableRNG
             collision(200.0, 61, 63),
             collision(300.0, 63, 65),
         ]) == [1, 1, 3, 4]
+        # A remnant can continue under the name of a body that is not compact: the engine gives the
+        # product of a collision the name of the heavier body (here name 70 of the star, mass2 >
+        # mass1). The count follows it, and the collision with the star adds no generation
+        renamed = [
+            collision(100.0, 61, 62),
+            collision(200.0, 61, 70; k1 = 14, k2 = 1),
+            collision(300.0, 70, 63),
+        ]
+        @test tree(renamed) == [1, 2]
+        # the escape of the remnant is found under the name it took, up to its next merger
+        through(records, escapers) = [
+            m.t_remnant_escape_myr for m in nd.gw_merger_catalogue(
+                evlog,
+                CoalescenceRecord[],
+                [span];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                vstar_kms = vstar,
+                collisions = records,
+                escapers = escapers,
+            )
+        ]
+        times = through(renamed[1:2], [gone(250.0, 70, 75.0)])
+        @test times == [250.0 * tstar]
+        times = through(renamed, [gone(250.0, 70, 75.0)])
+        @test times[1] == 250.0 * tstar && isnan(times[2])
+        # behind the next compact merger of the product the escape is that merger's
+        times = through(renamed, [gone(350.0, 70, 100.0)])
+        @test isnan(times[1]) && times[2] == 350.0 * tstar
+        # a collision of two stars that names none of the bodies changes nothing
+        @test tree([
+            collision(100.0, 61, 62),
+            collision(150.0, 81, 82; k1 = 1, k2 = 1),
+            collision(300.0, 61, 63),
+        ]) == [1, 2]
+        # a name that is not positive identifies no body: such records are not linked
+        @test tree([collision(100.0, 0, 62), collision(200.0, 0, 63)]) == [1, 1]
         # Escape times are printed to six digits: one at the time of the merger can lie just
         # below it, and one at the time of the next merger belongs to that one
         @test escape_of([coal(700.0004, 21, 22)], [gone(700.0, 21, 47.7)]) == [700.0 * tstar]
