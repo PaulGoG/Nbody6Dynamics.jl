@@ -283,7 +283,7 @@ using StableRNGs: StableRNG
         # 1.00406E+03 in the record
         below = [(1000.0, Dict(N + 2 => 1)), (1004.06, Dict(N + 2 => 14))]
         @test kstar_at(1004.0625; types = below) == 14 && lag_at(1004.0625; types = below) == 0.0
-        @test nd._imbh_companion_type([(1004.06, Dict(7 => 1))], 7, 1004.0625) == (1, 0.0)
+        @test nd._stellar_type_at_epoch([(1004.06, Dict(7 => 1))], 7, 1004.0625) == (1, 0.0)
         # the order of the epochs does not matter
         @test kstar_at(12.0; types = reverse(epochs)) == 14 &&
               kstar_at(4.9; types = reverse(epochs)) == 1

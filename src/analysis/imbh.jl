@@ -649,7 +649,7 @@ function stellar_type_epochs(
 end
 
 """
-    _imbh_companion_type(type_epochs, name, t_nb) -> (kstar, lag_nb)
+    _stellar_type_at_epoch(type_epochs, name, t_nb) -> (kstar, lag_nb)
 
 Stellar type of the body `name` at the snapshot time `t_nb` [NB] and the
 time by which the epoch it is taken from lies behind the snapshot: the last
@@ -661,7 +661,7 @@ output before. A later epoch is never consulted: it says that a type has
 changed, not when. `(KSTAR_ABSENT, NaN)` when `type_epochs` is `nothing` or
 no epoch at or before the snapshot holds the name.
 """
-function _imbh_companion_type(type_epochs, name::Int, t::Float64)::Tuple{Int,Float64}
+function _stellar_type_at_epoch(type_epochs, name::Int, t::Float64)::Tuple{Int,Float64}
     type_epochs === nothing && return (KSTAR_ABSENT, NaN)
     limit = t + _BPOP_EPOCH_RTOL * max(1.0, abs(t))
     k_best = 0
@@ -816,7 +816,7 @@ function imbh_companions(
             (M_bh > 0 && m_best > 0 && e < 1) ? gw_inspiral_time(M_bh, m_best, a_au, e) / 1.0e6 :
             NaN
         companion = Int(snap.name[best])
-        kstar, lag_nb = _imbh_companion_type(type_epochs, companion, time_nb(h))
+        kstar, lag_nb = _stellar_type_at_epoch(type_epochs, companion, time_nb(h))
         push!(
             rows,
             IMBHCompanion(
