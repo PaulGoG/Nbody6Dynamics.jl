@@ -90,6 +90,7 @@ relaxation_gamma     = [0.02, 0.11]             # > 0 each; Coulomb-logarithm ar
 angular_momentum     = true         # write angular_momentum.csv (budget, rotation by radius and mass class, elapsed relaxation times)
 orientations         = false        # write escape_directions.csv, binary_orientations.csv and their summaries (needs angular_momentum; bound_spans for the pairs)
 orientation_max_angle_error = 0.1   # rad; > 0; largest single-precision uncertainty of an orbit normal in the pair summary
+ejection_energy_ratio = 1.0         # > 0; escaper excess energy [mean specific kinetic energy] from which a departure is an ejection
 mass_class_edges     = [0.5, 5.0]   # M☉; > 0, increasing; edges of the initial-mass classes
 mass_class_n_min     = 100          # ≥ 2; bound members a class or a radial subset needs for its rotation measure
 equipartition        = true         # write equipartition.csv (Bianchini m_eq of the luminous stars within r_h)

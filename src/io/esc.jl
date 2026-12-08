@@ -19,11 +19,15 @@
 #   11     NAMEI         particle identifier (NAME)
 #   12     ANGLE PHI     azimuth of the escaper's position, shifted by a quarter turn (below) [deg]
 #   13     ANGLE THETA   elevation of that position from the xy-plane [deg], [-90, 90]
-#   14+    SSE quantities, energy budget, tidal terms
+#   20     ZKIN          total kinetic energy of the cluster at the removal [NB]
+#   22     ECRIT         critical energy per unit mass [NB]; set for KZ(14) = 1, 2 only
+#   23     ZMASS         total mass of the cluster [NB]
+#   others of 14–27      SSE quantities, energy budget, tidal terms
 #
 # The physical-unit quantities live in tokens 6–13, NOT 1–6 (the first five
 # columns are NB-unit diagnostics). Binary escapers go to unit 31 (escbin.31),
-# so every esc.11 data line has this single shape (27 tokens in full).
+# so every esc.11 data line has this single shape (27 tokens in full). Tokens 1,
+# 20, 22 and 23 fill the N-body fields of the record.
 
 """
     _escape_azimuth(phi_deg) -> Float64
@@ -43,6 +47,22 @@ function _escape_azimuth(phi_deg::Real)::Float64
 end
 
 """
+    _escape_optional_real(tokens, j) -> Float64
+
+Token `j` of an esc.11 line as a real; `NaN` when the line is shorter or the token does
+not parse.
+"""
+function _escape_optional_real(tokens::AbstractVector{<:AbstractString}, j::Int)::Float64
+    j ≤ length(tokens) || return NaN
+    try
+        return _parse_fortran_real(tokens[j])
+    catch e
+        e isa ArgumentError || rethrow()
+        return NaN
+    end
+end
+
+"""
     read_escapers(path::AbstractString) -> Vector{EscaperRecord}
 
 Parse the esc.11 file and return a vector of `EscaperRecord` (physical
@@ -52,7 +72,10 @@ angles in tokens 12–13 are part of the record; real files carry 27 tokens per
 line) or a field that does not parse is skipped and counted in one warning.
 Real fields with a glued exponent (`1.08726-157`) are read. `phi_deg` of a record is the
 azimuth of the escaper's position, formed from the engine's `ANGLE PHI`, which is not that
-azimuth but a quadrant-wise shift of it.
+azimuth but a quadrant-wise shift of it. `time_nb` is token 1; `kinetic_energy_nb`,
+`e_crit_nb` and `cluster_mass_nb` are tokens 20, 22 and 23 of a line with at least 23
+tokens and `NaN` on a shorter line. A token of these four that does not parse gives `NaN`
+for its field and keeps the record.
 """
 function read_escapers(path::AbstractString)::Vector{EscaperRecord}
     isfile(path) || error("Escaper file not found: $path")
@@ -82,7 +105,29 @@ function read_escapers(path::AbstractString)::Vector{EscaperRecord}
             namei = parse(Int, tokens[11])
             phi = _escape_azimuth(_parse_fortran_real(tokens[12]))
             theta = _parse_fortran_real(tokens[13])
-            push!(records, EscaperRecord(tesc, besc, eesc, vkm, kstar, namei, phi, theta))
+            t_nb = _escape_optional_real(tokens, 1)
+            # The cluster quantities only from a line that holds all three
+            complete = length(tokens) ≥ 23
+            zkin = complete ? _escape_optional_real(tokens, 20) : NaN
+            ecrit = complete ? _escape_optional_real(tokens, 22) : NaN
+            zmass = complete ? _escape_optional_real(tokens, 23) : NaN
+            push!(
+                records,
+                EscaperRecord(
+                    tesc,
+                    besc,
+                    eesc,
+                    vkm,
+                    kstar,
+                    namei,
+                    phi,
+                    theta,
+                    t_nb,
+                    zkin,
+                    ecrit,
+                    zmass,
+                ),
+            )
         catch e
             e isa Union{ArgumentError,BoundsError,InexactError} || rethrow()
             n_skipped += 1

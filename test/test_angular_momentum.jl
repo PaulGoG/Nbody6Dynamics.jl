@@ -140,13 +140,14 @@ end
         @test length(lines) == 5
         @test startswith(lines[1], "# fractions=0.1;0.5;0.9 class_edges_solar=0.5;5")
         header = split(lines[2], ",")
-        @test length(header) == 29 + 3 * 3 + 5 * 3
+        @test length(header) == 29 + 3 * 3 + 5 * 3 + 16   # then the sixteen channel columns
         @test header[1] == "time_nb" &&
               header[30] == "r_lagr_1" &&
-              header[end] == "lambda_r_class_floor_3"
+              header[53] == "lambda_r_class_floor_3" &&
+              header[54] == "l_removed_kick_x" &&
+              header[end] == "n_removed_other"
         @test header[17:20] == ["l_remnant_x", "l_remnant_y", "l_remnant_z", "residual_x"]
         @test header[23] == "l_scale"
-        header[26] == "r_lagr_1" && header[end] == "lambda_r_class_floor_3"
         @test all(l -> length(split(l, ",")) == length(header), lines[3:5])
     end
 end

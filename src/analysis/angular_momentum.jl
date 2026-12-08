@@ -25,6 +25,10 @@ with `fractions`, `lambda_r_radius` and `lambda_r_radius_floor` (`n_f × n_t`) i
 the initial-mass classes `class_edges` [M☉] with, per class (`n_c × n_t`), the members in
 the bound set `n_class`, the angular momentum along the axis `l_z_class`, its fraction
 `l_z_class_fraction` of the bound set's, and `lambda_r_class`, `lambda_r_class_floor`.
+The departure channels `channels` (`[:kick, :ejection, :evaporation, :other]`) split
+`l_removed` into `l_removed_channel` (3 × 4 × `n_t`, cumulative, summing to `l_removed`
+to rounding) and count the departed stars of each channel in `n_removed_channel`
+(4 × `n_t`, cumulative); see [`angular_momentum_budget`](@ref).
 """
 struct AngularMomentumBudget
     time_nb::Vector{Float64}
@@ -49,6 +53,94 @@ struct AngularMomentumBudget
     l_z_class_fraction::Matrix{Float64}
     lambda_r_class::Matrix{Float64}
     lambda_r_class_floor::Matrix{Float64}
+    channels::Vector{Symbol}
+    l_removed_channel::Array{Float64,3}
+    n_removed_channel::Matrix{Int}
+end
+
+"""Departure channels of [`AngularMomentumBudget`](@ref), in the order of the sequential removal."""
+const _DEPARTURE_CHANNELS = (:kick, :ejection, :evaporation, :other)
+
+"""
+    escape_excess_energy(rec::EscaperRecord; external_field::Symbol = :none) -> Float64
+
+Specific energy of the escaper `rec` at its removal above the critical energy, in units of
+the mean specific kinetic energy of the cluster at that time,
+
+    ε̂ = (escape_energy − E_crit) / (kinetic_energy_nb / cluster_mass_nb),
+
+with `E_crit = 0` for an isolated cluster (`external_field = :none`) and the engine's
+`e_crit_nb` under a linearised tide (`:linearised`). Under the two-body relaxation of a
+cluster in a tide the escapers leave with a fraction of this unit; a strong encounter or
+a kick gives several.
+
+`external_field` is the class of the external field of [`tidal_mode`](@ref). Returns `NaN`
+for any other class, when a quantity is not finite, or when the denominator is not
+positive.
+
+# Example
+```julia
+ε̂ = escape_excess_energy(rec; external_field = :linearised)
+```
+"""
+function escape_excess_energy(rec::EscaperRecord; external_field::Symbol = :none)::Float64
+    e_crit = external_field === :none ? 0.0 : external_field === :linearised ? rec.e_crit_nb : NaN
+    unit = rec.kinetic_energy_nb / rec.cluster_mass_nb
+    (isfinite(e_crit) && isfinite(rec.escape_energy) && isfinite(unit) && unit > 0) || return NaN
+    return (rec.escape_energy - e_crit) / unit
+end
+
+"""
+    _escaper_in_interval(escapers, candidates, t_nb_lo, t_nb_hi, t_myr_lo, t_myr_hi) -> Int
+
+Index into `escapers` of the first of the records `candidates` whose removal time lies in
+`(t_lo − tol, t_hi + tol]`, `tol = 10⁻⁵ max(1, |t_hi|)`: in N-body time, or in Myr for a
+record without `time_nb`. 0 when there is none.
+"""
+function _escaper_in_interval(
+    escapers::AbstractVector{EscaperRecord},
+    candidates::AbstractVector{Int},
+    t_nb_lo::Float64,
+    t_nb_hi::Float64,
+    t_myr_lo::Float64,
+    t_myr_hi::Float64,
+)::Int
+    tol_nb = 1e-5 * max(1.0, abs(t_nb_hi))
+    tol_myr = 1e-5 * max(1.0, abs(t_myr_hi))
+    for r in candidates
+        rec = escapers[r]
+        if isnan(rec.time_nb)
+            t_myr_lo - tol_myr < rec.time_myr ≤ t_myr_hi + tol_myr && return r
+        else
+            t_nb_lo - tol_nb < rec.time_nb ≤ t_nb_hi + tol_nb && return r
+        end
+    end
+    return 0
+end
+
+"""
+    _bound_since(name, t_event, j_last, i_last, t_nb, snaps, bound_sets, slot_cache) -> Bool
+
+Whether the star `name` belongs to the bound set of a snapshot `j ≤ j_last` with
+`t_event ≤ t_nb[j] ≤ t_nb[j_last]`; `i_last` is its column in snapshot `j_last`. A
+snapshot that does not hold the star does not count.
+"""
+function _bound_since(
+    name::Int32,
+    t_event::Float64,
+    j_last::Int,
+    i_last::Int,
+    t_nb::Vector{Float64},
+    snaps::AbstractVector{Snapshot},
+    bound_sets::AbstractVector{BoundSet},
+    slot_cache::Dict{Int,Dict{Int,Int}},
+)::Bool
+    for j in 1:j_last
+        t_event ≤ t_nb[j] ≤ t_nb[j_last] || continue
+        c = j == j_last ? i_last : get(_orientation_slots!(slot_cache, snaps, j), Int(name), 0)
+        c > 0 && insorted(c, bound_sets[j].stars) && return true
+    end
+    return false
 end
 
 """
@@ -124,7 +216,9 @@ end
 """
     angular_momentum_budget(snaps, bound_sets, units; events = EngineEvent[],
                             fractions = (0.1, 0.5, 0.9), class_edges_solar = (0.5, 5.0),
-                            settings = PostprocessConfig(), n_min_class = 100)
+                            settings = PostprocessConfig(), n_min_class = 100,
+                            escapers = EscaperRecord[], external_field = :none,
+                            ejection_energy_ratio = 1.0, n_zero = nparticles(snaps[1]))
         -> AngularMomentumBudget
 
 Angular-momentum budget of a snapshot series and the rotation of its bound sets, in
@@ -156,6 +250,22 @@ integration error (isolated run) or the tidal torque (external field). A configu
 with little net rotation has `|l_total|` far below its angular-momentum content, so the
 residual is judged against `l_scale`, not against `|l_total|`.
 
+The departed stars of an interval are assigned to the channels `:kick`, `:ejection`,
+`:evaporation` and `:other`. A star's record is the escaper record of `escapers` with its
+name and the removal time in `(t_{k−1} − tol, t_k + tol]`, `tol = 10⁻⁵ max(1, |t_k|)`
+(in Myr for a record without `time_nb`); a KS component of snapshot `k − 1` whose partner
+departed as well and that has no record of its own takes the record of the pair's centre
+of mass, named `n_zero` plus the name of the first component. A star without a record is
+`:other`. A star with a record is `:kick` when a remnant event of `events` names it with
+event time `≤ t_k + tol` and the star belongs to no bound set of a snapshot between the
+last such event and `t_{k−1}`; otherwise its excess energy `ε̂`
+([`escape_excess_energy`](@ref) with `external_field`) makes it `:ejection` for
+`ε̂ ≥ ejection_energy_ratio`, `:evaporation` below and `:other` when `ε̂` is not finite.
+The departed stars are removed from the internal angular momentum of snapshot `k − 1` in
+the channel order; the change at each step is the term of its channel
+(`l_removed_channel`, cumulative), and the four terms sum to the interval's `l_removed`.
+`n_removed_channel` counts the departed stars per channel, cumulatively.
+
 The bound set of snapshot `k` (`bound_sets[k].stars`) defines the spin `axis`, the unit
 vector of its angular momentum `l_bound` about its centre of mass and mean velocity
 (`(0, 0, 1)` when it vanishes). Its shrinking-sphere density centre (centre keys of
@@ -181,12 +291,19 @@ its snapshot `NaN`.
 - `class_edges_solar`: class edges [M☉], positive and strictly increasing
 - `settings`: [`PostprocessConfig`](@ref) (centre, rotation and relaxation keys)
 - `n_min_class`: shell membership of the class profiles and minimum subset size, `≥ 2`
+- `escapers`: the engine's escaper records ([`read_escapers`](@ref)) for the channels
+- `external_field`: class of the external field ([`tidal_mode`](@ref))
+- `ejection_energy_ratio`: excess energy separating ejection from evaporation, finite
+  and `> 0`
+- `n_zero`: the engine's `NZERO`, offset of the names of KS centres of mass; by default
+  the star count of the first snapshot
 
 # Returns
 An [`AngularMomentumBudget`](@ref).
 
 Throws `ArgumentError` without snapshots, for a bound-set count other than the snapshot
-count, or for invalid `fractions`, `class_edges_solar` or `n_min_class`.
+count, or for invalid `fractions`, `class_edges_solar`, `n_min_class` or
+`ejection_energy_ratio`.
 
 # Example
 ```julia
@@ -204,6 +321,10 @@ function angular_momentum_budget(
     class_edges_solar = (0.5, 5.0),
     settings::PostprocessConfig = PostprocessConfig(),
     n_min_class::Integer = 100,
+    escapers::AbstractVector{EscaperRecord} = EscaperRecord[],
+    external_field::Symbol = :none,
+    ejection_energy_ratio::Real = 1.0,
+    n_zero::Integer = isempty(snaps) ? 0 : nparticles(snaps[1]),
 )::AngularMomentumBudget
     n_t = length(snaps)
     n_t ≥ 1 || throw(ArgumentError("angular_momentum_budget needs at least one snapshot"))
@@ -226,6 +347,12 @@ function angular_momentum_budget(
     )
     n_min_class ≥ 2 ||
         throw(ArgumentError("angular_momentum_budget: n_min_class must be ≥ 2; got $n_min_class"))
+    (isfinite(ejection_energy_ratio) && ejection_energy_ratio > 0) || throw(
+        ArgumentError(
+            "angular_momentum_budget: ejection_energy_ratio must be finite and > 0; got $ejection_energy_ratio",
+        ),
+    )
+    ε̂_ejection = Float64(ejection_energy_ratio)
 
     n_f = length(f)
     n_c = length(edges) + 1
@@ -254,6 +381,9 @@ function angular_momentum_budget(
     l_z_class_fraction = fill(NaN, n_c, n_t)
     λr_class = fill(NaN, n_c, n_t)
     λr_class_floor = fill(NaN, n_c, n_t)
+    n_ch = length(_DEPARTURE_CHANNELS)
+    l_removed_channel = zeros(3, n_ch, n_t)
+    n_removed_channel = zeros(Int, n_ch, n_t)
 
     # Initial-mass class of every name, from its first appearance
     class_of = Dict{Int32,Int}()
@@ -268,6 +398,16 @@ function angular_momentum_budget(
 
     remnant_kinds = (:remnant_formation, :kick_full, :kick_zero, :kick_low)
     remnant_events = [e for e in events if e.kind in remnant_kinds && e.name1 != 0]
+    # Escaper records and remnant-event times by name, for the departure channels
+    escapers_of = Dict{Int,Vector{Int}}()
+    for (r, rec) in enumerate(escapers)
+        push!(get!(() -> Int[], escapers_of, rec.name), r)
+    end
+    remnant_times = Dict{Int32,Vector{Float64}}()
+    for e in remnant_events
+        push!(get!(() -> Float64[], remnant_times, Int32(e.name1)), Float64(e.time_nb))
+    end
+    slot_cache = Dict{Int,Dict{Int,Int}}()
     pos_prev = zeros(3, 0)
     vel_prev = zeros(3, 0)
     mass_prev = Float64[]
@@ -295,11 +435,15 @@ function angular_momentum_budget(
             n_prev = length(mass_prev)
             kept = Int[]
             old = Int[]
+            departed = Int[]
             sizehint!(kept, n_prev)
             sizehint!(old, n_prev)
             @inbounds for i in 1:n_prev
                 q = get(slot, name_prev[i], 0)
-                q == 0 && continue
+                if q == 0
+                    push!(departed, i)
+                    continue
+                end
                 push!(kept, i)
                 push!(old, q)
             end
@@ -332,6 +476,93 @@ function angular_momentum_budget(
             l_added[:, k] .= l_added[:, k - 1] .+ added
             l_stellar[:, k] .= l_stellar[:, k - 1] .+ 0.5 .* (shed_prev .+ shed_now)
             l_remnant[:, k] .= l_remnant[:, k - 1] .+ remnant
+            # Departure channels of the stars absent from k, removed in the channel order
+            @inbounds for j in 1:n_ch
+                n_removed_channel[j, k] = n_removed_channel[j, k - 1]
+                for d in 1:3
+                    l_removed_channel[d, j, k] = l_removed_channel[d, j, k - 1]
+                end
+            end
+            if !isempty(departed)
+                snap_prev = snaps[k - 1]
+                tol = 1e-5 * max(1.0, abs(t_nb[k]))
+                channel_of = Vector{Int}(undef, length(departed))
+                for (s, i) in enumerate(departed)
+                    nm = name_prev[i]
+                    r = 0
+                    candidates = get(escapers_of, Int(nm), nothing)
+                    if candidates !== nothing
+                        r = _escaper_in_interval(
+                            escapers,
+                            candidates,
+                            t_nb[k - 1],
+                            t_nb[k],
+                            t_myr[k - 1],
+                            t_myr[k],
+                        )
+                    end
+                    if r == 0 && i ≤ 2 * snap_prev.npairs
+                        # A KS component that left with its partner: the record of the pair
+                        first_col = 2 * ((i + 1) ÷ 2) - 1
+                        partner = isodd(i) ? i + 1 : i - 1
+                        if get(slot, name_prev[partner], 0) == 0
+                            cm = get(escapers_of, n_zero + Int(name_prev[first_col]), nothing)
+                            if cm !== nothing
+                                r = _escaper_in_interval(
+                                    escapers,
+                                    cm,
+                                    t_nb[k - 1],
+                                    t_nb[k],
+                                    t_myr[k - 1],
+                                    t_myr[k],
+                                )
+                            end
+                        end
+                    end
+                    ch = 4
+                    if r > 0
+                        times = get(remnant_times, nm, nothing)
+                        t_event = -Inf
+                        if times !== nothing
+                            for te in times
+                                te ≤ t_nb[k] + tol && te > t_event && (t_event = te)
+                            end
+                        end
+                        if isfinite(t_event) &&
+                           !_bound_since(nm, t_event, k - 1, i, t_nb, snaps, bound_sets, slot_cache)
+                            ch = 1
+                        else
+                            ε̂ = escape_excess_energy(escapers[r]; external_field)
+                            ch = !isfinite(ε̂) ? 4 : ε̂ ≥ ε̂_ejection ? 2 : 3
+                        end
+                    end
+                    channel_of[s] = ch
+                end
+                # Sequential removal: L_j of the stars of k − 1 without the channels 1 … j
+                remaining = trues(n_prev)
+                L_before = l_total[:, k - 1]
+                for j in 1:n_ch
+                    n_j = count(==(j), channel_of)
+                    n_j == 0 && continue
+                    n_removed_channel[j, k] += n_j
+                    for (s, i) in enumerate(departed)
+                        channel_of[s] == j && (remaining[i] = false)
+                    end
+                    # With no departed star of a later channel the remaining set is `kept`
+                    L_after =
+                        all(≤(j), channel_of) ? L_prev_kept :
+                        _internal_angular_momentum(
+                            pos_prev,
+                            vel_prev,
+                            findall(remaining),
+                            mass_prev[remaining],
+                        )
+                    for d in 1:3
+                        l_removed_channel[d, j, k] += L_before[d] - L_after[d]
+                    end
+                    L_before = L_after
+                end
+            end
         end
 
         b = bound_sets[k].stars
@@ -496,6 +727,9 @@ function angular_momentum_budget(
         l_z_class_fraction,
         λr_class,
         λr_class_floor,
+        collect(Symbol, _DEPARTURE_CHANNELS),
+        l_removed_channel,
+        n_removed_channel,
     )
 end
 
@@ -507,7 +741,10 @@ comment line records `fractions` and `class_edges_solar`; the columns are the ti
 `n_rh_1`, `n_rh_2`, the components of `l_total` (`lx`, `ly`, `lz`), `l_removed`,
 `l_added`, `l_stellar`, `l_remnant`, `residual`, `l_scale`, `l_bound` and `axis`, then `r_lagr_j`, `lambda_r_j`,
 `lambda_r_floor_j` per fraction `j` and `n_class_c`, `l_z_class_c`, `l_z_fraction_c`,
-`lambda_r_class_c`, `lambda_r_class_floor_c` per class `c`. Floats carry 12 significant
+`lambda_r_class_c`, `lambda_r_class_floor_c` per class `c`, then the components of
+`l_removed_channel` per channel `<ch>` of `b.channels` in order (`l_removed_<ch>_x`,
+`l_removed_<ch>_y`, `l_removed_<ch>_z`: `l_removed_kick_x`, …, `l_removed_other_z`) and
+the counts `n_removed_<ch>` (`n_removed_kick`, …, `n_removed_other`). Floats carry 12 significant
 digits, non-finite values are empty cells. An existing file is backed up, never
 overwritten. Returns `path`.
 
@@ -564,6 +801,12 @@ function write_angular_momentum(path::AbstractString, b::AngularMomentumBudget):
             "lambda_r_class_floor_$c",
         )
     end
+    for ch in b.channels
+        push!(header, "l_removed_$(ch)_x", "l_removed_$(ch)_y", "l_removed_$(ch)_z")
+    end
+    for ch in b.channels
+        push!(header, "n_removed_$ch")
+    end
     open(path, "w") do io
         println(
             io,
@@ -607,6 +850,12 @@ function write_angular_momentum(path::AbstractString, b::AngularMomentumBudget):
                     _csv_precise(b.lambda_r_class[c, k]),
                     _csv_precise(b.lambda_r_class_floor[c, k]),
                 )
+            end
+            for j in eachindex(b.channels), d in 1:3
+                push!(row, _csv_precise(b.l_removed_channel[d, j, k]))
+            end
+            for j in eachindex(b.channels)
+                push!(row, string(b.n_removed_channel[j, k]))
             end
             println(io, join(row, ","))
         end

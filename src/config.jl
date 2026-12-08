@@ -576,6 +576,10 @@ function _validate_estimators(pp::PostprocessConfig)
             "postprocess.orientation_max_angle_error",
             "must be finite and > 0; got $(pp.orientation_max_angle_error)",
         )
+    (isfinite(pp.ejection_energy_ratio) && pp.ejection_energy_ratio > 0) || _config_error(
+        "postprocess.ejection_energy_ratio",
+        "must be finite and > 0; got $(pp.ejection_energy_ratio)",
+    )
     pp.bound_n_miss ≥ 0 ||
         _config_error("postprocess.bound_n_miss", "must be ≥ 0; got $(pp.bound_n_miss)")
     pp.population_frame in ("lagrangian", "rh", "projected_rh", "milone") || _config_error(

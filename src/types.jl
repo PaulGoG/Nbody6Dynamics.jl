@@ -190,6 +190,9 @@ bound set.
   set; needs `angular_momentum`, and `bound_spans` for the pairs)
 - `orientation_max_angle_error`: largest single-precision uncertainty of an orbit
   normal [rad] that enters the pair summary; > 0
+- `ejection_energy_ratio`: excess energy of an escaper over the critical energy, in units
+  of the mean specific kinetic energy of the cluster, from which its departure counts as
+  an ejection and below which as evaporation in the channels of `angular_momentum.csv`; > 0
 - `mass_class_edges`: edges of the initial-mass classes [M☉]; > 0, strictly increasing
 - `mass_class_n_min`: bound members a mass class or radial subset needs for its
   rotation measure, and the shell membership of the class profiles; ≥ 2
@@ -334,6 +337,7 @@ Base.@kwdef struct PostprocessConfig
     angular_momentum::Bool = true
     orientations::Bool = false
     orientation_max_angle_error::Float64 = 0.1
+    ejection_energy_ratio::Float64 = 1.0
     mass_class_edges::Vector{Float64} = [0.5, 5.0]
     mass_class_n_min::Int = 100
     equipartition::Bool = true
@@ -1121,17 +1125,53 @@ position of the escaper from the density centre at its removal, in the frame
 of the run: `phi_deg` is its azimuth from the x-axis in [0°, 360°) and
 `theta_deg` its elevation from the xy-plane in [-90°, 90°]. The engine does
 not write the azimuth itself; [`read_escapers`](@ref) forms it.
+
+`escape_energy` is the specific energy of the escaper at its removal in N-body units,
+the tidal term included under an external field. The last four fields are the time of
+the removal `time_nb`, the total kinetic energy `kinetic_energy_nb` and the total mass
+`cluster_mass_nb` of the cluster at that time, and the engine's critical energy per unit
+mass `e_crit_nb`, all in N-body units; `e_crit_nb` is meaningful only under a linearised
+tide (`KZ(14) = 1, 2`). They are `NaN` when the line does not carry them; the outer
+constructor with the first eight fields sets all four to `NaN`.
 """
 struct EscaperRecord
     time_myr::Float64         # escape time [Myr]
     mass_solar::Float64       # mass [M☉]
-    escape_energy::Float64    # dimensionless escape energy
+    escape_energy::Float64    # specific energy at removal [N-body units]
     velocity_kms::Float64     # escape velocity [km/s]
     stellar_type::Int         # K* stellar type
     name::Int                 # particle identifier
     phi_deg::Float64          # azimuth of the position at removal, from the x-axis [deg], [0, 360)
     theta_deg::Float64        # elevation of that position from the xy-plane [deg], [-90, 90]
+    time_nb::Float64          # escape time [N-body units]
+    kinetic_energy_nb::Float64 # total kinetic energy of the cluster at removal [N-body units]
+    e_crit_nb::Float64        # critical energy per unit mass [N-body units]; linearised tide only
+    cluster_mass_nb::Float64  # total mass of the cluster at removal [N-body units]
 end
+
+EscaperRecord(
+    time_myr::Real,
+    mass_solar::Real,
+    escape_energy::Real,
+    velocity_kms::Real,
+    stellar_type::Integer,
+    name::Integer,
+    phi_deg::Real,
+    theta_deg::Real,
+) = EscaperRecord(
+    time_myr,
+    mass_solar,
+    escape_energy,
+    velocity_kms,
+    stellar_type,
+    name,
+    phi_deg,
+    theta_deg,
+    NaN,
+    NaN,
+    NaN,
+    NaN,
+)
 
 # ---------------------------------------------------------------------------
 # Stellar evolution records from sev.83_*

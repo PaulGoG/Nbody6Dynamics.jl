@@ -211,6 +211,11 @@ format = "pdf"
             "postprocess.orientation_max_angle_error",
         ),
         (
+            "ejection_energy_ratio",
+            "[postprocess]\nejection_energy_ratio = 0.0\n",
+            "postprocess.ejection_energy_ratio",
+        ),
+        (
             "population_frame",
             "[postprocess]\npopulation_frame = \"shells\"\n",
             "postprocess.population_frame",

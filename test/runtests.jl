@@ -117,6 +117,7 @@ end
     include("test_imbh_analysis.jl")
     include("test_angular_momentum.jl")
     include("test_orientation.jl")
+    include("test_channels.jl")
     include("test_equipartition.jl")
     include("test_merger_tree.jl")
     include("test_merger_epochs.jl")

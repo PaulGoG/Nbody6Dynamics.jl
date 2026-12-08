@@ -103,6 +103,7 @@ Direction of one escaper against the spin axis of the bound set, from
 | `stellar_type` | stellar type K* at escape | — |
 | `mass_msun` | mass | M☉ |
 | `speed_kms` | escape velocity | km/s |
+| `excess_energy` | specific energy at removal above the critical energy ([`escape_excess_energy`](@ref)); `NaN` when not available | mean specific kinetic energy of the cluster |
 | `nx`, `ny`, `nz` | unit vector of the position at removal ([`escape_direction`](@ref)) | — |
 | `k_axis` | snapshot whose spin axis is used, the last at or before the escape; 0 when none | — |
 | `k_body` | last snapshot at or before the escape that still holds the body; 0 when none | — |
@@ -115,6 +116,7 @@ Base.@kwdef struct EscapeDirectionRow
     stellar_type::Int
     mass_msun::Float64
     speed_kms::Float64
+    excess_energy::Float64
     nx::Float64
     ny::Float64
     nz::Float64
@@ -166,7 +168,8 @@ end
     escape_directions(escapers::AbstractVector{EscaperRecord},
                       snaps::AbstractVector{Snapshot},
                       bound_sets::AbstractVector{BoundSet},
-                      budget::AngularMomentumBudget) -> Vector{EscapeDirectionRow}
+                      budget::AngularMomentumBudget;
+                      external_field::Symbol = :none) -> Vector{EscapeDirectionRow}
 
 Direction of every escaper against the spin axis of the bound set, one
 [`EscapeDirectionRow`](@ref) per record of `escapers`, in their order.
@@ -184,6 +187,8 @@ moved in the sense of the rotation of the bound set before it left, −1 against
 no snapshot holds the body (`k_body = 0`: the centre of mass of an escaping pair has a
 name of its own), or the bound set of that snapshot is empty or its axis not finite.
 `snaps`, `bound_sets` and `budget` are those of [`angular_momentum_budget`](@ref).
+`excess_energy` is [`escape_excess_energy`](@ref) of the record under the class
+`external_field` of the external field ([`tidal_mode`](@ref)).
 
 Throws `ArgumentError` unless the snapshots, the bound sets and the budget have one
 length.
@@ -198,7 +203,8 @@ function escape_directions(
     escapers::AbstractVector{EscaperRecord},
     snaps::AbstractVector{Snapshot},
     bound_sets::AbstractVector{BoundSet},
-    budget::AngularMomentumBudget,
+    budget::AngularMomentumBudget;
+    external_field::Symbol = :none,
 )::Vector{EscapeDirectionRow}
     n_t = length(budget.time_myr)
     (length(snaps) == n_t && length(bound_sets) == n_t) || throw(
@@ -275,6 +281,7 @@ function escape_directions(
             stellar_type = rec.stellar_type,
             mass_msun = rec.mass_solar,
             speed_kms = rec.velocity_kms,
+            excess_energy = escape_excess_energy(rec; external_field),
             nx = nx,
             ny = ny,
             nz = nz,

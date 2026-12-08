@@ -607,6 +607,9 @@ function postprocess(
                 class_edges_solar = Tuple(pp.mass_class_edges),
                 settings = pp,
                 n_min_class = pp.mass_class_n_min,
+                escapers = get(results, :escapers, EscaperRecord[]),
+                external_field = mode,
+                ejection_energy_ratio = pp.ejection_energy_ratio,
             )
         end
         # Escape directions against the spin axis of the bound set
@@ -617,7 +620,8 @@ function postprocess(
                     escapers,
                     results[:snapshots],
                     bsets,
-                    results[:angular_momentum],
+                    results[:angular_momentum];
+                    external_field = mode,
                 )
                 @info "Escape directions against the spin axis: $(length(esc_rows)) escapers"
                 results[:escape_directions] = esc_rows
@@ -1817,6 +1821,7 @@ export SnapshotPair, local_density, snapshot_pairs, reconcile_pairs
 export EquipartitionFit, EquipartitionRow, equipartition_fit, equipartition_series
 export write_equipartition
 export AngularMomentumBudget, angular_momentum_budget, write_angular_momentum
+export escape_excess_energy
 export orientation_statistics, escape_direction, EscapeDirectionRow, escape_directions
 export escape_direction_summary, BinaryOrientationRow, binary_orientations
 export binary_orientation_summary, write_escape_directions, write_escape_direction_summary
