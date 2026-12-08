@@ -228,10 +228,12 @@ using Statistics: mean, std
             ),
         )
         @test row.cos_spin ≈ 1 && row.prograde == -1
-        # the same series taken as stored
-        as_stored = angular_momentum_budget(tide_snaps, tide_sets, units)
+        # the same series taken on its stored axes (the class of a field without a frame of its own)
+        as_stored = angular_momentum_budget(tide_snaps, tide_sets, units; external_field = :orbit)
         @test isapprox(as_stored.axis[:, 1], [0.0, 0.0, -1.0]; atol = 1e-6)
-        wrong = only(escape_directions(escaper, tide_snaps, tide_sets, as_stored))
+        wrong = only(
+            escape_directions(escaper, tide_snaps, tide_sets, as_stored; external_field = :orbit),
+        )
         @test wrong.cos_spin ≈ -1 && wrong.prograde == 1
     end
 

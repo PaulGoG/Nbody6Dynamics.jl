@@ -248,6 +248,71 @@ end
                              abs(o.e - B6_PYTHAGOREAN.e) < 0.005
             end
         end
+        # Angular momentum of a run in the linearised tide (KZ(14) = 1). The engine integrates in the
+        # frame that rotates with the Galactic orbit and prints its angular-momentum integral about z
+        # with the term of that frame; the budget of the snapshots, told the class of the field, has
+        # to give the same number at every output. A Plummer model of 512 stars with a virial radius
+        # of 1 pc that rotates about an axis tilted against z, its velocities read by the engine as
+        # those of the rotating frame, for one time unit.
+        # The engine leaves the bodies beyond twice the tidal radius (22.6 here) out of its integral;
+        # the stars beyond 8 are taken out of the model, so that it sums over every body as the
+        # budget does.
+        @testset "Angular momentum in the frame of a linearised tide" begin
+            m_all, x_all, v_all = ER.plummer_model(512, StableRNG(1814))
+            inner = findall(i -> sqrt(sum(abs2, view(x_all, :, i))) ≤ 8.0, 1:512)
+            @test 500 ≤ length(inner) < 512
+            mass = fill(1.0 / length(inner), length(inner))
+            pos, vel = x_all[:, inner], v_all[:, inner]
+            lynden_bell_flip!(vel, pos, [1.0, 0.0, 1.0] ./ sqrt(2), 1.0; rng = StableRNG(7))
+            ER._to_centre_of_mass!(mass, pos, vel)
+            dir = joinpath(work, "tide_frame")
+            rmin = 12 * ER.PLUMMER_RH / 512
+            ER.write_engine_input(
+                dir,
+                mass,
+                pos,
+                vel;
+                tcrit = 1.0,
+                dtadj = 0.25,
+                deltat = 0.25,
+                etai = 0.01,
+                etar = 0.02,
+                rmin = rmin,
+                dtmin = 0.016 * sqrt(rmin^3 * 512),
+                nnbopt = 50,
+                rs0 = 0.4,
+                kz = copy(ER.STARTUP_KZ),
+                zmbar = 512.0 / length(inner),
+                tidal = TidalSpec(; kz14 = 1),
+            )
+            r = ER.run_engine(engine, dir; wall = 300)
+            @test !r.timed_out && r.ended && !r.halted
+            az = ER.conserved_az(dir)
+            snaps = ER.snapshot_series(dir)
+            @test length(az) == length(snaps) == 5
+            diag = read_diagnostics(joinpath(dir, "out.log"))
+            @test tidal_mode(diag) === :linearised
+            units = extract_scaling(diag)
+            sets = [bound_set(s) for s in snaps]
+            budget = angular_momentum_budget(snaps, sets, units; external_field = tidal_mode(diag))
+            # the engine prints six decimals; the centre of mass stays at the origin over this span
+            @test all(k -> abs(budget.l_total[3, k] - az[k]) < 2e-6, 1:5)
+            # on the stored axes the number is another one: the term of the frame is not small here
+            stored = angular_momentum_budget(snaps, sets, units; external_field = :orbit)
+            @test all(k -> abs(stored.l_total[3, k] - az[k]) > 1e-3, 1:5)
+            # the rotation of the frame as the engine's log gives it (TIDAL(4) = 2Ω)
+            @test isapprox(budget.omega_frame, diag.tidal[4] / 2; rtol = 1e-6) &&
+                  budget.omega_frame > 0
+            # The angular momentum across z, about 0.16 here, keeps its direction in space over one
+            # time unit but for the torque of the tide (a few 10⁻⁴). On axes that turn with the frame
+            # it appears to turn back by Ω t, a residual of Ω t L⊥ ≈ 3×10⁻³; with the turn applied in
+            # the wrong sense the residual would be twice that
+            across(b, k) = hypot(b.residual[1, k], b.residual[2, k])
+            l_perp = hypot(budget.l_total[1, 1], budget.l_total[2, 1])
+            @test l_perp > 0.1
+            @test across(budget, 5) < 1e-3
+            @test isapprox(across(stored, 5), budget.omega_frame * 1.0 * l_perp; rtol = 0.25)
+        end
         # Hand-off record of a compact pair (gwhand.47, engine tags from v2026.07.29): a pair of
         # black holes of 30 + 20 M☉ on a circular orbit with a Peters time of 1.6 time units, at
         # the centre of 256 stars of 1 M☉, flagged as black holes at the start. The engine writes

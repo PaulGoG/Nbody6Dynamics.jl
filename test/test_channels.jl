@@ -122,11 +122,12 @@ using StableRNGs: StableRNG
         hcat([4.0, 0.0, 0.0], [4.001, 0.0, 0.0], 0.6 .* randn(rng, 3, n_c), 3.0 .* randn(rng, 3, 5))
     vel =
         hcat([0.0, 0.4, 0.1], [0.0, 0.5, -0.2], 0.4 .* randn(rng, 3, n_c), 0.8 .* randn(rng, 3, 5))
-    function channel_snapshot(t, cols; npairs = 0)
+    function channel_snapshot(t, cols; npairs = 0, tidal4 = 0.0)
         params = zeros(Float32, 20)
         params[1] = t
         params[3] = 1.0f0
         params[4] = 1.0f0
+        params[6] = tidal4
         params[11] = 1.0f0
         params[12] = 1.0f0
         return Snapshot(
@@ -212,9 +213,21 @@ using StableRNGs: StableRNG
         angular_momentum_budget(snaps, bsets, units; events, escapers, ejection_energy_ratio = 6.0)
     @test high.n_removed_channel[:, 3] == [1, 0, 5, 1]
     # under a linearised tide the critical energy of the record enters: without one on record the
-    # excess is undefined and the star is in the last channel
-    tide =
-        angular_momentum_budget(snaps, bsets, units; events, escapers, external_field = :linearised)
+    # excess is undefined and the star is in the last channel. The same bodies as a series of a run
+    # in the tide (TIDAL(4) in the headers)
+    tide_snaps = [
+        channel_snapshot(0.0, 1:n; npairs = 1, tidal4 = 0.02),
+        channel_snapshot(1.0, 1:n; npairs = 1, tidal4 = 0.02),
+        channel_snapshot(2.0, stay; tidal4 = 0.02),
+    ]
+    tide = angular_momentum_budget(
+        tide_snaps,
+        bsets,
+        units;
+        events,
+        escapers,
+        external_field = :linearised,
+    )
     @test tide.n_removed_channel[:, 3] == [1, 0, 0, 6]
     @test_throws ArgumentError angular_momentum_budget(
         snaps,
