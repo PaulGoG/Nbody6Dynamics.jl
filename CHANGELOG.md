@@ -4,6 +4,20 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Fixed
+
+- Angular-momentum budget of a run in a linearised tide (`merger.tidal.kz14 = 1, 2`). The engine integrates
+  such a run in the frame that rotates with the Galactic orbit, and a snapshot holds the velocities of that
+  frame. The budget took them as stored: every term of `angular_momentum.csv` carried the frame term
+  `−Ω Σ m (x² + y²)`, a cluster at rest had a spin axis along −z, and the rotation measures by radius and by mass
+  class described the frame. `angular_momentum_budget` now takes the class of the external field
+  (`external_field`, passed by the pipeline) and forms the velocities of the non-rotating frame, `v + Ω ẑ × r`
+  with `Ω` half of the header's `TIDAL(4)`. For a King model in the tide the z angular momentum of the first
+  snapshot then equals the engine's own conserved integral to its six printed digits. Runs without a field, or
+  with one of the other classes, are unchanged.
+
 ## [0.14.0] — 2026-12-08
 
 ### Added

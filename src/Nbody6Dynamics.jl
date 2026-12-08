@@ -606,6 +606,7 @@ function postprocess(
                 class_edges_solar = Tuple(pp.mass_class_edges),
                 settings = pp,
                 n_min_class = pp.mass_class_n_min,
+                external_field = mode,
             )
         end
         lap!("angular_momentum")

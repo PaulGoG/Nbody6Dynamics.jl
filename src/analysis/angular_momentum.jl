@@ -52,6 +52,30 @@ struct AngularMomentumBudget
 end
 
 """
+    _frame_rotation(snap::Snapshot, external_field::Symbol) -> Float64
+
+Angular velocity Ω about z of the frame in which the velocities of `snap` are stored,
+relative to a frame that does not rotate. Under a linearised tide
+(`external_field === :linearised`, the engine's `KZ(14) = 1, 2`) the engine integrates in
+the frame that rotates with the Galactic orbit, and Ω is half of `TIDAL(4)`, the sixth
+value of the snapshot header; 0 for every other class of field. A velocity of the
+non-rotating frame is `v + Ω ẑ × r`, and the angular momentum about z formed with it is
+the engine's conserved integral, `Σ m (x v_y − y v_x) + ½ TIDAL(4) Σ m (x² + y²)`. Throws
+an `ArgumentError` for a linearised tide when the header does not hold the value.
+"""
+function _frame_rotation(snap::Snapshot, external_field::Symbol)::Float64
+    external_field === :linearised || return 0.0
+    params = snap.header.params
+    (length(params) ≥ 6 && isfinite(params[6])) || throw(
+        ArgumentError(
+            "the header of the snapshot at t = $(time_nb(snap.header)) holds no TIDAL(4): " *
+            "the rotation of the frame of a linearised tide is unknown",
+        ),
+    )
+    return Float64(params[6]) / 2
+end
+
+"""
     _internal_angular_momentum(pos, vel, idx, m) -> Vector{Float64}
 
 Angular momentum of the columns `idx` of `pos`, `vel` with the masses `m` (aligned with
@@ -124,7 +148,8 @@ end
 """
     angular_momentum_budget(snaps, bound_sets, units; events = EngineEvent[],
                             fractions = (0.1, 0.5, 0.9), class_edges_solar = (0.5, 5.0),
-                            settings = PostprocessConfig(), n_min_class = 100)
+                            settings = PostprocessConfig(), n_min_class = 100,
+                            external_field = :none)
         -> AngularMomentumBudget
 
 Angular-momentum budget of a snapshot series and the rotation of its bound sets, in
@@ -181,6 +206,12 @@ its snapshot `NaN`.
 - `class_edges_solar`: class edges [M☉], positive and strictly increasing
 - `settings`: [`PostprocessConfig`](@ref) (centre, rotation and relaxation keys)
 - `n_min_class`: shell membership of the class profiles and minimum subset size, `≥ 2`
+- `external_field`: class of the external field of the run ([`tidal_mode`](@ref)). With
+  `:linearised` every velocity is taken to the non-rotating frame first, `v + Ω ẑ × r`
+  with `Ω` half of the header's `TIDAL(4)`: a snapshot of such a run holds the velocities
+  of the frame that rotates with the Galactic orbit, in which a cluster at rest appears
+  to rotate against the orbit and every term of the budget would carry `−Ω Σ m (x² + y²)`.
+  The other classes leave the velocities as stored
 
 # Returns
 An [`AngularMomentumBudget`](@ref).
@@ -204,6 +235,7 @@ function angular_momentum_budget(
     class_edges_solar = (0.5, 5.0),
     settings::PostprocessConfig = PostprocessConfig(),
     n_min_class::Integer = 100,
+    external_field::Symbol = :none,
 )::AngularMomentumBudget
     n_t = length(snaps)
     n_t ≥ 1 || throw(ArgumentError("angular_momentum_budget needs at least one snapshot"))
@@ -276,6 +308,15 @@ function angular_momentum_budget(
     for (k, snap) in enumerate(snaps)
         pos = Matrix{Float64}(snap.pos)
         vel = Matrix{Float64}(snap.vel)
+        # Velocities of the non-rotating frame: under a linearised tide the snapshot holds
+        # those of the frame that rotates with the Galactic orbit
+        Ω_frame = _frame_rotation(snap, external_field)
+        if Ω_frame != 0
+            @inbounds for i in axes(vel, 2)
+                vel[1, i] -= Ω_frame * pos[2, i]
+                vel[2, i] += Ω_frame * pos[1, i]
+            end
+        end
         mass = Vector{Float64}(snap.mass)
         N = length(mass)
         slot = Dict{Int32,Int}()
