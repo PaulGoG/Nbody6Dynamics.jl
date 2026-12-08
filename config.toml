@@ -134,6 +134,7 @@ collision_catalogue  = true         # write collision_catalogue.csv when coll.13
 tde                  = true         # write tde_events.csv when the stdout carries TDE lines
 binary_survival      = false        # write binary_survival.csv and binary_incidence.csv; needs binary_spans
 imbh                 = true         # IMBH diagnostics when the run seeded an IMBH; inert otherwise
+imbh_departure_factor = 10.0        # > 0; half-mass radii of the bound stars beyond which an IMBH is outside its cluster
 validity                  = true          # write validity.toml and validity_snapshots.csv
 validity_interval_de      = 1.0e-4        # > 0; per-interval |DE| above which an interval is flagged
 validity_cumulative_de    = 1.0e-3        # > 0; |DETOT| / max(ZKIN, |E|) at the start above which the run is flagged

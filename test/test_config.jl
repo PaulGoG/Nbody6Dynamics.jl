@@ -204,6 +204,11 @@ format = "pdf"
             "[postprocess]\nbound_gamma_max = 0.0\n",
             "postprocess.bound_gamma_max",
         ),
+        (
+            "imbh_departure_factor",
+            "[postprocess]\nimbh_departure_factor = 0.0\n",
+            "postprocess.imbh_departure_factor",
+        ),
         ("bound_n_miss", "[postprocess]\nbound_n_miss = -1\n", "postprocess.bound_n_miss"),
         (
             "population_frame",

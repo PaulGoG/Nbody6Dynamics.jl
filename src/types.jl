@@ -267,7 +267,10 @@ bound set.
   incidence per end class); requires `binary_spans`
 - `imbh`: IMBH diagnostics when `output/merger_ic.toml` records a seeded IMBH
   (`imbh_trajectory.csv`, `imbh_wandering.csv`, `imbh_companions.csv`,
-  `imbh_events.csv`); inert otherwise
+  `imbh_summary.csv`, `imbh_events.csv`); inert otherwise
+- `imbh_departure_factor`: distance from the density centre of the bound stars, in
+  their half-mass radii, beyond which an IMBH counts as outside its cluster
+  ([`imbh_departure`](@ref)); > 0
 - `population_q_min`: mass-ratio limit of the q-restricted fraction; 0 < q_min < 1
 - `population_m1_min`, `population_m1_max`: primary-mass window of the q-restricted
   fraction [M☉], by default 0.47–0.76 (Milone et al. 2012,
@@ -372,6 +375,7 @@ Base.@kwdef struct PostprocessConfig
     tde::Bool = true
     binary_survival::Bool = false
     imbh::Bool = true
+    imbh_departure_factor::Float64 = 10.0
     validity::Bool = true
     validity_interval_de::Float64 = 1.0e-4
     validity_cumulative_de::Float64 = 1.0e-3

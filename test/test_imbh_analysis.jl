@@ -9,6 +9,7 @@
 # series, the event list from synthetic engine records, the IC record lookup
 # and the CSV writers.
 
+using Printf: @sprintf
 using StableRNGs: StableRNG
 
 @testset "IMBH diagnostics" begin
@@ -244,8 +245,8 @@ using StableRNGs: StableRNG
         @test s0.fraction_bound == 0.0 && s0.longest_name == 0 && isnan(s0.longest_span_myr)
 
         # Stellar type of the companion: the last one on record, from the last epoch of the
-        # stellar-evolution files at or before the snapshot (an epoch of the same instant may be
-        # printed a rounding behind it); absent without the epochs or without the name
+        # stellar-evolution files at or before the snapshot that holds the name. Epochs and
+        # snapshots are matched by N-body time (the snapshots of these tests have T* = 1)
         comp_at(t) = mksnap(
             t,
             1:(N + 2),
@@ -254,82 +255,285 @@ using StableRNGs: StableRNG
             hcat(vel_s, [0.0, 0.0, 0.0], [0.0, v_circ, 0.0]),
         )
         epochs = [(0.0, Dict(N + 2 => 1)), (10.0, Dict(N + 2 => 14))]
-        kstar_at(t; types = epochs) =
-            only(nd.imbh_companions([comp_at(t)], bh; type_epochs = types)).companion_kstar
-        @test isapprox(only(nd.imbh_companions([comp_at(4.9)], bh)).time_myr, 4.9; rtol = 1e-6)
+        row_at(t; types = epochs) = only(nd.imbh_companions([comp_at(t)], bh; type_epochs = types))
+        kstar_at(t; types = epochs) = row_at(t; types).companion_kstar
+        lag_at(t; types = epochs) = row_at(t; types).companion_kstar_lag_myr
+        @test isapprox(row_at(4.9).time_myr, 4.9; rtol = 1e-6)
         @test kstar_at(4.9) == 1 &&
               kstar_at(9.9) == 1 &&
               kstar_at(10.0) == 14 &&
               kstar_at(12.0) == 14
-        @test kstar_at(9.995) == 14
-        # before the first epoch: the first
-        @test kstar_at(0.0; types = [(2.0, Dict(N + 2 => 7)), (4.0, Dict(N + 2 => 13))]) == 7
+        @test isapprox(lag_at(4.9), 4.9; rtol = 1e-6) && lag_at(10.0) == 0.0 && lag_at(12.0) == 2.0
+        # an epoch after the snapshot is not consulted, however near: its type is a later one
+        @test kstar_at(9.995) == 1
+        late =
+            [(1000.0, Dict(N + 2 => 1)), (1000.5, Dict(N + 2 => 13)), (1001.0, Dict(N + 2 => 14))]
+        @test kstar_at(1000.0; types = late) == 1 && lag_at(1000.0; types = late) == 0.0
+        @test kstar_at(1000.5; types = late) == 13 && kstar_at(1000.75; types = late) == 13
+        # the files print TTOT with six digits, the snapshot header holds it in single precision:
+        # 1234.5678 is 1.23457E+03 in the record and counts as the same time
+        printed = [(1230.0, Dict(N + 2 => 1)), (1234.57, Dict(N + 2 => 14))]
+        @test kstar_at(1234.5678; types = printed) == 14 &&
+              lag_at(1234.5678; types = printed) == 0.0
+        # a name the files of the output leave out (chain member, outer body of a hierarchy):
+        # the type of the last epoch that holds it, with its lag
+        gap = [(0.0, Dict(N + 2 => 14)), (2.0, Dict{Int,Int}())]
+        @test kstar_at(2.0; types = gap) == 14 && lag_at(2.0; types = gap) == 2.0
+        # the order of the epochs does not matter
+        @test kstar_at(12.0; types = reverse(epochs)) == 14 &&
+              kstar_at(4.9; types = reverse(epochs)) == 1
+        # no epoch at or before the snapshot, no epochs, a name in no epoch: no type and no lag
+        future = [(2.0, Dict(N + 2 => 7)), (4.0, Dict(N + 2 => 13))]
+        @test kstar_at(0.0; types = future) == nd.KSTAR_ABSENT && isnan(lag_at(0.0; types = future))
         @test kstar_at(4.9; types = nothing) == nd.KSTAR_ABSENT
         @test kstar_at(4.9; types = Tuple{Float64,Dict{Int,Int}}[]) == nd.KSTAR_ABSENT
         @test kstar_at(4.9; types = [(0.0, Dict(1 => 14))]) == nd.KSTAR_ABSENT
-        @test c.companion_kstar == nd.KSTAR_ABSENT && u.companion_kstar == nd.KSTAR_ABSENT
+        @test c.companion_kstar == nd.KSTAR_ABSENT && isnan(c.companion_kstar_lag_myr)
+        @test u.companion_kstar == nd.KSTAR_ABSENT
+
+        # Epochs from files in the engine's formats (hrplot.F: header I8,F9.1 with the time in Myr,
+        # records 1X,1P,E13.5,2I8,I3,11E13.5 and 1X,1P,E13.5,4I8,2I3,I4,24E13.5). The header time
+        # has one decimal and rounds either way; the epoch is timed by TTOT of the records
+        mktempdir() do dir
+            reals(n) = join((@sprintf("%13.5E", 1.0 + q) for q in 1:n))
+            sev_line(ttot, name, kw) =
+                @sprintf(" %13.5E%8d%8d%3d", ttot, name, name, kw) * reals(11)
+            bev_line(ttot, n1, n2, k1, k2) =
+                @sprintf(" %13.5E%8d%8d%8d%8d%3d%3d%4d", ttot, n1, n2, n1, n2, k1, k2, 0) *
+                reals(24)
+            function files(ttot, header_myr, singles, pairs)
+                sev = joinpath(dir, "sev.83_$ttot")
+                bev = joinpath(dir, "bev.82_$ttot")
+                write(
+                    sev,
+                    @sprintf("%8d%9.1f\n", length(singles), header_myr) *
+                    join((sev_line(ttot, n, k) * "\n" for (n, k) in singles)),
+                )
+                write(
+                    bev,
+                    @sprintf("%8d%9.1f\n", length(pairs), header_myr) *
+                    join((bev_line(ttot, n1, n2, k1, k2) * "\n" for (n1, n2, k1, k2) in pairs)),
+                )
+                return nd.read_stellar_evolution(sev), nd.read_binary_evolution(bev)
+            end
+            # three outputs: 20.0 Myr printed for TTOT 40.625; 22.0 printed for 44.6875, which is
+            # 21.97 Myr; and 22.0 again for 44.75, a second output inside the same tenth of a Myr.
+            # The companion N + 2 is a single star of type 1, then a KS component of type 4 (the
+            # single-star file of that output leaves it out), then of type 5
+            sev_a, bev_a = files(40.625, 20.0, [(N + 2, 1), (5, 1)], [(6, 7, 1, 1)])
+            sev_b, bev_b = files(44.6875, 22.0, [(5, 1)], [(N + 2, 6, 4, 1)])
+            sev_c, bev_c = files(44.75, 22.0, [(5, 2)], [(N + 2, 6, 5, 1)])
+            @test sev_a.time_myr == 20.0 && sev_b.time_myr == 22.0 && sev_c.time_myr == 22.0
+            from_files = nd.stellar_type_epochs([sev_c, sev_a, sev_b], [bev_b, bev_c, bev_a])
+            @test [e[1] for e in from_files] == [40.625, 44.6875, 44.75]
+            @test from_files[1][2] == Dict(N + 2 => 1, 5 => 1, 6 => 1, 7 => 1)
+            @test from_files[2][2] == Dict(5 => 1, N + 2 => 4, 6 => 1)
+            @test from_files[3][2] == Dict(5 => 2, N + 2 => 5, 6 => 1)
+            # the snapshot of an output takes the files of that output
+            @test kstar_at(40.625; types = from_files) == 1
+            @test kstar_at(44.6875; types = from_files) == 4 &&
+                  lag_at(44.6875; types = from_files) == 0.0
+            @test kstar_at(44.75; types = from_files) == 5
+            @test kstar_at(42.0; types = from_files) == 1 &&
+                  isapprox(lag_at(42.0; types = from_files), 42.0 - 40.625; rtol = 1e-6)
+            # without the pair files the KS component has the type of the output that held it
+            singles_only = nd.stellar_type_epochs([sev_a, sev_b, sev_c])
+            @test kstar_at(44.75; types = singles_only) == 1 &&
+                  isapprox(lag_at(44.75; types = singles_only), 44.75 - 40.625; rtol = 1e-6)
+            # a file without records has no time: left out
+            empty_sev = nd.StellarEvolutionSnapshot(30.0, 0, nd.StellarRecord[])
+            @test length(nd.stellar_type_epochs([sev_a, empty_sev])) == 1
+        end
         @test isempty(nd.stellar_type_epochs(nd.StellarEvolutionSnapshot[]))
 
-        # Black-hole companions in the summary: fraction of all rows, first time, tightest orbit
-        typed(t, n, k, a, tgw) =
-            nd.IMBHCompanion(t, n, 1.0, 1.0e-3, a, 0.1, -1.0, false, tgw, 0.0, k)
+        # Black-hole companions in the summary: fraction of all rows, first time, tightest orbit;
+        # then how far the types reach
+        typed(t, n, k, a, tgw; lag = 0.0) =
+            nd.IMBHCompanion(t, n, 1.0, 1.0e-3, a, 0.1, -1.0, false, tgw, 0.0, k, lag)
         sk = nd.imbh_companion_summary([
             typed(3.0, 7, 14, 50.0, 8.0e3),
-            typed(5.0, 7, 14, 20.0, 2.0e2),
-            typed(7.0, 8, 1, 5.0, 1.0),
+            typed(5.0, 7, 14, 20.0, 2.0e2; lag = 1.5),
+            typed(7.0, 8, 1, 5.0, 1.0; lag = 0.5),
+            typed(8.0, 9, nd.KSTAR_ABSENT, 5.0, 1.0; lag = NaN),
             unbound(9.0),
         ])
-        @test sk.fraction_black_hole == 0.5 && sk.t_first_black_hole_myr == 3.0
+        @test sk.fraction_black_hole == 0.4 && sk.t_first_black_hole_myr == 3.0
         @test sk.a_min_black_hole_au == 20.0 && sk.t_gw_min_black_hole_myr == 2.0e2
-        @test sk.fraction_bound == 0.75 && sk.n_exchanges == 1
-        # no black hole among the companions; no type known at all
+        @test sk.fraction_bound == 0.8 && sk.n_exchanges == 2
+        @test sk.fraction_typed == 0.75 && sk.fraction_black_hole_typed ≈ 2 / 3
+        @test sk.max_type_lag_myr == 1.5
+        # no black hole among the companions; no type known at all; no companion
         none = nd.imbh_companion_summary([typed(3.0, 7, 1, 50.0, 1.0), unbound(4.0)])
         @test none.fraction_black_hole == 0.0 && isnan(none.t_first_black_hole_myr)
         @test isnan(none.a_min_black_hole_au) && isnan(none.t_gw_min_black_hole_myr)
+        @test none.fraction_typed == 1.0 && none.fraction_black_hole_typed == 0.0
         @test isnan(s.fraction_black_hole) && isnan(s0.fraction_black_hole)
+        @test s.fraction_typed == 0.0 &&
+              isnan(s.fraction_black_hole_typed) &&
+              isnan(s.max_type_lag_myr)
+        @test isnan(s0.fraction_typed)
+        # the constructor of ten values and that of eleven
+        @test bound(1.0, 7).companion_kstar == nd.KSTAR_ABSENT &&
+              isnan(bound(1.0, 7).companion_kstar_lag_myr)
+        eleven = nd.IMBHCompanion(1.0, 7, 1.0, 1.0e-3, 200.0, 0.1, -1.0, false, 1.0, 0.0, 14)
+        @test eleven.companion_kstar == 14 && isnan(eleven.companion_kstar_lag_myr)
     end
 
     @testset "Departure of the IMBH" begin
-        # States at given distances [half-mass radii of 1 pc] with the final speed v [km/s]; the
-        # stars as a point mass of 10⁴ M☉: escape speed √(2 G M⋆ / r) at the last distance
-        at(k, r, v) = nd.IMBHState(;
-            time_nb = Float64(k),
-            time_myr = Float64(k),
-            index = 1,
-            mass_msun = 1000.0,
-            r_pc = r,
-            x_pc = (r, 0.0, 0.0),
-            v_kms = (v, 0.0, 0.0),
-            r_cm_pc = r,
-            r_core_pc = 0.3,
-            r_half_pc = 1.0,
-            in_pair = false,
-            partner_name = 0,
+        # A hundred stars of equal mass at rest on three shells about the origin, in pairs of opposite
+        # directions: 40 at 0.5 pc, 20 at 1 pc, 40 at 2 pc. Density centre and mean velocity are zero,
+        # half of the mass is reached on the middle shell (r_h = 1 pc); the first 60 stars alone, the
+        # two inner shells, have r_h = 0.5 pc
+        rng_d = StableRNG(14)
+        function shell(n, r)
+            x = zeros(3, n)
+            for q in 1:2:n
+                u = randn(rng_d, 3)
+                u ./= sqrt(sum(abs2, u))
+                x[:, q] .= r .* u
+                x[:, q + 1] .= -r .* u
+            end
+            return x
+        end
+        n_d = 100
+        m_d = 0.5 / n_d                                  # the stars hold half of the mass unit
+        pos_d = hcat(shell(40, 0.5), shell(20, 1.0), shell(40, 2.0))
+        vel_d = zeros(3, n_d)
+        m_bh = 0.01
+        star = n_d + 1                                   # body name of the IMBH
+        # the IMBH at distance d [pc] on the x axis with speed v [N-body units] along y
+        at(
+            t,
+            d,
+            v;
+            extra_names = Int[],
+            extra_mass = Float64[],
+            extra_pos = zeros(3, 0),
+            extra_vel = zeros(3, 0),
+        ) = mksnap(
+            t,
+            vcat(1:n_d, star, extra_names),
+            vcat(fill(m_d, n_d), m_bh, extra_mass),
+            hcat(pos_d, [d, 0.0, 0.0], extra_pos),
+            hcat(vel_d, [0.0, v, 0.0], extra_vel),
         )
-        path(rs, v) = [at(k, r, v) for (k, r) in enumerate(rs)]
-        m_stars = 1.0e4
-        v_esc_30 = sqrt(2 * G * m_stars / 30.0)
-        gone = nd.imbh_departure(path([3.0, 12.0, 15.0, 30.0], 3.0), m_stars)
-        @test gone.beyond && gone.unbound && gone.departed
-        @test gone.t_beyond_myr == 2.0 && gone.r_final_pc == 30.0 && gone.r_final_over_rh == 30.0
-        @test gone.v_final_kms == 3.0 && gone.v_escape_kms ≈ v_esc_30 && v_esc_30 < 3.0
-        # beyond the radius but bound to the stars: an excursion, not a departure
-        out = nd.imbh_departure(path([3.0, 12.0, 15.0, 30.0], 1.0), m_stars)
-        @test out.beyond && !out.unbound && !out.departed && 1.0 < v_esc_30
+        path(ds, v) = [at(Float64(k), d, v) for (k, d) in enumerate(ds)]
+        # The density centre as the centre of mass of the reference stars, which is the origin by
+        # construction: with stop_fraction = 1 the shrinking sphere keeps every star (it sheds stars
+        # by number, which would cut a shell of equal radii at an arbitrary place)
+        departure(args...; kwargs...) = nd.imbh_departure(args...; stop_fraction = 1.0, kwargs...)
+        # escape speed of the relative orbit of two point masses, in N-body units (G = 1)
+        v_esc(m_stars, m_body, d) = sqrt(2 * (m_stars + m_body) / d)
+        v30 = v_esc(0.5, m_bh, 30.0)
+        gone = departure(path([3.0, 12.0, 15.0, 30.0], 1.5 * v30), star)
+        @test gone.present_at_end && gone.t_final_myr == 4.0 && gone.reference === :all
+        @test isapprox(gone.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6) && gone.factor == 10.0
+        @test gone.beyond && gone.unbound && gone.departed && gone.t_beyond_myr == 2.0
+        @test isapprox(gone.r_final_pc, 30.0; rtol = 1e-6)
+        @test isapprox(gone.r_final_over_rh, 30.0; rtol = 1e-6)
+        @test isapprox(gone.v_final_kms, 1.5 * v30 * vs; rtol = 1e-6)
+        @test isapprox(gone.v_escape_kms, v30 * vs; rtol = 1e-6)
+        # beyond the radius but below the escape speed: an excursion, not a departure
+        out = departure(path([3.0, 12.0, 15.0, 30.0], 0.9 * v30), star)
+        @test out.beyond && !out.unbound && !out.departed
         # the stretch that reaches to the end counts, not an earlier one that was left again
-        back = nd.imbh_departure(path([12.0, 3.0, 15.0, 30.0], 3.0), m_stars)
-        @test back.t_beyond_myr == 3.0
-        # inside the radius at the end
-        inside = nd.imbh_departure(path([12.0, 15.0, 5.0], 9.0), m_stars)
+        @test departure(path([12.0, 3.0, 15.0, 30.0], 1.5 * v30), star).t_beyond_myr == 3.0
+        # inside the radius at the end, at any speed
+        inside = departure(path([12.0, 15.0, 5.0], 9.0), star)
         @test !inside.beyond && !inside.departed && isnan(inside.t_beyond_myr) && inside.unbound
         # another radius
-        @test nd.imbh_departure(path([3.0, 12.0, 15.0, 30.0], 3.0), m_stars; factor = 20.0).t_beyond_myr ==
-              4.0
-        empty_path = nd.imbh_departure(nd.IMBHState[], m_stars)
-        @test !empty_path.beyond && !empty_path.unbound && !empty_path.departed
-        @test isnan(empty_path.r_final_pc) && isnan(empty_path.v_escape_kms)
-        @test_throws ArgumentError nd.imbh_departure(path([3.0], 1.0), 0.0)
-        @test_throws ArgumentError nd.imbh_departure(path([3.0], 1.0), m_stars; factor = -1.0)
+        far = departure(path([3.0, 12.0, 15.0, 30.0], 1.5 * v30), star; factor = 20.0)
+        @test far.t_beyond_myr == 4.0 && far.factor == 20.0
+
+        # The IMBH with a companion: the body is their centre of mass. A companion of a tenth of the
+        # IMBH's mass, the pair at rest at 40 pc; the IMBH moves at 0.6, more than three times the
+        # escape speed of the pair from the stars, the companion at −6 in return
+        m_c = 0.1 * m_bh
+        sep = 1.0e-3
+        x_bh = 40.0 - sep * m_c / (m_bh + m_c)
+        with_companion(t) = mksnap(
+            t,
+            vcat(1:n_d, star, star + 1),
+            vcat(fill(m_d, n_d), m_bh, m_c),
+            hcat(pos_d, [x_bh, 0.0, 0.0], [x_bh + sep, 0.0, 0.0]),
+            hcat(vel_d, [0.0, 0.6, 0.0], [0.0, -6.0, 0.0]),
+        )
+        companion_row = nd.IMBHCompanion(;
+            time_myr = 1.0,
+            companion_name = star + 1,
+            companion_mass_msun = m_c * M_tot,
+            separation_pc = sep,
+            semi_major_axis_au = NaN,
+            eccentricity = NaN,
+            specific_energy_km2s2 = NaN,
+            in_pair = false,
+            t_gw_myr = NaN,
+        )
+        @test 0.6 > 3 * v_esc(0.5, m_bh + m_c, 40.0)
+        pair = departure([with_companion(1.0)], star; companions = [companion_row])
+        @test pair.beyond && !pair.unbound && !pair.departed
+        @test pair.v_final_kms < 1.0e-4 * vs && isapprox(pair.r_final_pc, 40.0; rtol = 1e-6)
+        @test isapprox(pair.v_escape_kms, v_esc(0.5, m_bh + m_c, 40.0) * vs; rtol = 1e-6)
+        @test isapprox(pair.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        # the IMBH taken alone has the reflex speed and counts the companion among the stars,
+        # whose mean velocity the companion then shifts by 6 m_c / (0.5 + m_c)
+        alone = departure([with_companion(1.0)], star)
+        @test alone.unbound
+        @test isapprox(alone.v_final_kms, (0.6 + 6 * m_c / (0.5 + m_c)) * vs; rtol = 1e-5)
+        @test isapprox(alone.stellar_mass_msun, (0.5 + m_c) * M_tot; rtol = 1e-6)
+
+        # A second IMBH far out, as massive as the stars: named among the IMBHs it changes nothing;
+        # unnamed it is half of the mass, and the half-mass radius reaches to the outer shell
+        second = (
+            extra_names = [star + 5],
+            extra_mass = [0.5],
+            extra_pos = reshape([0.0, 500.0, 0.0], 3, 1),
+            extra_vel = zeros(3, 1),
+        )
+        two = [at(1.0, 30.0, 1.5 * v30; second...)]
+        named = departure(two, star; imbh_names = [star, star + 5])
+        @test isapprox(named.r_final_over_rh, 30.0; rtol = 1e-6) &&
+              isapprox(named.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        @test isapprox(named.v_escape_kms, gone.v_escape_kms; rtol = 1e-6)
+        unnamed = departure(two, star)
+        @test isapprox(unnamed.stellar_mass_msun, 1.0 * M_tot; rtol = 1e-6)
+        @test unnamed.r_final_over_rh < 0.6 * named.r_final_over_rh
+
+        # Bound sets: the two inner shells bound, the outer shell kept by the engine but unbound
+        bset(stars) =
+            nd.BoundSet(collect(stars), Int[], 1, :converged, (0.0, 0.0, 0.0), 0.0, 0.0, Int[])
+        series = path([3.0, 12.0, 30.0], 1.5 * v30)
+        inner = departure(series, star; bound_sets = [bset(1:60) for _ in series])
+        @test inner.reference === :bound &&
+              isapprox(inner.stellar_mass_msun, 0.3 * M_tot; rtol = 1e-6)
+        @test isapprox(inner.r_final_over_rh, 60.0; rtol = 1e-6)
+        @test isapprox(inner.v_escape_kms, v_esc(0.3, m_bh, 30.0) * vs; rtol = 1e-6)
+        @test inner.t_beyond_myr == 2.0    # 12 pc is beyond ten times 0.5 pc as well; 3 pc is not
+        # the IMBH is left out of the reference stars when the bound set holds it
+        with_bh = departure(series, star; bound_sets = [bset(vcat(1:60, n_d + 1)) for _ in series])
+        @test with_bh.stellar_mass_msun == inner.stellar_mass_msun
+        # a dissolved bound set: no cluster to leave
+        dissolved = departure(series, star; bound_sets = [bset(Int[]) for _ in series])
+        @test dissolved.reference === :none &&
+              dissolved.present_at_end &&
+              dissolved.t_final_myr == 3.0
+        @test !dissolved.beyond &&
+              !dissolved.unbound &&
+              !dissolved.departed &&
+              isnan(dissolved.r_final_pc)
+
+        # The IMBH absent from the last snapshot: the state is that of its last one
+        stars_only = mksnap(5.0, 1:n_d, fill(m_d, n_d), pos_d, vel_d)
+        left = departure(vcat(path([3.0, 30.0], 1.5 * v30), [stars_only]), star)
+        @test !left.present_at_end && left.t_final_myr == 2.0 && left.departed
+        never = departure([stars_only], star)
+        @test !never.present_at_end && never.reference === :none && isnan(never.t_final_myr)
+        @test !never.beyond && !never.unbound && !never.departed && isnan(never.v_escape_kms)
+        @test keys(never) == nd._IMBH_DEPARTURE_FIELDS && keys(gone) == nd._IMBH_DEPARTURE_FIELDS
+        @test_throws ArgumentError departure(series, star; factor = -1.0)
+        @test_throws ArgumentError departure(series, star; bound_sets = [bset(1:60)])
+        @test_throws ArgumentError departure(series, star; companions = [companion_row])
+
         # the summary file: one row per IMBH, the companion summary and the departure
         summary = nd.imbh_companion_summary(nd.IMBHCompanion[])
         row = merge((imbh_name = 777,), summary, gone)
@@ -340,8 +544,11 @@ using StableRNGs: StableRNG
         header = split(lines[1], ',')
         @test first(header) == "imbh_name" && last(header) == "departed"
         cells = split(lines[2], ',')
+        cell(name) = cells[findfirst(==(name), header)]
         @test length(cells) == length(header) && cells[1] == "777"
-        @test parse(Float64, cells[findfirst(==("t_beyond_myr"), header)]) == 2.0
+        @test parse(Float64, cell("t_beyond_myr")) == 2.0 && cell("reference") == "all"
+        @test cell("present_at_end") == "true" && parse(Float64, cell("t_final_myr")) == 4.0
+        @test parse(Float64, cell("factor")) == 10.0 && cell("fraction_typed") == ""
         @test_throws ArgumentError nd.write_imbh_summary(file, [(imbh_name = 1, departed = true)])
     end
 

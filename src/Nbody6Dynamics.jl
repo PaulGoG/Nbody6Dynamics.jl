@@ -891,6 +891,10 @@ function postprocess(
                 get(results, :stellar_evo, StellarEvolutionSnapshot[]),
                 get(results, :binary_evo, BinaryEvolutionSnapshot[]),
             )
+            # Bound sets of the integrals stage, one per snapshot: the cluster an IMBH can leave
+            bh_bound =
+                haskey(results, :integrals) ? BoundSet[s.bound for s in results[:integrals]] :
+                nothing
             bh_bodies = NamedTuple[]
             for imbh_name in imbh_names
                 @info "IMBH diagnostics of body $imbh_name..."
@@ -913,8 +917,15 @@ function postprocess(
                 wandering =
                     vcat(imbh_wandering(traj), imbh_wandering(traj; frame = :centre_of_mass))
                 bh_summary = imbh_companion_summary(comp)
-                # Stars of the last snapshot holding the IMBH, as one point mass
-                bh_departure = imbh_departure(traj, _imbh_stellar_mass(snaps_bh, imbh_name))
+                bh_departure = imbh_departure(
+                    snaps_bh,
+                    imbh_name;
+                    factor = pp.imbh_departure_factor,
+                    imbh_names,
+                    bound_sets = bh_bound,
+                    companions = comp,
+                    _centre_keywords(pp)...,
+                )
                 push!(
                     bh_bodies,
                     (;

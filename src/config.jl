@@ -571,6 +571,10 @@ function _validate_estimators(pp::PostprocessConfig)
         "postprocess.bound_gamma_max",
         "must be finite and > 0; got $(pp.bound_gamma_max)",
     )
+    (isfinite(pp.imbh_departure_factor) && pp.imbh_departure_factor > 0) || _config_error(
+        "postprocess.imbh_departure_factor",
+        "must be finite and > 0; got $(pp.imbh_departure_factor)",
+    )
     pp.bound_n_miss ≥ 0 ||
         _config_error("postprocess.bound_n_miss", "must be ≥ 0; got $(pp.bound_n_miss)")
     pp.population_frame in ("lagrangian", "rh", "projected_rh", "milone") || _config_error(

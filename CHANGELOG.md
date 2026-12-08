@@ -23,19 +23,24 @@ entries say so.
   recorded at each launch with those of `coll.13` and `coal.24`, so the records a restart writes again are
   removed.
 - IMBH products. `imbh_companions` takes the stellar types of the run (`type_epochs`, from the new
-  `stellar_type_epochs` of the `sev.83` and `bev.82` snapshots) and gives the type of the bound companion as
-  `companion_kstar`: the last type on record at the snapshot. `imbh_companion_summary` gains the fraction of
-  snapshots with a black-hole companion, the first time with one, and the smallest semi-major axis and Peters
-  time over them. `imbh_departure` says where the IMBH is at the end of the run: with `escapers = "keep"` the
-  engine removes no body, and an IMBH thrown out by a recoil stays in the snapshots; it is `departed` when it
-  ends beyond ten half-mass radii (`factor`) and faster than the escape speed from the stars taken as a point
-  mass. The pipeline writes one row per IMBH with both as `imbh_summary.csv` (`write_imbh_summary`).
+  `stellar_type_epochs` of the `sev.83` and `bev.82` snapshots, timed by the N-body time of their records)
+  and gives the type of the bound companion as `companion_kstar`: the type in the last epoch at or before the
+  snapshot that holds the companion, with the time by which that epoch lies behind the snapshot as
+  `companion_kstar_lag_myr`. `imbh_companion_summary` gains the fraction of snapshots with a black-hole
+  companion, the first time with one, the smallest semi-major axis and Peters time over them, the fraction of
+  companions whose type is known, the black-hole fraction among those and the largest lag of a type.
+  `imbh_departure` says where the IMBH is in the last snapshot that holds it: with `escapers = "keep"` the
+  engine removes no body, and an IMBH thrown out by a recoil stays in the snapshots. The IMBH, as one body with
+  its bound companion, is `departed` when it lies beyond `postprocess.imbh_departure_factor` (10) half-mass
+  radii of the bound stars and moves faster, relative to them, than the escape speed of the two as point
+  masses; the other IMBHs of the run are not counted among the stars. The pipeline writes one row per IMBH
+  with both as `imbh_summary.csv` (`write_imbh_summary`).
 
 ### Changed
 
-- `IMBHCompanion` has one more field, `companion_kstar`, and `imbh_companions.csv` one more column; the summary
-  of `imbh_companion_summary` has four more fields. The constructor with the ten former positional arguments
-  stays.
+- `IMBHCompanion` has two more fields, `companion_kstar` and `companion_kstar_lag_myr`, and
+  `imbh_companions.csv` two more columns; the summary of `imbh_companion_summary` has seven more fields. The
+  constructor with the ten former positional arguments stays.
 
 ### Fixed
 
