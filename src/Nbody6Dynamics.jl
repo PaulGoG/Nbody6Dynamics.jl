@@ -891,11 +891,6 @@ function postprocess(
                 get(results, :stellar_evo, StellarEvolutionSnapshot[]),
                 get(results, :binary_evo, BinaryEvolutionSnapshot[]),
             )
-            # Bound sets of the integrals stage, one per snapshot: the cluster an IMBH can leave
-            bh_bound =
-                haskey(results, :integrals) ? BoundSet[s.bound for s in results[:integrals]] :
-                nothing
-            bh_field = haskey(results, :diagnostics) ? tidal_mode(results[:diagnostics]) : :none
             bh_bodies = NamedTuple[]
             for imbh_name in imbh_names
                 @info "IMBH diagnostics of body $imbh_name..."
@@ -918,20 +913,6 @@ function postprocess(
                 wandering =
                     vcat(imbh_wandering(traj), imbh_wandering(traj; frame = :centre_of_mass))
                 bh_summary = imbh_companion_summary(comp)
-                bh_departure = imbh_departure(
-                    snaps_bh,
-                    imbh_name;
-                    factor = pp.imbh_departure_factor,
-                    imbh_names,
-                    bound_sets = bh_bound,
-                    external_field = bh_field,
-                    _centre_keywords(pp)...,
-                )
-                bh_departure.beyond &&
-                    bh_field !== :none &&
-                    @warn "IMBH $imbh_name lies beyond $(pp.imbh_departure_factor) half-mass " *
-                          "radii in a run with an external field ($bh_field): the unbound " *
-                          "test of imbh_summary.csv has no tidal term"
                 push!(
                     bh_bodies,
                     (;
@@ -940,19 +921,13 @@ function postprocess(
                         wandering,
                         companions = comp,
                         summary = bh_summary,
-                        departure = bh_departure,
                         events = bh_events,
                         m_eff_msun = m_eff,
                     ),
                 )
                 @info "IMBH $imbh_name: $(length(traj)) states, bound companion in " *
                       "$(round(100 * bh_summary.fraction_bound; digits = 1)) % of the snapshots, " *
-                      "$(length(bh_events)) events" *
-                      (
-                          bh_departure.departed ?
-                          ", departed: $(round(bh_departure.r_final_over_rh; sigdigits = 3)) r_h " *
-                          "at the end, unbound from the stars" : ""
-                      )
+                      "$(length(bh_events)) events"
             end
             bh_pairs = length(imbh_names) ≥ 2 ? imbh_pairs(snaps_bh, imbh_names) : IMBHPair[]
             bh_pair_summaries = NamedTuple[]
@@ -1432,7 +1407,7 @@ function _finish_pipeline_phases(
         )
         write_imbh_summary(
             joinpath(products_dir, "imbh_summary.csv"),
-            NamedTuple[merge((imbh_name = b.name,), b.summary, b.departure) for b in bh.bodies],
+            NamedTuple[merge((imbh_name = b.name,), b.summary) for b in bh.bodies],
         )
         write_imbh_events(
             joinpath(products_dir, "imbh_events.csv"),
@@ -1838,7 +1813,7 @@ export aalen_johansen, turnbull, logrank_test, cox_snell_residuals, survival_at,
 export write_survival_curve, write_cumulative_incidence
 export MBHRow, read_mbh45, IMBHState, IMBHCompanion
 export imbh_trajectory, imbh_wandering, imbh_companions, imbh_companion_summary, imbh_events
-export stellar_type_epochs, imbh_departure
+export stellar_type_epochs
 export effective_mass, brownian_rms_plummer, brownian_rms_core
 export write_imbh_trajectory, write_imbh_wandering, write_imbh_companions, write_imbh_events
 export write_imbh_summary

@@ -29,25 +29,13 @@ entries say so.
   `companion_kstar_lag_myr`. `imbh_companion_summary` gains the fraction of snapshots with a black-hole
   companion, the first time with one, the smallest semi-major axis and Peters time over them, the fraction of
   companions whose type is known, the black-hole fraction among those and the largest lag of a type.
-  `imbh_departure` says where the IMBH is in the last snapshot that holds it: with `escapers = "keep"` the
-  engine removes no body, and an IMBH thrown out by a recoil stays in the snapshots. The IMBH, as one body with
-  everything bound to it inside its Hill radius, is `departed` when it lies beyond
-  `postprocess.imbh_departure_factor` (10) half-mass radii of the bound stars and moves faster, relative to
-  the cluster, than the escape speed of body and cluster as two point masses. The other IMBHs of the run do
-  not set the centre or the half-mass radius; one that belongs to the cluster counts in its mass. The test has
-  no tidal term: the row names the class of the run's external field, and the pipeline warns when an IMBH
-  lies beyond the radius in a run that has one. The pipeline writes one row per IMBH with both as
-  `imbh_summary.csv` (`write_imbh_summary`).
+  The pipeline writes one row per IMBH with this summary as `imbh_summary.csv` (`write_imbh_summary`).
 
 ### Changed
 
 - `IMBHCompanion` has two more fields, `companion_kstar` and `companion_kstar_lag_myr`, and
   `imbh_companions.csv` two more columns; the summary of `imbh_companion_summary` has seven more fields. The
   constructor with the ten former positional arguments stays.
-- `install.clean_build = true` cleans an engine tree that holds objects. The installer called `make clean` in
-  `build/`, whose Makefile has no such target, warned, and built on top of the objects; it now calls the clean
-  target of the engine's top-level Makefile. The Fortran objects were rebuilt all the same, since `configure`
-  rewrites a header they depend on; three C++ objects were not.
 
 ### Fixed
 
@@ -56,6 +44,10 @@ entries say so.
   turn forwards in the first and third quadrants and backwards in the other two. `read_escapers` now forms the
   azimuth from it, so `phi_deg` of an `EscaperRecord` is what its documentation says, and
   `plot_escape_anisotropy` places every escaper a quarter turn from where it stood. Checked on a run of 10⁴
+- `install.clean_build = true` cleans an engine tree that holds objects. The installer called `make clean` in
+  `build/`, whose Makefile has no such target, warned, and built on top of the objects; it now calls the clean
+  target of the engine's top-level Makefile. The Fortran objects were rebuilt all the same, since `configure`
+  rewrites a header they depend on; three C++ objects were not.
   bodies against the positions of the snapshots: the angle as written lies 90° from the azimuth, the azimuth
   now formed within 0.02° (median). The elevation was right.
 

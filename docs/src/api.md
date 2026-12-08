@@ -425,7 +425,6 @@ IMBHCompanion
 stellar_type_epochs
 imbh_companions
 imbh_companion_summary
-imbh_departure
 imbh_events
 IMBHPair
 imbh_pairs
