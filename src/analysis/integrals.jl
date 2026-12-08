@@ -21,7 +21,11 @@ Integrals of one snapshot in N-body units (`G = 1`), engine frame, from
 - `mass`; `com`, `vcom`: centre of mass and its velocity
 - `momentum`: ``Σ m v``
 - `angular_momentum`: ``Σ m x × v`` of the stars about the origin;
-  `angular_momentum_com` about the centre of mass in its frame
+  `angular_momentum_com` about the centre of mass in its frame. Both, like
+  `bound_angular_momentum`, are formed from the positions and velocities as the
+  snapshot stores them: for a run in a linearised tide those of the frame that
+  rotates with the Galactic orbit ([`angular_momentum_budget`](@ref) takes them to
+  axes that do not rotate)
 - `kinetic_stars`: ``½ Σ m v²`` of the stars
 - `kinetic`, `potential`: ``½ Σ M V²`` and ``W = ½ Σ M Φ`` of the reduced
   system (compare `EKIN` and `−POT` of the ADJUST line)

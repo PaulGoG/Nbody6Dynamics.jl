@@ -67,8 +67,9 @@ stored, relative to a frame that does not rotate. Under a linearised tide
 (`external_field === :linearised`, the engine's `KZ(14) = 1, 2`) the engine integrates in
 the frame that rotates with the Galactic orbit, and Ω is half of `TIDAL(4)`, the sixth
 value of the snapshot header; 0 for the other classes. A velocity of the non-rotating
-frame is `v + Ω ẑ × r`, and the angular momentum about z formed with it is the engine's
-conserved integral, `Σ m (x v_y − y v_x) + ½ TIDAL(4) Σ m (x² + y²)`.
+frame is `v + Ω ẑ × r`, and the angular momentum about z formed with it is the integral
+the engine prints as `AZ`, `Σ m (x v_y − y v_x) + ½ TIDAL(4) Σ m (x² + y²)`, when both sum
+over the same bodies about the same point.
 
 The class is checked against the header, since the engine holds `TIDAL(4) = 0` exactly
 when there is no field (`KZ(14) = 0`) or a field without a frame of its own (`KZ(14) = 4`).
@@ -244,7 +245,11 @@ its snapshot `NaN`.
   budget carry `−Ω Σ m (x² + y²)`. The velocities are taken to the non-rotating frame,
   `v + Ω ẑ × r`, and positions and velocities are turned by the angle `Ω t` of the
   frame, so that the vectors of all snapshots are on the same, non-rotating axes. The
-  z angular momentum of all stars is then the engine's conserved integral. The stars
+  z angular momentum of all stars is then the `AZ` of the engine's log as long as the
+  centre of mass is at the engine's origin and no body lies beyond twice the tidal
+  radius: the budget is taken about the centre of mass, the engine sums about its
+  origin and leaves the bodies beyond that distance out. (The tide exerts a torque:
+  neither number is conserved.) The stars
   of such a run are removed at twice the tidal radius, where their angular momentum
   about the cluster is of the order `m Ω r²`: `l_removed` and the residual are of the
   size of `l_scale` there and are no measure of an error. The other classes leave the
@@ -259,10 +264,12 @@ count, for invalid `fractions`, `class_edges_solar` or `n_min_class`, and for an
 `:none`, a linearised tide without the rotation of its frame in the header).
 
 The spin axis of a cluster without net rotation is the direction of the noise angular
-momentum of its stars, and the sign-flip floor of `λ_R` is built for a fixed axis. In
-fifty Plummer models of 3000 stars without rotation the ratio of `λ_R` to its floor
-inside the half-mass radius had a median of 1.0, exceeded 1.7 in one model of ten and
-reached 2.9: a ratio below about three is no detection of rotation.
+momentum of its stars, and the sign-flip floor of `λ_R` is built for a fixed axis: the
+ratio of `λ_R` to its floor is then no test with a known level. As a guide, in fifty
+Plummer models of 3000 stars without rotation (default settings) the ratio inside the
+half-mass radius had a median of 1.0 and a 90th percentile of 1.7, and its largest value
+was 2.9; over the snapshots and radii of a run, values above three occur by chance (3 of
+906 in a King model of 8192 stars at rest).
 
 # Example
 ```julia
@@ -360,6 +367,13 @@ function angular_momentum_budget(
         # of the budget is on axes that do not rotate (those of the run at t = 0)
         Ω_k = _frame_rotation(snap, external_field)
         k == 1 && (Ω_frame = Ω_k)
+        Ω_k == Ω_frame || throw(
+            ArgumentError(
+                "angular_momentum_budget: TIDAL(4) of the snapshot at t = $(time_nb(snap.header)) " *
+                "gives Ω = $Ω_k, the first snapshot Ω = $Ω_frame: the frame of the series is " *
+                "not one frame",
+            ),
+        )
         if Ω_k != 0
             sin_φ, cos_φ = sincos(Ω_k * time_nb(snap.header))
             @inbounds for i in axes(vel, 2)

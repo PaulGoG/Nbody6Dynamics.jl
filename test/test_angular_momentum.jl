@@ -277,3 +277,96 @@ end
               occursin("axes=stored", first_line(reference))
     end
 end
+
+# The pipeline passes the class of the field it reads from the options echo of the log, and writes no
+# budget for a series in a field when the log gives none.
+@testset "angular-momentum stage of the pipeline for a run in a tide" begin
+    rng = StableRNG(2212)
+    N = 600
+    Ω = 0.05
+    pos, vel = Nbody6Dynamics.sample_plummer(N, 1.0; rng)
+    lynden_bell_flip!(vel, pos, [0.0, 0.0, 1.0], 1.0; rng)
+    mass = fill(1 / N, N)
+    function write_run(dir; kz14)
+        sim = joinpath(dir, "output")
+        mkpath(sim)
+        for (k, t) in enumerate((0.0, 1.0))
+            c, s = cos(-Ω * t), sin(-Ω * t)
+            x = vcat(
+                (c .* pos[1, :] .- s .* pos[2, :])',
+                (s .* pos[1, :] .+ c .* pos[2, :])',
+                pos[3, :]',
+            )
+            w = vcat(
+                (c .* vel[1, :] .- s .* vel[2, :])',
+                (s .* vel[1, :] .+ c .* vel[2, :])',
+                vel[3, :]',
+            )
+            w = vcat((w[1, :] .+ Ω .* x[2, :])', (w[2, :] .- Ω .* x[1, :])', w[3, :]')
+            open(joinpath(sim, "conf.3_$(k - 1).00000"), "w") do io
+                _write_fortran_record(io, Int32[N, 1, 1, 20])
+                params = zeros(Float32, 20)
+                params[1] = t
+                params[3] = 1.0f0
+                params[4] = 1000.0f0
+                params[6] = Float32(2Ω)
+                params[11] = 2.0f0
+                params[12] = 1.0f0
+                _write_fortran_record(io, params)
+                for i in 1:N
+                    buf = IOBuffer()
+                    write(
+                        buf,
+                        Float32(mass[i]),
+                        Float32.(x[:, i])...,
+                        Float32.(w[:, i])...,
+                        Int32(i),
+                    )
+                    _write_fortran_record(io, take!(buf))
+                end
+            end
+        end
+        options =
+            kz14 === nothing ? "" :
+            " OPTIONS\n " *
+            join(1:50, " ") *
+            "\n " *
+            join((q == 14 ? kz14 : 0 for q in 1:50), " ") *
+            "\n"
+        write(
+            joinpath(sim, "out1000"),
+            options * " PHYSICAL SCALING:  R* = 1.000  M* = 1000.0  V* = 1.000  T* = 2.000\n",
+        )
+        return dir
+    end
+    stage(dir) = postprocess(
+        Nbody6Config(
+            InstallConfig(; enabled = false),
+            BuildConfig(),
+            SimulationConfig(; run_test = false),
+            PostprocessConfig(;
+                enabled = true,
+                read_lagr = false,
+                read_escapers = false,
+                rotation_n_min = 100,
+                rotation_n_null = 5,
+            ),
+            VisualizationConfig(; enabled = false),
+            MergerPipelineConfig(),
+        );
+        run_dir = dir,
+    )
+    quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+    # the options echo names the linearised tide: the budget is that of the model at rest
+    tide = quiet(() -> stage(write_run(mktempdir(); kz14 = 1)))
+    b = tide[:angular_momentum]
+    @test b.external_field === :linearised && b.omega_frame ≈ Ω
+    @test b.axis[3, 1] > 0.99 && isapprox(b.axis[:, 2], b.axis[:, 1]; atol = 1e-5)
+    @test maximum(abs, b.residual) < 5e-6
+    # a log without the options echo: no budget, and a warning that says why
+    silent = write_run(mktempdir(); kz14 = nothing)
+    unknown = @test_logs (:warn, r"Angular-momentum budget skipped") match_mode = :any stage(silent)
+    @test !haskey(unknown, :angular_momentum)
+    # the same when the echo shows no field
+    @test !haskey(quiet(() -> stage(write_run(mktempdir(); kz14 = 0))), :angular_momentum)
+end

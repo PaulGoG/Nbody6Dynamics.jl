@@ -252,7 +252,8 @@ end
         # frame that rotates with the Galactic orbit and prints its angular-momentum integral about z
         # with the term of that frame; the budget of the snapshots, told the class of the field, has
         # to give the same number at every output. A Plummer model of 512 stars with a virial radius
-        # of 1 pc, its velocities read by the engine as those of the rotating frame, for one time unit.
+        # of 1 pc that rotates about an axis tilted against z, its velocities read by the engine as
+        # those of the rotating frame, for one time unit.
         # The engine leaves the bodies beyond twice the tidal radius (22.6 here) out of its integral;
         # the stars beyond 8 are taken out of the model, so that it sums over every body as the
         # budget does.
@@ -262,6 +263,7 @@ end
             @test 500 ≤ length(inner) < 512
             mass = fill(1.0 / length(inner), length(inner))
             pos, vel = x_all[:, inner], v_all[:, inner]
+            lynden_bell_flip!(vel, pos, [1.0, 0.0, 1.0] ./ sqrt(2), 1.0; rng = StableRNG(7))
             ER._to_centre_of_mass!(mass, pos, vel)
             dir = joinpath(work, "tide_frame")
             rmin = 12 * ER.PLUMMER_RH / 512
@@ -298,8 +300,18 @@ end
             # on the stored axes the number is another one: the term of the frame is not small here
             stored = angular_momentum_budget(snaps, sets, units; external_field = :orbit)
             @test all(k -> abs(stored.l_total[3, k] - az[k]) > 1e-3, 1:5)
-            @test budget.omega_frame ≈ Float64(snaps[1].header.params[6]) / 2 &&
+            # the rotation of the frame as the engine's log gives it (TIDAL(4) = 2Ω)
+            @test isapprox(budget.omega_frame, diag.tidal[4] / 2; rtol = 1e-6) &&
                   budget.omega_frame > 0
+            # The angular momentum across z, about 0.16 here, keeps its direction in space over one
+            # time unit but for the torque of the tide (a few 10⁻⁴). On axes that turn with the frame
+            # it appears to turn back by Ω t, a residual of Ω t L⊥ ≈ 3×10⁻³; with the turn applied in
+            # the wrong sense the residual would be twice that
+            across(b, k) = hypot(b.residual[1, k], b.residual[2, k])
+            l_perp = hypot(budget.l_total[1, 1], budget.l_total[2, 1])
+            @test l_perp > 0.1
+            @test across(budget, 5) < 1e-3
+            @test isapprox(across(stored, 5), budget.omega_frame * 1.0 * l_perp; rtol = 0.25)
         end
         # Hand-off record of a compact pair (gwhand.47, engine tags from v2026.07.29): a pair of
         # black holes of 30 + 20 M☉ on a circular orbit with a Peters time of 1.6 time units, at
