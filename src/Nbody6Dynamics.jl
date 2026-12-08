@@ -886,11 +886,21 @@ function postprocess(
             bh_gw =
                 haskey(results, :diagnostics) ?
                 _binary_event_log!(results, joinpath(sim_dir, pp.stdout_file)).gw : GWEvent[]
+            # Stellar types by name per sev.83/bev.82 epoch, for the type of the companions
+            bh_type_epochs = stellar_type_epochs(
+                get(results, :stellar_evo, StellarEvolutionSnapshot[]),
+                get(results, :binary_evo, BinaryEvolutionSnapshot[]),
+            )
             bh_bodies = NamedTuple[]
             for imbh_name in imbh_names
                 @info "IMBH diagnostics of body $imbh_name..."
                 traj = imbh_trajectory(snaps_bh, imbh_name; _centre_keywords(pp)...)
-                comp = imbh_companions(snaps_bh, imbh_name; gamma_max = pp.bound_gamma_max)
+                comp = imbh_companions(
+                    snaps_bh,
+                    imbh_name;
+                    gamma_max = pp.bound_gamma_max,
+                    type_epochs = bh_type_epochs,
+                )
                 bh_events = imbh_events(
                     imbh_name;
                     collisions = bh_collisions,
@@ -903,6 +913,8 @@ function postprocess(
                 wandering =
                     vcat(imbh_wandering(traj), imbh_wandering(traj; frame = :centre_of_mass))
                 bh_summary = imbh_companion_summary(comp)
+                # Stars of the last snapshot holding the IMBH, as one point mass
+                bh_departure = imbh_departure(traj, _imbh_stellar_mass(snaps_bh, imbh_name))
                 push!(
                     bh_bodies,
                     (;
@@ -911,13 +923,19 @@ function postprocess(
                         wandering,
                         companions = comp,
                         summary = bh_summary,
+                        departure = bh_departure,
                         events = bh_events,
                         m_eff_msun = m_eff,
                     ),
                 )
                 @info "IMBH $imbh_name: $(length(traj)) states, bound companion in " *
                       "$(round(100 * bh_summary.fraction_bound; digits = 1)) % of the snapshots, " *
-                      "$(length(bh_events)) events"
+                      "$(length(bh_events)) events" *
+                      (
+                          bh_departure.departed ?
+                          ", departed: $(round(bh_departure.r_final_over_rh; sigdigits = 3)) r_h " *
+                          "at the end, unbound from the stars" : ""
+                      )
             end
             bh_pairs = length(imbh_names) ≥ 2 ? imbh_pairs(snaps_bh, imbh_names) : IMBHPair[]
             bh_pair_summaries = NamedTuple[]
@@ -1395,6 +1413,10 @@ function _finish_pipeline_phases(
             joinpath(products_dir, "imbh_companions.csv"),
             Tuple{Int,Vector{IMBHCompanion}}[(b.name, b.companions) for b in bh.bodies],
         )
+        write_imbh_summary(
+            joinpath(products_dir, "imbh_summary.csv"),
+            NamedTuple[merge((imbh_name = b.name,), b.summary, b.departure) for b in bh.bodies],
+        )
         write_imbh_events(
             joinpath(products_dir, "imbh_events.csv"),
             Tuple{Int,Vector{_IMBHEventRow}}[(b.name, b.events) for b in bh.bodies],
@@ -1799,8 +1821,10 @@ export aalen_johansen, turnbull, logrank_test, cox_snell_residuals, survival_at,
 export write_survival_curve, write_cumulative_incidence
 export MBHRow, read_mbh45, IMBHState, IMBHCompanion
 export imbh_trajectory, imbh_wandering, imbh_companions, imbh_companion_summary, imbh_events
+export stellar_type_epochs, imbh_departure
 export effective_mass, brownian_rms_plummer, brownian_rms_core
 export write_imbh_trajectory, write_imbh_wandering, write_imbh_companions, write_imbh_events
+export write_imbh_summary
 export IMBHPair, imbh_pairs, imbh_pair_summary, write_imbh_pairs
 export imbh_pair_hardening, hardening_rate_dimensionless, write_imbh_pair_hardening
 export CalibrationRow, CalibrationTable, CalibratedEstimate, load_calibration, calibrated

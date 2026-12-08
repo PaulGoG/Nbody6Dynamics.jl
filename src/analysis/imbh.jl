@@ -535,6 +535,10 @@ candidate and is `NaN` without a bound candidate.
 | `in_pair` | the companion is the IMBH's KS partner | — |
 | `t_gw_myr` | Peters coalescence time [`gw_inspiral_time`](@ref) | Myr |
 | `gamma` | perturbation `γ` of the most bound candidate by the other candidates | — |
+| `companion_kstar` | stellar type K* of the accepted companion; `KSTAR_ABSENT` without a companion or without a known type | — |
+
+The positional constructor without `companion_kstar` sets it to
+`KSTAR_ABSENT`.
 """
 Base.@kwdef struct IMBHCompanion
     time_myr::Float64
@@ -547,11 +551,106 @@ Base.@kwdef struct IMBHCompanion
     in_pair::Bool
     t_gw_myr::Float64
     gamma::Float64 = NaN
+    companion_kstar::Int = KSTAR_ABSENT
+end
+
+IMBHCompanion(
+    time_myr,
+    companion_name,
+    companion_mass_msun,
+    separation_pc,
+    semi_major_axis_au,
+    eccentricity,
+    specific_energy_km2s2,
+    in_pair,
+    t_gw_myr,
+    gamma,
+) = IMBHCompanion(
+    time_myr,
+    companion_name,
+    companion_mass_msun,
+    separation_pc,
+    semi_major_axis_au,
+    eccentricity,
+    specific_energy_km2s2,
+    in_pair,
+    t_gw_myr,
+    gamma,
+    KSTAR_ABSENT,
+)
+
+"""
+    stellar_type_epochs(sevs::AbstractVector{StellarEvolutionSnapshot},
+                        bevs::AbstractVector{BinaryEvolutionSnapshot} = BinaryEvolutionSnapshot[])
+        -> Vector{Tuple{Float64,Dict{Int,Int}}}
+
+Stellar types by name at every epoch of the stellar-evolution files: one
+entry `(time_myr, stellar_type_map(sev, bev))` per `sev.83` snapshot `sev`
+([`stellar_type_map`](@ref)), sorted by time [Myr], with `bev` the `bev.82`
+snapshot of the same `time_myr` (equal within 10⁻⁹ relative, 10⁻¹² absolute
+at time zero) and `nothing` when there is none. The `type_epochs` input of
+[`imbh_companions`](@ref).
+
+# Example
+```julia
+epochs = stellar_type_epochs(read_all_stellar_evolution(dir), read_all_binary_evolution(dir))
+comp = imbh_companions(read_all_conf3(dir), imbh_name; type_epochs = epochs)
+```
+"""
+function stellar_type_epochs(
+    sevs::AbstractVector{StellarEvolutionSnapshot},
+    bevs::AbstractVector{BinaryEvolutionSnapshot} = BinaryEvolutionSnapshot[],
+)::Vector{Tuple{Float64,Dict{Int,Int}}}
+    out = Tuple{Float64,Dict{Int,Int}}[]
+    for sev in sevs
+        t = sev.time_myr
+        k = findfirst(
+            b -> abs(b.time_myr - t) ≤ max(1.0e-12, 1.0e-9 * max(abs(b.time_myr), abs(t))),
+            bevs,
+        )
+        push!(out, (t, stellar_type_map(sev, k === nothing ? nothing : bevs[k])))
+    end
+    return sort!(out; by = first)
+end
+
+"""Relative allowance by which an epoch of the stellar-evolution files may lie behind a snapshot of the same instant (the two files print their times in Myr from separately rounded factors)."""
+const _IMBH_EPOCH_TIME_RTOL = 1.0e-3
+
+"""
+Stellar type of the body `name` at the last epoch of `type_epochs` at or
+before `t` [Myr] ([`_IMBH_EPOCH_TIME_RTOL`](@ref)), or at the first epoch for
+a time before it: the last type on record, since a later epoch says that a
+type has changed, not when. `KSTAR_ABSENT` when `type_epochs` is `nothing` or
+empty, holds no finite time, or its map lacks the name.
+"""
+function _imbh_companion_kstar(type_epochs, name::Int, t::Float64)::Int
+    type_epochs === nothing && return KSTAR_ABSENT
+    limit = t + _IMBH_EPOCH_TIME_RTOL * abs(t) + 1.0e-9
+    k_before = 0
+    t_before = -Inf
+    k_first = 0
+    t_first = Inf
+    for k in eachindex(type_epochs)
+        te = Float64(type_epochs[k][1]::Real)
+        isfinite(te) || continue
+        if te ≤ limit && te > t_before
+            k_before = k
+            t_before = te
+        end
+        if te < t_first
+            k_first = k
+            t_first = te
+        end
+    end
+    k_best = k_before > 0 ? k_before : k_first
+    k_best > 0 || return KSTAR_ABSENT
+    kmap = type_epochs[k_best][2]::AbstractDict
+    return Int(get(kmap, name, KSTAR_ABSENT)::Integer)
 end
 
 """
     imbh_companions(snaps::AbstractVector{Snapshot}, name::Integer; k::Integer = 10,
-                    gamma_max::Real = Inf) -> Vector{IMBHCompanion}
+                    gamma_max::Real = Inf, type_epochs = nothing) -> Vector{IMBHCompanion}
 
 Most bound companion of the IMBH of body name `name` at every snapshot that
 holds it, one [`IMBHCompanion`](@ref) each. The candidates are the `k`
@@ -585,8 +684,13 @@ inside the IMBH's radius of influence are two-body bound by construction.
 `conf.3` positions are single precision, so elements of pairs whose
 separation lies below ≈ 10⁻⁵ of the cluster's distance from the coordinate
 origin are noise (IMBH study §4.6). The companion's stellar type is not in
-`conf.3`; join by name to `sev.83`/`bev.82` for it. `ArgumentError` for
-`k < 0`.
+`conf.3`: `type_epochs`, the vector of [`stellar_type_epochs`](@ref), joins
+it by name from the last `sev.83`/`bev.82` epoch at or before the snapshot
+(the first epoch for an earlier snapshot) into `companion_kstar`, which is
+`KSTAR_ABSENT` when `type_epochs` is `nothing` or empty or the name is not
+in that epoch's map. Between two epochs the type is the last one on record:
+with the stellar-evolution files written less often than the snapshots
+(`DTPLOT` above `DELTAT`), a change of type shows from the next epoch on. `ArgumentError` for `k < 0`.
 
 # Example
 ```julia
@@ -599,6 +703,7 @@ function imbh_companions(
     name::Integer;
     k::Integer = 10,
     gamma_max::Real = Inf,
+    type_epochs::Union{Nothing,AbstractVector} = nothing,
 )::Vector{IMBHCompanion}
     k ≥ 0 || throw(ArgumentError("imbh_companions: k must be ≥ 0; got $k"))
     γ_max = Float64(gamma_max)
@@ -673,11 +778,12 @@ function imbh_companions(
         t_gw =
             (M_bh > 0 && m_best > 0 && e < 1) ? gw_inspiral_time(M_bh, m_best, a_au, e) / 1.0e6 :
             NaN
+        companion = Int(snap.name[best])
         push!(
             rows,
             IMBHCompanion(
                 t,
-                Int(snap.name[best]),
+                companion,
                 m_best,
                 sqrt(r[1]^2 + r[2]^2 + r[3]^2),
                 a_au,
@@ -686,6 +792,7 @@ function imbh_companions(
                 best == partner,
                 t_gw,
                 γ,
+                _imbh_companion_kstar(type_epochs, companion, t),
             ),
         )
     end
@@ -694,7 +801,9 @@ end
 
 """
     imbh_companion_summary(rows::AbstractVector{IMBHCompanion})
-        -> NamedTuple{(:n_snapshots, :fraction_bound, :n_exchanges, :longest_name, :longest_span_myr)}
+        -> NamedTuple{(:n_snapshots, :fraction_bound, :n_exchanges, :longest_name, :longest_span_myr,
+                       :fraction_black_hole, :t_first_black_hole_myr, :a_min_black_hole_au,
+                       :t_gw_min_black_hole_myr)}
 
 Summary of the companion series of [`imbh_companions`](@ref):
 `n_snapshots` rows, `fraction_bound` the fraction of rows with a bound
@@ -705,6 +814,14 @@ rows with the same name, broken by an unbound row or another name),
 `longest_name` and `longest_span_myr` (last minus first time of the run;
 the earlier run on ties). Without a bound row `longest_name = 0` and
 `longest_span_myr = NaN`.
+
+The black-hole companions are the rows with `companion_kstar == 14`:
+`fraction_black_hole` their number over all rows (`NaN` without rows or
+when no row has a known type, every `companion_kstar == KSTAR_ABSENT`),
+`t_first_black_hole_myr` the time of the first of them [Myr],
+`a_min_black_hole_au` their smallest finite semi-major axis [au] and
+`t_gw_min_black_hole_myr` their smallest finite Peters time [Myr]; each
+`NaN` without such a row or finite value.
 """
 function imbh_companion_summary(rows::AbstractVector{IMBHCompanion})
     n = length(rows)
@@ -729,13 +846,122 @@ function imbh_companion_summary(rows::AbstractVector{IMBHCompanion})
         end
         j = last_j + 1
     end
+    bh = [r for r in rows if r.companion_kstar == 14]
+    typed = any(r -> r.companion_kstar != KSTAR_ABSENT, rows)
+    a_bh = Float64[r.semi_major_axis_au for r in bh if isfinite(r.semi_major_axis_au)]
+    t_gw_bh = Float64[r.t_gw_myr for r in bh if isfinite(r.t_gw_myr)]
     return (
         n_snapshots = n,
         fraction_bound = n > 0 ? length(bound) / n : NaN,
         n_exchanges = n_exchanges,
         longest_name = longest_name,
         longest_span_myr = longest_span,
+        fraction_black_hole = (n > 0 && typed) ? length(bh) / n : NaN,
+        t_first_black_hole_myr = isempty(bh) ? NaN : bh[1].time_myr,
+        a_min_black_hole_au = isempty(a_bh) ? NaN : minimum(a_bh),
+        t_gw_min_black_hole_myr = isempty(t_gw_bh) ? NaN : minimum(t_gw_bh),
     )
+end
+
+"""
+    imbh_departure(traj::AbstractVector{IMBHState}, stellar_mass_msun::Real; factor::Real = 10.0)
+        -> NamedTuple{(:beyond, :t_beyond_myr, :r_final_pc, :r_final_over_rh, :v_final_kms,
+                       :v_escape_kms, :unbound, :departed)}
+
+Position of the IMBH relative to its cluster at the end of the trajectory
+`traj` of [`imbh_trajectory`](@ref). With `escapers = "keep"` the engine
+removes no body, so an IMBH that a recoil has thrown out of the cluster
+stays in the snapshots; this function says where it is at the last state
+and whether it is then unbound from the stars taken as a point mass.
+
+- `r_final_pc` [pc], `v_final_kms = |v_kms|` [km s⁻¹] and
+  `r_final_over_rh = r_pc / r_half_pc` of the last state;
+- `beyond`: `r_final_over_rh > factor`;
+- `t_beyond_myr`: time [Myr] of the first state of the last uninterrupted
+  stretch of states, reaching to the end of the trajectory, with
+  `r_pc > factor r_half_pc`; `NaN` when `beyond` is false;
+- `v_escape_kms = √(2 G M⋆ / r_final)` [km s⁻¹], the escape speed from a
+  point mass `M⋆ = stellar_mass_msun` [M☉] (the stars), which holds far
+  outside them, with `G = 4.30091×10⁻³ pc km² s⁻² M☉⁻¹`; `NaN` when
+  `r_final_pc` is not positive and finite;
+- `unbound`: `v_final_kms > v_escape_kms`; `departed`: `beyond && unbound`.
+
+`beyond` without `unbound` is an excursion on a bound orbit, which a longer
+run could bring back. An empty trajectory gives `beyond`, `unbound` and
+`departed` false and `NaN` for the numbers. `ArgumentError` unless `factor`
+and `stellar_mass_msun` are finite and positive.
+
+# Example
+```julia
+d = imbh_departure(imbh_trajectory(snaps, imbh_name), 5.0e3)
+d.departed, d.t_beyond_myr
+```
+"""
+function imbh_departure(
+    traj::AbstractVector{IMBHState},
+    stellar_mass_msun::Real;
+    factor::Real = 10.0,
+)
+    (isfinite(factor) && factor > 0) ||
+        throw(ArgumentError("imbh_departure: factor must be finite and > 0; got $factor"))
+    (isfinite(stellar_mass_msun) && stellar_mass_msun > 0) || throw(
+        ArgumentError(
+            "imbh_departure: the stellar mass must be finite and > 0; got $stellar_mass_msun M☉",
+        ),
+    )
+    f = Float64(factor)
+    M = Float64(stellar_mass_msun)
+    isempty(traj) && return (
+        beyond = false,
+        t_beyond_myr = NaN,
+        r_final_pc = NaN,
+        r_final_over_rh = NaN,
+        v_final_kms = NaN,
+        v_escape_kms = NaN,
+        unbound = false,
+        departed = false,
+    )
+    s = traj[end]
+    r = s.r_pc
+    v = sqrt(s.v_kms[1]^2 + s.v_kms[2]^2 + s.v_kms[3]^2)
+    ratio = r / s.r_half_pc
+    beyond = ratio > f
+    t_beyond = NaN
+    if beyond
+        k = lastindex(traj)
+        while k > firstindex(traj) && traj[k - 1].r_pc > f * traj[k - 1].r_half_pc
+            k -= 1
+        end
+        t_beyond = traj[k].time_myr
+    end
+    v_esc = (isfinite(r) && r > 0) ? sqrt(2 * _G_PC_KMS2_MSUN * M / r) : NaN
+    unbound = v > v_esc
+    return (
+        beyond = beyond,
+        t_beyond_myr = t_beyond,
+        r_final_pc = r,
+        r_final_over_rh = ratio,
+        v_final_kms = v,
+        v_escape_kms = v_esc,
+        unbound = unbound,
+        departed = beyond && unbound,
+    )
+end
+
+"""
+    _imbh_stellar_mass(snaps, name) -> Float64
+
+Summed mass [M☉] of every body but the IMBH of name `name` in the last
+snapshot that holds it, of every body of the last snapshot when none does;
+masses × ZMBAR as in [`imbh_trajectory`](@ref). `NaN` for no snapshots.
+"""
+function _imbh_stellar_mass(snaps::AbstractVector{Snapshot}, name::Integer)::Float64
+    isempty(snaps) && return NaN
+    k = findlast(s -> _imbh_index(s, name) > 0, snaps)
+    snap = k === nothing ? snaps[end] : snaps[k]
+    i = _imbh_index(snap, name)
+    Mu = zmbar(snap.header)
+    return sum(j -> j == i ? 0.0 : Float64(snap.mass[j]) * Mu, 1:nparticles(snap); init = 0.0)
 end
 
 # ---------------------------------------------------------------------------
@@ -1469,6 +1695,64 @@ function write_imbh_companions(
     name::Integer = 0,
 )::String
     return write_imbh_companions(path, [(Int(name), rows)])
+end
+
+"""Columns of [`write_imbh_summary`](@ref): the name, the fields of [`imbh_companion_summary`](@ref), those of [`imbh_departure`](@ref)."""
+const _IMBH_SUMMARY_HEADER = (
+    :imbh_name,
+    :n_snapshots,
+    :fraction_bound,
+    :n_exchanges,
+    :longest_name,
+    :longest_span_myr,
+    :fraction_black_hole,
+    :t_first_black_hole_myr,
+    :a_min_black_hole_au,
+    :t_gw_min_black_hole_myr,
+    :beyond,
+    :t_beyond_myr,
+    :r_final_pc,
+    :r_final_over_rh,
+    :v_final_kms,
+    :v_escape_kms,
+    :unbound,
+    :departed,
+)
+
+"""
+    write_imbh_summary(path, rows::AbstractVector) -> String
+
+Write one row per IMBH as CSV. Every element of `rows` is a NamedTuple with
+exactly the fields `imbh_name` (the body name of the IMBH, as in the other
+IMBH products), those of [`imbh_companion_summary`](@ref) and those of
+[`imbh_departure`](@ref), in this order, as
+`merge((imbh_name = n,), summary, departure)` builds it. A `#`
+line lists the IMBH names (`imbh_name=n₁;n₂;…`) and their number, then the
+header and one row per IMBH; non-finite values as empty cells. An existing
+file is backed up, never overwritten. Returns the path. `ArgumentError` for
+a row with other fields.
+
+# Example
+```julia
+row = merge((imbh_name = n,), imbh_companion_summary(comp), imbh_departure(traj, m_stars))
+write_imbh_summary("imbh_summary.csv", [row])
+```
+"""
+function write_imbh_summary(path::AbstractString, rows::AbstractVector)::String
+    for r in rows
+        (r isa NamedTuple && keys(r) == _IMBH_SUMMARY_HEADER) || throw(
+            ArgumentError(
+                "write_imbh_summary: a row must have the fields $(join(_IMBH_SUMMARY_HEADER, ", "))",
+            ),
+        )
+    end
+    names = Int[Int(r.imbh_name::Integer) for r in rows]
+    return _imbh_write_csv(
+        path,
+        "imbh_name=$(join(names, ";")) n_imbh=$(length(rows))",
+        String[String(c) for c in _IMBH_SUMMARY_HEADER],
+        (Tuple(r) for r in rows),
+    )
 end
 
 """

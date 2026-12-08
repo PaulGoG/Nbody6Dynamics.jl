@@ -242,6 +242,107 @@ using StableRNGs: StableRNG
         @test s2.n_exchanges == 1
         s0 = nd.imbh_companion_summary([unbound(1.0)])
         @test s0.fraction_bound == 0.0 && s0.longest_name == 0 && isnan(s0.longest_span_myr)
+
+        # Stellar type of the companion: the last one on record, from the last epoch of the
+        # stellar-evolution files at or before the snapshot (an epoch of the same instant may be
+        # printed a rounding behind it); absent without the epochs or without the name
+        comp_at(t) = mksnap(
+            t,
+            1:(N + 2),
+            vcat(m_s, 0.01, m_c),
+            hcat(pos_s, [0.0, 0.0, 0.0], [1.0e-3, 0.0, 0.0]),
+            hcat(vel_s, [0.0, 0.0, 0.0], [0.0, v_circ, 0.0]),
+        )
+        epochs = [(0.0, Dict(N + 2 => 1)), (10.0, Dict(N + 2 => 14))]
+        kstar_at(t; types = epochs) =
+            only(nd.imbh_companions([comp_at(t)], bh; type_epochs = types)).companion_kstar
+        @test isapprox(only(nd.imbh_companions([comp_at(4.9)], bh)).time_myr, 4.9; rtol = 1e-6)
+        @test kstar_at(4.9) == 1 &&
+              kstar_at(9.9) == 1 &&
+              kstar_at(10.0) == 14 &&
+              kstar_at(12.0) == 14
+        @test kstar_at(9.995) == 14
+        # before the first epoch: the first
+        @test kstar_at(0.0; types = [(2.0, Dict(N + 2 => 7)), (4.0, Dict(N + 2 => 13))]) == 7
+        @test kstar_at(4.9; types = nothing) == nd.KSTAR_ABSENT
+        @test kstar_at(4.9; types = Tuple{Float64,Dict{Int,Int}}[]) == nd.KSTAR_ABSENT
+        @test kstar_at(4.9; types = [(0.0, Dict(1 => 14))]) == nd.KSTAR_ABSENT
+        @test c.companion_kstar == nd.KSTAR_ABSENT && u.companion_kstar == nd.KSTAR_ABSENT
+        @test isempty(nd.stellar_type_epochs(nd.StellarEvolutionSnapshot[]))
+
+        # Black-hole companions in the summary: fraction of all rows, first time, tightest orbit
+        typed(t, n, k, a, tgw) =
+            nd.IMBHCompanion(t, n, 1.0, 1.0e-3, a, 0.1, -1.0, false, tgw, 0.0, k)
+        sk = nd.imbh_companion_summary([
+            typed(3.0, 7, 14, 50.0, 8.0e3),
+            typed(5.0, 7, 14, 20.0, 2.0e2),
+            typed(7.0, 8, 1, 5.0, 1.0),
+            unbound(9.0),
+        ])
+        @test sk.fraction_black_hole == 0.5 && sk.t_first_black_hole_myr == 3.0
+        @test sk.a_min_black_hole_au == 20.0 && sk.t_gw_min_black_hole_myr == 2.0e2
+        @test sk.fraction_bound == 0.75 && sk.n_exchanges == 1
+        # no black hole among the companions; no type known at all
+        none = nd.imbh_companion_summary([typed(3.0, 7, 1, 50.0, 1.0), unbound(4.0)])
+        @test none.fraction_black_hole == 0.0 && isnan(none.t_first_black_hole_myr)
+        @test isnan(none.a_min_black_hole_au) && isnan(none.t_gw_min_black_hole_myr)
+        @test isnan(s.fraction_black_hole) && isnan(s0.fraction_black_hole)
+    end
+
+    @testset "Departure of the IMBH" begin
+        # States at given distances [half-mass radii of 1 pc] with the final speed v [km/s]; the
+        # stars as a point mass of 10⁴ M☉: escape speed √(2 G M⋆ / r) at the last distance
+        at(k, r, v) = nd.IMBHState(;
+            time_nb = Float64(k),
+            time_myr = Float64(k),
+            index = 1,
+            mass_msun = 1000.0,
+            r_pc = r,
+            x_pc = (r, 0.0, 0.0),
+            v_kms = (v, 0.0, 0.0),
+            r_cm_pc = r,
+            r_core_pc = 0.3,
+            r_half_pc = 1.0,
+            in_pair = false,
+            partner_name = 0,
+        )
+        path(rs, v) = [at(k, r, v) for (k, r) in enumerate(rs)]
+        m_stars = 1.0e4
+        v_esc_30 = sqrt(2 * G * m_stars / 30.0)
+        gone = nd.imbh_departure(path([3.0, 12.0, 15.0, 30.0], 3.0), m_stars)
+        @test gone.beyond && gone.unbound && gone.departed
+        @test gone.t_beyond_myr == 2.0 && gone.r_final_pc == 30.0 && gone.r_final_over_rh == 30.0
+        @test gone.v_final_kms == 3.0 && gone.v_escape_kms ≈ v_esc_30 && v_esc_30 < 3.0
+        # beyond the radius but bound to the stars: an excursion, not a departure
+        out = nd.imbh_departure(path([3.0, 12.0, 15.0, 30.0], 1.0), m_stars)
+        @test out.beyond && !out.unbound && !out.departed && 1.0 < v_esc_30
+        # the stretch that reaches to the end counts, not an earlier one that was left again
+        back = nd.imbh_departure(path([12.0, 3.0, 15.0, 30.0], 3.0), m_stars)
+        @test back.t_beyond_myr == 3.0
+        # inside the radius at the end
+        inside = nd.imbh_departure(path([12.0, 15.0, 5.0], 9.0), m_stars)
+        @test !inside.beyond && !inside.departed && isnan(inside.t_beyond_myr) && inside.unbound
+        # another radius
+        @test nd.imbh_departure(path([3.0, 12.0, 15.0, 30.0], 3.0), m_stars; factor = 20.0).t_beyond_myr ==
+              4.0
+        empty_path = nd.imbh_departure(nd.IMBHState[], m_stars)
+        @test !empty_path.beyond && !empty_path.unbound && !empty_path.departed
+        @test isnan(empty_path.r_final_pc) && isnan(empty_path.v_escape_kms)
+        @test_throws ArgumentError nd.imbh_departure(path([3.0], 1.0), 0.0)
+        @test_throws ArgumentError nd.imbh_departure(path([3.0], 1.0), m_stars; factor = -1.0)
+        # the summary file: one row per IMBH, the companion summary and the departure
+        summary = nd.imbh_companion_summary(nd.IMBHCompanion[])
+        row = merge((imbh_name = 777,), summary, gone)
+        file = joinpath(mktempdir(), "imbh_summary.csv")
+        @test nd.write_imbh_summary(file, [row]) == file
+        lines = filter(l -> !startswith(l, '#'), readlines(file))
+        @test length(lines) == 2
+        header = split(lines[1], ',')
+        @test first(header) == "imbh_name" && last(header) == "departed"
+        cells = split(lines[2], ',')
+        @test length(cells) == length(header) && cells[1] == "777"
+        @test parse(Float64, cells[findfirst(==("t_beyond_myr"), header)]) == 2.0
+        @test_throws ArgumentError nd.write_imbh_summary(file, [(imbh_name = 1, departed = true)])
     end
 
     @testset "Companion perturbation criterion" begin

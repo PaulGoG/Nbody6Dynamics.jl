@@ -422,8 +422,10 @@ effective_mass
 brownian_rms_plummer
 brownian_rms_core
 IMBHCompanion
+stellar_type_epochs
 imbh_companions
 imbh_companion_summary
+imbh_departure
 imbh_events
 IMBHPair
 imbh_pairs
@@ -433,6 +435,7 @@ hardening_rate_dimensionless
 write_imbh_trajectory
 write_imbh_wandering
 write_imbh_companions
+write_imbh_summary
 write_imbh_events
 write_imbh_pairs
 write_imbh_pair_hardening
