@@ -38,7 +38,9 @@ marks a quantity that the orbit does not define.
 | `a_au` | semi-major axis from 1/a = 2/r − v²/M, negative for a hyperbolic orbit | au |
 | `e` | eccentricity, the length of the eccentricity vector | — |
 | `r_au` | separation | au |
-| `q_peri_au` | pericentre a(1 − e), positive for both orbit types | au |
+| `x_rel_au`, `y_rel_au`, `z_rel_au` | position of body 1 with respect to body 2, in the frame of the run | au |
+| `vx_rel_kms`, `vy_rel_kms`, `vz_rel_kms` | its velocity | km s⁻¹ |
+| `q_peri_au` | pericentre h²/(M(1 + e)) with h the norm of x × v: a(1 − e) of an ellipse, −a(e − 1) of a hyperbola (a < 0), finite at e = 1 | au |
 | `q_peri_rs` | pericentre over the Schwarzschild radius 2GM/c² of the total mass | — |
 | `f22_hz` | f₂₂ = 2 f_orb = √(M/a³)/π of a bound orbit, with the engine's Myr of 3.15×10¹³ s, as its ladder uses it | Hz |
 | `t_peters_myr` | [`gw_inspiral_time`](@ref) of the orbit (bound, e < 1) | Myr |
@@ -48,8 +50,9 @@ marks a quantity that the orbit does not define.
 | `arg_peri_rad` | argument of pericentre from the node in [0, 2π); `NaN` without a node or for e < 10⁻⁹ | rad |
 | `true_anomaly_rad` | angle from pericentre to x in [0, 2π); `NaN` for e < 10⁻⁹ | rad |
 | `mean_anomaly_rad` | E − e sin E in [0, 2π) for e < 1, e sinh H − H for e > 1; `NaN` for e < 10⁻⁹ and e = 1 | rad |
+| `arg_latitude_rad` | angle from the ascending node to x about the angular momentum, in [0, 2π): the phase that a circular orbit has (ω + ν where both exist); `NaN` when the node is `NaN` | rad |
 | `phase_physical` | the phase is that of the time of the record: perturbed route with KSLOW ≤ 1 | — |
-| `t0_cm_myr` | time of the Taylor data of the centre of mass | Myr |
+| `t0_cm_myr` | time of the Taylor data of the centre of mass (the engine's time offset included, as in `t_myr`) | Myr |
 | `x_cm_pc`, `y_cm_pc`, `z_cm_pc` | position of the centre of mass at `t0_cm_myr` | pc |
 | `vx_cm_kms`, `vy_cm_kms`, `vz_cm_kms` | its velocity | km s⁻¹ |
 | `ax_cm_kms_myr`, `ay_cm_kms_myr`, `az_cm_kms_myr` | its acceleration | km s⁻¹ Myr⁻¹ |
@@ -61,7 +64,7 @@ marks a quantity that the orbit does not define.
 | `perturber_name` | name of the nearest body of that list (0 for none) | — |
 | `perturber_mass_msun` | its mass | M☉ |
 | `perturber_distance_au` | its distance from the centre of mass | au |
-| `repeated` | a ladder record of a pair and rung recorded before (a restart or a new regularization writes the present rung again); `false` for a record of the coalescence test | — |
+| `repeated` | a ladder record of a pair and rung recorded at an earlier time (a restart or a new regularization writes the present rung again); a record of the coalescence test that is not the last one of its pair in the file (a pair coalesces once: an earlier record is that of a segment whose interval a restart ran again, or of a test the merger did not follow) | — |
 
 With slow-down (KSLOW > 1) the engine integrates the pair over a scaled
 time, and an unperturbed pair is advanced by whole orbits: the phase stored
@@ -86,6 +89,12 @@ Base.@kwdef struct GWHandoffRow
     a_au::Float64
     e::Float64
     r_au::Float64
+    x_rel_au::Float64
+    y_rel_au::Float64
+    z_rel_au::Float64
+    vx_rel_kms::Float64
+    vy_rel_kms::Float64
+    vz_rel_kms::Float64
     q_peri_au::Float64
     q_peri_rs::Float64
     f22_hz::Float64
@@ -98,6 +107,7 @@ Base.@kwdef struct GWHandoffRow
     arg_peri_rad::Float64
     true_anomaly_rad::Float64
     mean_anomaly_rad::Float64
+    arg_latitude_rad::Float64
     phase_physical::Bool
     t0_cm_myr::Float64
     x_cm_pc::Float64
@@ -190,9 +200,10 @@ function _gwhand_row(
     m1 = rec.mass1_nb * zmbar
     m2 = rec.mass2_nb * zmbar
     a_au = a * au_per_nb
-    q_au = a_au * (1 - e)
     # Orientation: unit angular momentum, node n = ẑ × l = (−l_y, l_x, 0)
     h = _gwhand_cross(x, v)
+    # pericentre of any conic from the angular momentum: no cancellation near e = 1
+    q_au = _gwhand_dot(h, h) / (M * (1 + e)) * au_per_nb
     l = _gwhand_scale(h, 1 / sqrt(_gwhand_dot(h, h)))
     inclination = acos(clamp(l[3], -1.0, 1.0))
     node_vec = (-l[2], l[1], 0.0)
@@ -201,6 +212,7 @@ function _gwhand_row(
     has_peri = e ≥ _GWHAND_E_CIRCULAR
     arg_peri = has_node && has_peri ? _gwhand_plane_angle(node_vec, ecc_vec, l) : NaN
     true_anomaly = has_peri ? _gwhand_plane_angle(ecc_vec, x, l) : NaN
+    arg_latitude = has_node ? _gwhand_plane_angle(node_vec, x, l) : NaN
     f22 = a > 0 && M > 0 ? sqrt(M / a^3) / (π * tstar * _GWHAND_S_PER_MYR) : NaN
     t_peters =
         _gwcat_valid_orbit(m1, m2, a_au, e) ?
@@ -226,6 +238,12 @@ function _gwhand_row(
         a_au = a_au,
         e = e,
         r_au = r * au_per_nb,
+        x_rel_au = x[1] * au_per_nb,
+        y_rel_au = x[2] * au_per_nb,
+        z_rel_au = x[3] * au_per_nb,
+        vx_rel_kms = v[1] * vstar,
+        vy_rel_kms = v[2] * vstar,
+        vz_rel_kms = v[3] * vstar,
         q_peri_au = q_au,
         q_peri_rs = q_au / _gwcat_schwarzschild_au(m1 + m2),
         f22_hz = f22,
@@ -238,6 +256,7 @@ function _gwhand_row(
         arg_peri_rad = arg_peri,
         true_anomaly_rad = true_anomaly,
         mean_anomaly_rad = _gwhand_mean_anomaly(r, rv, M, a, e),
+        arg_latitude_rad = arg_latitude,
         phase_physical = handoff_route(rec) === :perturbed && rec.kslow ≤ 1,
         t0_cm_myr = rec.t0_cm_nb * tstar,
         x_cm_pc = rec.x_cm_nb[1] * rbar,
@@ -282,11 +301,21 @@ The four units are the factors of [`UnitScaling`](@ref). Lengths convert as
 a [au] = a [NB]·R̄·206264.806; accelerations as N-body acceleration times
 `vstar_kms / tstar_myr`, jerks times `vstar_kms / tstar_myr^2`. The elements are
 formed from the relative state vectors of the record, not taken from its
-SEMI and ECC: the two agree to rounding. A ladder record is `repeated` when a
-record before it in the sorted order (an earlier time, or the same time
-earlier in the file) is a ladder record of the same unordered pair of names
-and the same rung. Throws an `ArgumentError` naming the argument when a unit
-is not finite and positive.
+SEMI and ECC: for an unperturbed pair the two agree to rounding, for a
+perturbed pair they differ by the residual of the regularized energy
+relation. A ladder record is `repeated` when a record before it in the sorted
+order (an earlier time, or the same time earlier in the file) is a ladder
+record of the same unordered pair of names and the same rung. Of several
+records of the coalescence test of one unordered pair of names, the last
+in the order of `records` (the order of the file) is kept and the others are
+`repeated`: a pair coalesces once, and the engine appends, so the last one
+is that of the timeline that went on. The pipeline first removes the records
+that a restart wrote again, from the sizes of the file recorded at each
+launch; the records of a file read directly from a restarted run are only
+marked, and a rung of an interval that was run twice is then marked on the
+later of two nearly equal times, which need not be the record of the last
+segment. Throws an `ArgumentError` naming the argument when a unit is not
+finite and positive.
 
 # Example
 ```julia
@@ -313,16 +342,25 @@ function gw_handoff_table(
     zmbar = Float64(zmbar_msun)
     vstar = Float64(vstar_kms)
     order = sortperm([rec.time_nb for rec in records])
+    # the last record of the coalescence test of each pair, in the order of the file
+    last_test = Dict{NTuple{2,Int},Int}()
+    for (k, rec) in enumerate(records)
+        handoff_kind(rec) === :coalescence || continue
+        last_test[(min(rec.name1, rec.name2), max(rec.name1, rec.name2))] = k
+    end
     seen = Set{NTuple{3,Int}}()
     rows = GWHandoffRow[]
     sizehint!(rows, length(records))
     for k in order
         rec = records[k]
+        pair = (min(rec.name1, rec.name2), max(rec.name1, rec.name2))
         repeated = false
         if handoff_kind(rec) === :ladder
-            key = (min(rec.name1, rec.name2), max(rec.name1, rec.name2), rec.rung)
+            key = (pair[1], pair[2], rec.rung)
             repeated = key in seen
             push!(seen, key)
+        else
+            repeated = last_test[pair] != k
         end
         push!(rows, _gwhand_row(rec, repeated, tstar, rbar, zmbar, vstar))
     end
@@ -406,14 +444,29 @@ end
     write_gw_handoff(path, rows::AbstractVector{GWHandoffRow}) -> String
 
 Write the hand-off table as CSV, one column per field of
-[`GWHandoffRow`](@ref) in declaration order, with the cell conventions of
-[`write_compact_binary_catalogue`](@ref). An existing file is backed up.
-Returns the path.
+[`GWHandoffRow`](@ref) in declaration order. Floats are written with the
+digits that restore them (the rungs and the coalescence test of one pair lie
+within 10⁻¹⁰ Myr of each other, below the 12 digits of the other catalogue
+files), non-finite values as `NaN`, Bools `true`/`false`, Symbols their
+names. An existing file is backed up, never overwritten. Returns the path.
 
 # Example
 ```julia
 write_gw_handoff("gw_handoff.csv", rows)
 ```
 """
-write_gw_handoff(path::AbstractString, rows::AbstractVector{GWHandoffRow})::String =
-    _gwcat_write(path, rows, GWHandoffRow)
+function write_gw_handoff(path::AbstractString, rows::AbstractVector{GWHandoffRow})::String
+    _backup_existing(path)
+    n_fields = fieldcount(GWHandoffRow)
+    open(path, "w") do io
+        println(io, join(fieldnames(GWHandoffRow), ","))
+        for r in rows
+            println(io, join(ntuple(f -> _gwhand_cell(getfield(r, f)), n_fields), ","))
+        end
+    end
+    return String(path)
+end
+
+"""CSV cell of the hand-off table: a float with the digits that restore it, `NaN` for a non-finite one."""
+_gwhand_cell(x::Float64)::String = isfinite(x) ? string(x) : "NaN"
+_gwhand_cell(x::Union{Integer,Bool,Symbol})::String = string(x)

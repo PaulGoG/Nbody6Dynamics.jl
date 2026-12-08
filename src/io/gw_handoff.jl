@@ -36,7 +36,7 @@ Every quantity is in N-body units as written; the time is TIME + TOFF.
 | 19 | ECC | `ecc`, as KSINT forms it (1 for H = 0) | — |
 | 20 | R | `r_nb`: separation from the regularized coordinates, U0·U0 | NB |
 | 21 | R(IPAIR) | `r_pair_nb`: the separation the engine keeps for the pair | NB |
-| 22 | T0(I) | `t0_cm_nb`: time of the Taylor data of the centre of mass | NB |
+| 22 | T0(I) + TOFF | `t0_cm_nb`: time of the Taylor data of the centre of mass, on the time axis of field 3 (the engine's time offset included) | NB |
 | 23–25 | X0(I) | `x_cm_nb`: position of the centre of mass at `t0_cm_nb` | NB |
 | 26–28 | X0DOT(I) | `v_cm_nb`: its velocity | NB |
 | 29–31 | 2F(I) | `a_cm_nb`: its acceleration | NB |
@@ -54,10 +54,13 @@ The two kinds ([`handoff_kind`](@ref)): a record of the coalescence test is
 written when a pair meets the engine's merger condition (pericentre within 25
 Schwarzschild radii, or TGR below the orbital period), before the merger is
 carried out; a ladder record is written at the first check of a bound compact
-pair at which its f₂₂ = 2 f_orb stands at or above one more of the frequencies
-10⁻⁴, 10⁻³, 10⁻², 10⁻¹, 1 and 10 Hz than the pair has recorded. The count of
-rungs is not part of the engine's dump, so the present rung of a pair is
-written again after a restart and after a new regularization of the pair.
+pair at which its f₂₂ = 2 f_orb stands at or above more of the frequencies
+10⁻⁴, 10⁻³, 10⁻², 10⁻¹, 1 and 10 Hz than the pair has recorded: one record, of
+the highest rung reached, also when the pair is first checked above several.
+The count of rungs is not part of the engine's dump, so the present rung of a
+pair is written again after a restart and after a new regularization of the
+pair. The nearest body and its distance are taken from the positions as the
+engine holds them at the check, not predicted to the time of the record.
 [`handoff_route`](@ref) tells which integrator wrote the record.
 """
 Base.@kwdef struct GWHandoffRecord

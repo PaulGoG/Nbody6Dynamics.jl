@@ -144,10 +144,13 @@
         "0000000E+000",
     ]
     file_of(ls) = (p = joinpath(mktempdir(), "gwhand.47"); write(p, join(ls, "\n") * "\n"); p)
-    # scaling of the run: 306 M☉ in 1 pc (the engine's V* and T*)
-    zmbar, rbar = 306.0, 1.0
-    vstar = 6.557e-2 * sqrt(zmbar / rbar)
-    tstar = rbar / (1.02271 * vstar)
+    # scaling of the run as its log prints it (PHYSICAL SCALING: R*, M*, V*, T*; the engine's Myr
+    # is 3.15e13 s): 306 M☉ in 1 pc
+    zmbar, rbar = 306.000126, 1.0
+    vstar = 1.147202983553
+    tstar = 0.8538856719520
+    # V*/T* is the acceleration unit G M*/R*² in km/s per engine Myr
+    @test isapprox(vstar / tstar, 4.30091e-3 * zmbar / rbar^2 * 3.15e13 / 3.0856776e13; rtol = 1e-4)
     au_per_nb = rbar * 206264.806
     c_nb = 2.99792458e5 / vstar
     table(ls) = gw_handoff_table(
@@ -215,7 +218,13 @@
             f22 = sqrt((rec.mass1_nb + rec.mass2_nb) / rec.semi_nb^3) / (π * tstar * 3.15e13)
             @test isapprox(row.f22_hz, f22; rtol = 1e-6)
             @test row.kind === :ladder && row.f_rung_hz ≤ row.f22_hz
-            row.rung > 1 && @test row.f22_hz < 1.05 * row.f_rung_hz
+            # with the engine's own time unit the frequency lies within 2 % above the rung (the
+            # third rung by 4e-5: a time unit off by 0.2 % would put it below)
+            row.rung > 1 && @test row.f22_hz < 1.02 * row.f_rung_hz
+            @test (row.x_rel_au, row.vx_rel_kms) ==
+                  (rec.x_rel_nb[1] * au_per_nb, rec.v_rel_nb[1] * vstar)
+            @test (row.z_rel_au, row.vy_rel_kms) ==
+                  (rec.x_rel_nb[3] * au_per_nb, rec.v_rel_nb[2] * vstar)
         end
         # the coalescence test of the engine: pericentre below 25 Schwarzschild radii 2 G M / c²
         last_rec = recs[end]
@@ -249,7 +258,11 @@
             of_rung = filter(r -> r.rung == rung, ladder)
             @test length(of_rung) == 2 && !first(of_rung).repeated && last(of_rung).repeated
         end
-        @test !any(r -> r.repeated, filter(r -> r.kind === :coalescence, both))
+        # a pair coalesces once: of the two records of the coalescence test the last one of the
+        # file, that of the timeline that went on, is kept
+        tests = filter(r -> r.kind === :coalescence, both)
+        @test [r.repeated for r in tests] == [true, false] || [r.repeated for r in tests] == [false, true]
+        @test only(r.time_nb for r in tests if !r.repeated) == 1.5986314419669023
     end
 
     @testset "hyperbolic pair" begin
@@ -299,8 +312,9 @@
             mass2_nb = m2,
             kslow = kslow,
         )
-        m1, m2, a, e, incl, Ω, ω = 0.1, 0.05, 2.0e-6, 0.6, 0.7, 1.1, 2.3
-        for ν in (2.0, 4.5)
+        m1, m2, a, e = 0.1, 0.05, 2.0e-6, 0.6
+        # a prograde and a retrograde orbit, each receding from and approaching its pericentre
+        for (incl, Ω, ω) in ((0.7, 1.1, 2.3), (2.4, 4.0, 5.5)), ν in (2.0, 4.5)
             x, v = state(m1 + m2, a, e, incl, Ω, ω, ν)
             row = only(
                 gw_handoff_table(
@@ -321,6 +335,7 @@
             E = mod2pi(2 * atan(sqrt((1 - e) / (1 + e)) * tan(ν / 2)))
             @test isapprox(row.mean_anomaly_rad, mod2pi(E - e * sin(E)); atol = 1e-11)
             @test isapprox(row.q_peri_au / au_per_nb, a * (1 - e); rtol = 1e-12)
+            @test isapprox(row.arg_latitude_rad, mod2pi(ω + ν); atol = 1e-11)
             @test row.phase_physical
             @test isapprox(
                 [row.l_x, row.l_y, row.l_z],
@@ -328,6 +343,42 @@
                 atol = 1e-12,
             )
         end
+        incl, Ω, ω = 0.7, 1.1, 2.3
+        gives(x, v) = only(
+            gw_handoff_table(
+                [with(x, v, m1, m2)];
+                tstar_myr = tstar,
+                rbar_pc = rbar,
+                zmbar_msun = zmbar,
+                vstar_kms = vstar,
+            ),
+        )
+        # a hyperbola from its elements (a < 0, e = 1.5): hyperbolic anomaly by the half-angle
+        # relation, mean anomaly e sinh H − H
+        xh, vh = state(m1 + m2, -a, 1.5, incl, Ω, ω, 1.0)
+        hyp = gives(xh, vh)
+        @test isapprox(hyp.a_au / au_per_nb, -a; rtol = 1e-12) && isapprox(hyp.e, 1.5; atol = 1e-12)
+        @test isapprox(hyp.node_rad, Ω; atol = 1e-12) && isapprox(hyp.arg_peri_rad, ω; atol = 1e-11)
+        @test isapprox(hyp.true_anomaly_rad, 1.0; atol = 1e-11)
+        H = 2 * atanh(sqrt((1.5 - 1) / (1.5 + 1)) * tan(1.0 / 2))
+        @test isapprox(hyp.mean_anomaly_rad, 1.5 * sinh(H) - H; atol = 1e-11)
+        @test isapprox(hyp.q_peri_au / au_per_nb, a * (1.5 - 1); rtol = 1e-12)
+        # a circular inclined orbit has no pericentre: its phase is the argument of latitude
+        xc, vc = state(m1 + m2, a, 0.0, incl, Ω, 0.0, 2.0)
+        circ = gives(xc, vc)
+        @test circ.e < 1e-12 && isnan(circ.arg_peri_rad) && isnan(circ.mean_anomaly_rad)
+        @test isapprox(circ.arg_latitude_rad, 2.0; atol = 1e-11) &&
+              isapprox(circ.node_rad, Ω; atol = 1e-12)
+        # a circular orbit in the x-y plane has no node either: the state vectors stay in the row
+        r0 = 3.0e-6
+        flat = gives((r0, 0.0, 0.0), (0.0, sqrt((m1 + m2) / r0), 0.0))
+        @test isnan(flat.node_rad) && isnan(flat.arg_latitude_rad) && flat.l_z == 1.0
+        @test flat.x_rel_au == r0 * au_per_nb && flat.vy_rel_kms == sqrt((m1 + m2) / r0) * vstar
+        @test isapprox(flat.q_peri_au / au_per_nb, r0; rtol = 1e-12)
+        # a parabola at its pericentre: a is not finite, the pericentre is the separation
+        para = gives((r0, 0.0, 0.0), (0.0, sqrt(2 * (m1 + m2) / r0), 0.0))
+        @test isapprox(para.e, 1.0; atol = 1e-12) &&
+              isapprox(para.q_peri_au / au_per_nb, r0; rtol = 1e-12)
         # with slow-down the stored phase is not that of the time of the record
         x, v = state(m1 + m2, a, e, incl, Ω, ω, 2.0)
         slowed = only(
@@ -443,6 +494,32 @@
         @test write_gw_handoff(path, table(planted)) == path
         written = readlines(path)
         @test length(written) == 7
+        # times with the digits that restore them: two records 1e-10 time units apart at t = 500
+        # (the last rung and the coalescence test of a pair) stay apart in the file
+        close_pair = [
+            GWHandoffRecord(;
+                (
+                    k => getfield(recs[6], k) for
+                    k in fieldnames(GWHandoffRecord) if k !== :time_nb
+                )...,
+                time_nb = t,
+            ) for t in (500.0, 500.0 + 1.0e-10)
+        ]
+        close_path = joinpath(mktempdir(), "close.csv")
+        write_gw_handoff(
+            close_path,
+            gw_handoff_table(
+                close_pair;
+                tstar_myr = 1.0,
+                rbar_pc = 1.0,
+                zmbar_msun = 1.0,
+                vstar_kms = 1.0,
+            ),
+        )
+        close_lines = readlines(close_path)
+        column = findfirst(==("time_nb"), split(close_lines[1], ','))
+        back = [parse(Float64, split(l, ',')[column]) for l in close_lines[2:3]]
+        @test back == [500.0, 500.0 + 1.0e-10] && back[1] != back[2]
         @test all(l -> count(==(','), l) == fieldcount(GWHandoffRow) - 1, written)
         @test split(first(written), ',') == String.(collect(fieldnames(GWHandoffRow)))
     end

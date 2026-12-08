@@ -15,9 +15,10 @@ entries say so.
   mass, perturbers, the nearest of them; `handoff_kind`, `handoff_route`), and `gw_handoff_table` gives one row
   per record in physical units with the elements formed from the state vectors: a, e, pericentre in
   Schwarzschild radii, f₂₂, Peters time, the orientation of the orbital plane in the frame of the run, true and
-  mean anomaly (with a flag where the stored phase is not that of the time of the record: an unperturbed pair,
-  a pair under slow-down), position, velocity, acceleration and jerk of the centre of mass, and a mark on a rung
-  that a restart or a new regularization wrote again. With `postprocess.gw_catalogues = true` the pipeline
+  mean anomaly and the argument of latitude (with a flag where the stored phase is not that of the time of the
+  record: an unperturbed pair, a pair under slow-down), the relative position and velocity themselves,
+  position, velocity, acceleration and jerk of the centre of mass, and a mark on a rung that a restart or a new
+  regularization wrote again and on a record of the coalescence test that is not the last of its pair. With `postprocess.gw_catalogues = true` the pipeline
   writes the table as `gw_handoff.csv` when the run has the file (`write_gw_handoff`). The size of the file is
   recorded at each launch with those of `coll.13` and `coal.24`, so the records a restart writes again are
   removed.
