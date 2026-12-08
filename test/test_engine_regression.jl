@@ -248,6 +248,104 @@ end
                              abs(o.e - B6_PYTHAGOREAN.e) < 0.005
             end
         end
+        # Hand-off record of a compact pair (gwhand.47, engine tags after v2026.07.28): a pair of
+        # black holes of 30 + 20 M☉ on a circular orbit with a Peters time of 1.6 time units, at
+        # the centre of 256 stars of 1 M☉, flagged as black holes at the start. The engine writes
+        # the rungs of its frequency ladder as the pair decays and one record at its coalescence
+        # test, 25 Schwarzschild radii, a block step before the merger record of coll.13.
+        @testset "Hand-off record of a planted pair of black holes" begin
+            # the routine's symbol is in the binary of a build that has it (the name of the file is
+            # no contiguous text there: the compiler stores so short a constant in the code)
+            if findfirst(codeunits("gwhand_"), read(engine)) === nothing
+                @info "hand-off record test skipped: the engine build has no hand-off routine"
+                @test_skip false
+            else
+                n_stars = 256
+                m_total = n_stars + 50.0
+                f = n_stars / m_total
+                mb, xb, vb =
+                    ER.background_cluster(n_stars, StableRNG(915); offset = [0.0, 0.0, 0.0])
+                m1, m2 = 30.0 / m_total, 20.0 / m_total
+                c_nb = 2.99792458e5 / (6.557e-2 * sqrt(m_total))
+                a = (256 / 5 * m1 * m2 * (m1 + m2) / c_nb^5 * 1.6)^(1 / 4)
+                dx, dv = ER.kepler_pair(m1, m2, a, 0.0)
+                mass = vcat([m1, m2], f .* mb)
+                pos = hcat(-(m2 / (m1 + m2)) .* dx, (m1 / (m1 + m2)) .* dx, xb)
+                vel = hcat(-(m2 / (m1 + m2)) .* dv, (m1 / (m1 + m2)) .* dv, sqrt(f) .* vb)
+                dir = joinpath(work, "handoff")
+                mkpath(dir)
+                rmin = 12 * ER.PLUMMER_RH / n_stars
+                spec = Nbody6ParameterSpec(;
+                    qe = 0.02,
+                    etai = 0.01,
+                    etar = 0.02,
+                    etau = 0.1,
+                    nnbopt = 30,
+                    rs0 = 0.4,
+                    rmin = rmin,
+                    dtmin = 0.016 * sqrt(rmin^3 * length(mass)),
+                    eclose = 1.0,
+                    gmin = 1.0e-6,
+                    gmax = 0.01,
+                    preset = "baseline",
+                    escapers = "keep",
+                    checkpoint = true,
+                    binary_physics = "full",
+                    gw_recoil = "off",
+                    bh_spin = "zero",
+                    kz = Dict(40 => 1),
+                )
+                Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+                    Nbody6Dynamics.write_dat10(joinpath(dir, "dat.10"), mass, pos, vel)
+                    Nbody6Dynamics.generate_merger_inp(
+                        joinpath(dir, "merger.inp"),
+                        length(mass),
+                        1.0,
+                        m_total / length(mass);
+                        nbody6 = spec,
+                        stellar = StellarSpec(; kz19 = 3, dtplot = 0.25),
+                        tcrit = 2.0,
+                        dtadj = 0.25,
+                        deltat = 0.25,
+                        nbin0 = 1,
+                        mass_bounds = (1.0, 30.0),
+                        imbh = (route = :flag, names = [1, 2], dtbh_nb = 0.25),
+                    )
+                end
+                r = ER.run_engine(engine, dir; wall = 600)
+                @test !r.timed_out && r.ended && !r.halted
+                recs = read_gw_handoff(joinpath(dir, "gwhand.47"))
+                @test [rec.rung for rec in recs] == [1, 2, 3, 4, 5, 0]
+                @test handoff_kind.(recs) == [fill(:ladder, 5); :coalescence]
+                @test all(
+                    rec -> (rec.name1, rec.name2, rec.kstar1, rec.kstar2) == (1, 2, 14, 14),
+                    recs,
+                )
+                scaling = extract_scaling(read_diagnostics(joinpath(dir, "out.log")))
+                rows = gw_handoff_table(
+                    recs;
+                    tstar_myr = scaling.tscale,
+                    rbar_pc = scaling.rbar,
+                    zmbar_msun = scaling.zmbar,
+                    vstar_kms = scaling.vstar,
+                )
+                @test isapprox(rows[end].m1_msun, 30.0; rtol = 1e-5) &&
+                      isapprox(rows[end].m2_msun, 20.0; rtol = 1e-5)
+                # the engine's coalescence test
+                @test 24.9 < rows[end].q_peri_rs < 25.1 && rows[end].e < 1e-6
+                # a rung is written at the first check above its frequency (the first rung is the
+                # state at the start); the planted pair is checked once per unperturbed interval
+                @test all(row -> row.f_rung_hz ≤ row.f22_hz, rows[1:5])
+                @test all(row -> row.f22_hz < 1.02 * row.f_rung_hz, rows[2:5])
+                @test !any(row -> row.repeated, rows)
+                # the merger record follows within the block step
+                merger = only(
+                    c for c in read_collision_log(joinpath(dir, "coll.13")) if
+                    (c.name1, c.name2) == (1, 2) || (c.name1, c.name2) == (2, 1)
+                )
+                @test 0 ≤ merger.time_nb - recs[end].time_nb < 1.0e-4
+            end
+        end
         @info "B6 engine regression suite: $(round(time() - t_suite; digits = 1)) s"
     end
 end
