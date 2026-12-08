@@ -119,11 +119,13 @@ function setup_nbody6(cfg::Nbody6Config; base_dir::AbstractString = cfg.config_d
     np = build.nproc > 0 ? build.nproc : nproc_available()
 
     cd(makefile_dir) do
-        # A fresh tree has nothing to clean (and its clean target fails on it)
+        # A fresh tree has nothing to clean. The clean target is that of the top-level
+        # Makefile of the engine (it removes the objects, the libraries and the binary of
+        # build/); the Makefile of build/ has none
         if install.clean_build && any(f -> endswith(f, ".o"), readdir(makefile_dir))
             @info "Running make clean..."
             try
-                _run_quiet(`make clean`; label = "clean")
+                _run_quiet(`make -C $src_dir clean`; label = "clean")
             catch e
                 e isa ProcessFailedException || rethrow()
                 @warn "make clean failed; building on top of the existing objects" exception = e

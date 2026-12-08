@@ -44,6 +44,10 @@ entries say so.
 - `IMBHCompanion` has two more fields, `companion_kstar` and `companion_kstar_lag_myr`, and
   `imbh_companions.csv` two more columns; the summary of `imbh_companion_summary` has seven more fields. The
   constructor with the ten former positional arguments stays.
+- `install.clean_build = true` cleans an engine tree that holds objects. The installer called `make clean` in
+  `build/`, whose Makefile has no such target, warned, and built on top of the objects; it now calls the clean
+  target of the engine's top-level Makefile. The Fortran objects were rebuilt all the same, since `configure`
+  rewrites a header they depend on; three C++ objects were not.
 
 ### Fixed
 
