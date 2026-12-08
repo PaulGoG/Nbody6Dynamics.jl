@@ -235,9 +235,10 @@ densities of the stars alone, computed from their positions whatever the
 snapshot's density column holds (`NaN` with ≤ 6 stars). A KS component (`index ≤ 2 npairs`) has its
 partner at `index + 1` for odd and `index − 1` for even `index`.
 
-Snapshots without the IMBH (escaped, merged, or inside a chain or merged
-hierarchy, whose components `conf.3` does not list) are skipped and counted
-in one `@info`. `ArgumentError` for an empty `snaps`.
+Snapshots without the IMBH (removed as an escaper, or merged into another
+body) are skipped and counted in one `@info`; the members of a chain or of
+a merged hierarchy are in `conf.3` with their own mass, position and
+velocity. `ArgumentError` for an empty `snaps`.
 
 # Example
 ```julia
