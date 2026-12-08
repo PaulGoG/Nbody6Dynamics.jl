@@ -350,6 +350,10 @@ end
         x, y = cosd(az), sind(az)
         @test Nbody6Dynamics._escape_azimuth(engine_phi(x, y)) ≈ az atol = 1e-9
     end
+    # on the axes two azimuths half a turn apart are written alike; the reader's choice for the
+    # written values 0, 90, 180, 270 and 360
+    @test Nbody6Dynamics._escape_azimuth.((0.0, 90.0, 180.0, 270.0, 360.0)) ==
+          (90.0, 180.0, 90.0, 0.0, 270.0)
     # as written the angle is a quarter turn from the azimuth in every quadrant
     @test engine_phi(cosd(30.0), sind(30.0)) ≈ 120.0
     @test engine_phi(cosd(120.0), sind(120.0)) ≈ 30.0

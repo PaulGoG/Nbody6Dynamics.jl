@@ -895,6 +895,7 @@ function postprocess(
             bh_bound =
                 haskey(results, :integrals) ? BoundSet[s.bound for s in results[:integrals]] :
                 nothing
+            bh_field = haskey(results, :diagnostics) ? tidal_mode(results[:diagnostics]) : :none
             bh_bodies = NamedTuple[]
             for imbh_name in imbh_names
                 @info "IMBH diagnostics of body $imbh_name..."
@@ -923,9 +924,14 @@ function postprocess(
                     factor = pp.imbh_departure_factor,
                     imbh_names,
                     bound_sets = bh_bound,
-                    companions = comp,
+                    external_field = bh_field,
                     _centre_keywords(pp)...,
                 )
+                bh_departure.beyond &&
+                    bh_field !== :none &&
+                    @warn "IMBH $imbh_name lies beyond $(pp.imbh_departure_factor) half-mass " *
+                          "radii in a run with an external field ($bh_field): the unbound " *
+                          "test of imbh_summary.csv has no tidal term"
                 push!(
                     bh_bodies,
                     (;

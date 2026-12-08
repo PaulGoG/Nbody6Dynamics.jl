@@ -279,6 +279,11 @@ using StableRNGs: StableRNG
         # the type of the last epoch that holds it, with its lag
         gap = [(0.0, Dict(N + 2 => 14)), (2.0, Dict{Int,Int}())]
         @test kstar_at(2.0; types = gap) == 14 && lag_at(2.0; types = gap) == 2.0
+        # an epoch printed below the snapshot time is the snapshot's own as well: 1004.0625 is
+        # 1.00406E+03 in the record
+        below = [(1000.0, Dict(N + 2 => 1)), (1004.06, Dict(N + 2 => 14))]
+        @test kstar_at(1004.0625; types = below) == 14 && lag_at(1004.0625; types = below) == 0.0
+        @test nd._imbh_companion_type([(1004.06, Dict(7 => 1))], 7, 1004.0625) == (1, 0.0)
         # the order of the epochs does not matter
         @test kstar_at(12.0; types = reverse(epochs)) == 14 &&
               kstar_at(4.9; types = reverse(epochs)) == 1
@@ -401,33 +406,30 @@ using StableRNGs: StableRNG
         vel_d = zeros(3, n_d)
         m_bh = 0.01
         star = n_d + 1                                   # body name of the IMBH
-        # the IMBH at distance d [pc] on the x axis with speed v [N-body units] along y
-        at(
+        # the stars, then the given bodies (name, mass, position, velocity)
+        cloud(t, bodies...) = mksnap(
             t,
-            d,
-            v;
-            extra_names = Int[],
-            extra_mass = Float64[],
-            extra_pos = zeros(3, 0),
-            extra_vel = zeros(3, 0),
-        ) = mksnap(
-            t,
-            vcat(1:n_d, star, extra_names),
-            vcat(fill(m_d, n_d), m_bh, extra_mass),
-            hcat(pos_d, [d, 0.0, 0.0], extra_pos),
-            hcat(vel_d, [0.0, v, 0.0], extra_vel),
+            vcat(1:n_d, [b[1] for b in bodies]),
+            vcat(fill(m_d, n_d), [b[2] for b in bodies]),
+            hcat(pos_d, [b[3] for b in bodies]...),
+            hcat(vel_d, [b[4] for b in bodies]...),
         )
+        # the IMBH at distance d [pc] on the x axis with speed v [N-body units] along y
+        at(t, d, v) = cloud(t, (star, m_bh, [d, 0.0, 0.0], [0.0, v, 0.0]))
         path(ds, v) = [at(Float64(k), d, v) for (k, d) in enumerate(ds)]
         # The density centre as the centre of mass of the reference stars, which is the origin by
         # construction: with stop_fraction = 1 the shrinking sphere keeps every star (it sheds stars
         # by number, which would cut a shell of equal radii at an arbitrary place)
         departure(args...; kwargs...) = nd.imbh_departure(args...; stop_fraction = 1.0, kwargs...)
         # escape speed of the relative orbit of two point masses, in N-body units (G = 1)
-        v_esc(m_stars, m_body, d) = sqrt(2 * (m_stars + m_body) / d)
+        v_esc(m_cluster, m_body, d) = sqrt(2 * (m_cluster + m_body) / d)
         v30 = v_esc(0.5, m_bh, 30.0)
         gone = departure(path([3.0, 12.0, 15.0, 30.0], 1.5 * v30), star)
         @test gone.present_at_end && gone.t_final_myr == 4.0 && gone.reference === :all
-        @test isapprox(gone.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6) && gone.factor == 10.0
+        @test gone.external_field === :none && gone.factor == 10.0
+        @test isapprox(gone.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        @test isapprox(gone.body_mass_msun, m_bh * M_tot; rtol = 1e-6) && gone.n_body_members == 0
+        @test gone.other_imbh_mass_msun == 0.0
         @test gone.beyond && gone.unbound && gone.departed && gone.t_beyond_myr == 2.0
         @test isapprox(gone.r_final_pc, 30.0; rtol = 1e-6)
         @test isapprox(gone.r_final_over_rh, 30.0; rtol = 1e-6)
@@ -441,67 +443,99 @@ using StableRNGs: StableRNG
         # inside the radius at the end, at any speed
         inside = departure(path([12.0, 15.0, 5.0], 9.0), star)
         @test !inside.beyond && !inside.departed && isnan(inside.t_beyond_myr) && inside.unbound
-        # another radius
-        far = departure(path([3.0, 12.0, 15.0, 30.0], 1.5 * v30), star; factor = 20.0)
-        @test far.t_beyond_myr == 4.0 && far.factor == 20.0
+        # another radius; the class of the external field is passed through
+        far = departure(
+            path([3.0, 12.0, 15.0, 30.0], 1.5 * v30),
+            star;
+            factor = 20.0,
+            external_field = :linearised,
+        )
+        @test far.t_beyond_myr == 4.0 && far.factor == 20.0 && far.external_field === :linearised
 
-        # The IMBH with a companion: the body is their centre of mass. A companion of a tenth of the
-        # IMBH's mass, the pair at rest at 40 pc; the IMBH moves at 0.6, more than three times the
-        # escape speed of the pair from the stars, the companion at −6 in return
+        # The IMBH with what is bound to it is one body. A companion of a tenth of its mass on a circular
+        # orbit of 10⁻³ pc, the centre of mass of the two at rest at 40 pc: the IMBH alone moves at the
+        # reflex speed, which is above the escape speed of the pair from the stars
         m_c = 0.1 * m_bh
         sep = 1.0e-3
+        v_rel = sqrt((m_bh + m_c) / sep)
+        reflex = v_rel * m_c / (m_bh + m_c)
+        @test reflex > 1.5 * v_esc(0.5, m_bh + m_c, 40.0)
         x_bh = 40.0 - sep * m_c / (m_bh + m_c)
-        with_companion(t) = mksnap(
-            t,
-            vcat(1:n_d, star, star + 1),
-            vcat(fill(m_d, n_d), m_bh, m_c),
-            hcat(pos_d, [x_bh, 0.0, 0.0], [x_bh + sep, 0.0, 0.0]),
-            hcat(vel_d, [0.0, 0.6, 0.0], [0.0, -6.0, 0.0]),
+        pair_snap(v_companion) = cloud(
+            1.0,
+            (star, m_bh, [x_bh, 0.0, 0.0], [0.0, reflex, 0.0]),
+            (star + 1, m_c, [x_bh + sep, 0.0, 0.0], [0.0, v_companion, 0.0]),
         )
-        companion_row = nd.IMBHCompanion(;
-            time_myr = 1.0,
-            companion_name = star + 1,
-            companion_mass_msun = m_c * M_tot,
-            separation_pc = sep,
-            semi_major_axis_au = NaN,
-            eccentricity = NaN,
-            specific_energy_km2s2 = NaN,
-            in_pair = false,
-            t_gw_myr = NaN,
-        )
-        @test 0.6 > 3 * v_esc(0.5, m_bh + m_c, 40.0)
-        pair = departure([with_companion(1.0)], star; companions = [companion_row])
+        pair = departure([pair_snap(reflex - v_rel)], star)
+        @test pair.n_body_members == 1 &&
+              isapprox(pair.body_mass_msun, (m_bh + m_c) * M_tot; rtol = 1e-6)
         @test pair.beyond && !pair.unbound && !pair.departed
         @test pair.v_final_kms < 1.0e-4 * vs && isapprox(pair.r_final_pc, 40.0; rtol = 1e-6)
         @test isapprox(pair.v_escape_kms, v_esc(0.5, m_bh + m_c, 40.0) * vs; rtol = 1e-6)
         @test isapprox(pair.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
-        # the IMBH taken alone has the reflex speed and counts the companion among the stars,
-        # whose mean velocity the companion then shifts by 6 m_c / (0.5 + m_c)
-        alone = departure([with_companion(1.0)], star)
-        @test alone.unbound
-        @test isapprox(alone.v_final_kms, (0.6 + 6 * m_c / (0.5 + m_c)) * vs; rtol = 1e-5)
-        @test isapprox(alone.stellar_mass_msun, (0.5 + m_c) * M_tot; rtol = 1e-6)
+        # the same neighbour passing at three times the circular speed is not bound to the IMBH: the
+        # IMBH is the body, the neighbour counts among the stars
+        passing = departure([pair_snap(reflex - 3 * v_rel)], star)
+        @test passing.n_body_members == 0 && passing.unbound
+        @test isapprox(passing.stellar_mass_msun, (0.5 + m_c) * M_tot; rtol = 1e-6)
 
-        # A second IMBH far out, as massive as the stars: named among the IMBHs it changes nothing;
-        # unnamed it is half of the mass, and the half-mass radius reaches to the outer shell
-        second = (
-            extra_names = [star + 5],
-            extra_mass = [0.5],
-            extra_pos = reshape([0.0, 500.0, 0.0], 3, 1),
-            extra_vel = zeros(3, 1),
-        )
-        two = [at(1.0, 30.0, 1.5 * v30; second...)]
-        named = departure(two, star; imbh_names = [star, star + 5])
-        @test isapprox(named.r_final_over_rh, 30.0; rtol = 1e-6) &&
-              isapprox(named.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
-        @test isapprox(named.v_escape_kms, gone.v_escape_kms; rtol = 1e-6)
-        unnamed = departure(two, star)
+        # Two bodies bound to the IMBH: a light star close in, which is the most bound by specific
+        # energy, and a heavier one farther out, which sets the reflex speed. All three are the body;
+        # their barycentre is at rest at 40 pc
+        let masses = [m_bh, 1.0e-4 * m_bh, 0.1 * m_bh]
+            x = hcat(zeros(3), [2.0e-4, 0.0, 0.0], [0.0, 1.0e-3, 0.0])
+            u = hcat(
+                zeros(3),
+                [0.0, sqrt((masses[1] + masses[2]) / 2.0e-4), 0.0],
+                [-sqrt((masses[1] + masses[3]) / 1.0e-3), 0.0, 0.0],
+            )
+            x .-= (x * masses) ./ sum(masses)
+            u .-= (u * masses) ./ sum(masses)
+            x .+= [40.0, 0.0, 0.0]
+            @test sqrt(sum(abs2, u[:, 1])) > 1.2 * v_esc(0.5, sum(masses), 40.0)
+            triple = departure(
+                [cloud(1.0, ((star + q - 1, masses[q], x[:, q], u[:, q]) for q in 1:3)...)],
+                star,
+            )
+            @test triple.n_body_members == 2 && triple.beyond && !triple.unbound && !triple.departed
+            @test triple.v_final_kms < 1.0e-4 * vs
+            @test isapprox(triple.body_mass_msun, sum(masses) * M_tot; rtol = 1e-6)
+        end
+
+        # A second IMBH as massive as the stars, named among the IMBHs of the run. At rest at the centre
+        # it belongs to the cluster: it does not move the centre or the half-mass radius, and its mass
+        # counts in the escape speed, so a body that would escape from the stars alone is bound
+        second(x) = (star + 5, 0.5, x, [0.0, 0.0, 0.0])
+        v_two = 1.2 * v30
+        @test 0.5 * v_two^2 - (0.5 + 0.5 + m_bh) / 30.0 < 0 < 0.5 * v_two^2 - (0.5 + m_bh) / 30.0
+        central =
+            [cloud(1.0, (star, m_bh, [30.0, 0.0, 0.0], [0.0, v_two, 0.0]), second([0.0, 0.0, 0.0]))]
+        named = departure(central, star; imbh_names = [star, star + 5])
+        @test isapprox(named.r_final_over_rh, 30.0; rtol = 1e-6)
+        @test isapprox(named.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        @test isapprox(named.other_imbh_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        @test isapprox(named.v_escape_kms, v_esc(1.0, m_bh, 30.0) * vs; rtol = 1e-6)
+        @test named.beyond && !named.unbound && !named.departed
+        # Far outside the body it is not part of the cluster the body could leave
+        outer = [
+            cloud(
+                1.0,
+                (star, m_bh, [30.0, 0.0, 0.0], [0.0, v_two, 0.0]),
+                second([0.0, 500.0, 0.0]),
+            ),
+        ]
+        apart = departure(outer, star; imbh_names = [star, star + 5])
+        @test apart.other_imbh_mass_msun == 0.0 && apart.unbound && apart.departed
+        @test isapprox(apart.r_final_over_rh, 30.0; rtol = 1e-6)
+        @test isapprox(apart.v_escape_kms, v30 * vs; rtol = 1e-6)
+        # Unnamed, it is half of the mass of "the stars", and the half-mass radius reaches out to it
+        unnamed = departure(outer, star)
         @test isapprox(unnamed.stellar_mass_msun, 1.0 * M_tot; rtol = 1e-6)
-        @test unnamed.r_final_over_rh < 0.6 * named.r_final_over_rh
+        @test unnamed.r_final_over_rh < 0.6 * apart.r_final_over_rh
 
         # Bound sets: the two inner shells bound, the outer shell kept by the engine but unbound
-        bset(stars) =
-            nd.BoundSet(collect(stars), Int[], 1, :converged, (0.0, 0.0, 0.0), 0.0, 0.0, Int[])
+        bset(stars; status = :converged) =
+            nd.BoundSet(collect(stars), Int[], 1, status, (0.0, 0.0, 0.0), 0.0, 0.0, Int[])
         series = path([3.0, 12.0, 30.0], 1.5 * v30)
         inner = departure(series, star; bound_sets = [bset(1:60) for _ in series])
         @test inner.reference === :bound &&
@@ -512,15 +546,37 @@ using StableRNGs: StableRNG
         # the IMBH is left out of the reference stars when the bound set holds it
         with_bh = departure(series, star; bound_sets = [bset(vcat(1:60, n_d + 1)) for _ in series])
         @test with_bh.stellar_mass_msun == inner.stellar_mass_msun
-        # a dissolved bound set: no cluster to leave
-        dissolved = departure(series, star; bound_sets = [bset(Int[]) for _ in series])
-        @test dissolved.reference === :none &&
-              dissolved.present_at_end &&
-              dissolved.t_final_myr == 3.0
-        @test !dissolved.beyond &&
-              !dissolved.unbound &&
-              !dissolved.departed &&
-              isnan(dissolved.r_final_pc)
+        # another IMBH counts in the escape speed when it is a member of the bound set, wherever it is,
+        # and not when the bound set does not hold it
+        member = departure(
+            outer,
+            star;
+            imbh_names = [star, star + 5],
+            bound_sets = [bset(vcat(1:60, n_d + 2))],
+        )
+        @test isapprox(member.other_imbh_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        stranger = departure(outer, star; imbh_names = [star, star + 5], bound_sets = [bset(1:60)])
+        @test stranger.other_imbh_mass_msun == 0.0
+        # no cluster to leave: an empty bound set, and one the finder ended as dissolved with a few
+        # stars left in it
+        for sets in
+            ([bset(Int[]) for _ in series], [bset(1:3; status = :dissolved) for _ in series])
+            dissolved = departure(series, star; bound_sets = sets)
+            @test dissolved.reference === :none &&
+                  dissolved.present_at_end &&
+                  dissolved.t_final_myr == 3.0
+            @test !dissolved.beyond &&
+                  !dissolved.unbound &&
+                  !dissolved.departed &&
+                  isnan(dissolved.r_final_pc)
+        end
+        # a snapshot without a cluster ends the stretch that is counted back from the end
+        gap = departure(
+            series,
+            star;
+            bound_sets = [bset(1:60), bset(1:3; status = :dissolved), bset(1:60)],
+        )
+        @test gap.beyond && gap.t_beyond_myr == 3.0
 
         # The IMBH absent from the last snapshot: the state is that of its last one
         stars_only = mksnap(5.0, 1:n_d, fill(m_d, n_d), pos_d, vel_d)
@@ -532,7 +588,6 @@ using StableRNGs: StableRNG
         @test keys(never) == nd._IMBH_DEPARTURE_FIELDS && keys(gone) == nd._IMBH_DEPARTURE_FIELDS
         @test_throws ArgumentError departure(series, star; factor = -1.0)
         @test_throws ArgumentError departure(series, star; bound_sets = [bset(1:60)])
-        @test_throws ArgumentError departure(series, star; companions = [companion_row])
 
         # the summary file: one row per IMBH, the companion summary and the departure
         summary = nd.imbh_companion_summary(nd.IMBHCompanion[])
@@ -547,9 +602,113 @@ using StableRNGs: StableRNG
         cell(name) = cells[findfirst(==(name), header)]
         @test length(cells) == length(header) && cells[1] == "777"
         @test parse(Float64, cell("t_beyond_myr")) == 2.0 && cell("reference") == "all"
+        @test cell("external_field") == "none" && cell("n_body_members") == "0"
         @test cell("present_at_end") == "true" && parse(Float64, cell("t_final_myr")) == 4.0
         @test parse(Float64, cell("factor")) == 10.0 && cell("fraction_typed") == ""
         @test_throws ArgumentError nd.write_imbh_summary(file, [(imbh_name = 1, departed = true)])
+    end
+
+    @testset "IMBH stage of the pipeline" begin
+        # A run directory with three snapshots: a hundred stars at rest on three shells (r_h = 1 pc,
+        # half of the mass unit), twenty stars that left at high speed and that the engine has kept,
+        # an IMBH of 0.05 at rest at the centre, and an IMBH of 0.01 at 3, 12 and 30 pc with 1.5 times
+        # the escape speed from the stars alone. The bound sets of the integrals stage hold the shells
+        # and the central IMBH; the stage has to pass them, the IMBH names of the run, the centre keys
+        # and the radius factor to the departure
+        rng_p = StableRNG(21)
+        function shell_p(n, r)
+            x = zeros(3, n)
+            for q in 1:2:n
+                u = randn(rng_p, 3)
+                u ./= sqrt(sum(abs2, u))
+                x[:, q] .= r .* u
+                x[:, q + 1] .= -r .* u
+            end
+            return x
+        end
+        n_p = 100
+        m_p = 0.5 / n_p
+        shells = hcat(shell_p(40, 0.5), shell_p(20, 1.0), shell_p(40, 2.0))
+        gone_dir = shell_p(20, 1.0)
+        v30 = sqrt(2 * (0.5 + 0.01) / 30.0)
+        function write_snapshot(path, t, d)
+            mass = vcat(fill(m_p, n_p), fill(m_p, 20), 0.01, 0.05)
+            pos = hcat(shells, (50.0 + 5.0 * t) .* gone_dir, [d, 0.0, 0.0], [0.0, 0.0, 0.0])
+            vel = hcat(zeros(3, n_p), 5.0 .* gone_dir, [0.0, 1.5 * v30, 0.0], [0.0, 0.0, 0.0])
+            names = vcat(1:(n_p + 20), 201, 202)
+            open(path, "w") do io
+                _write_fortran_record(io, Int32[length(mass), 1, 1, 20])
+                params = zeros(Float32, 20)
+                params[1] = t
+                params[3] = 1.0f0
+                params[4] = Float32(M_tot)
+                params[11] = 1.0f0
+                params[12] = Float32(v_unit)
+                _write_fortran_record(io, params)
+                for q in eachindex(mass)
+                    buf = IOBuffer()
+                    write(
+                        buf,
+                        Float32(mass[q]),
+                        Float32.(pos[:, q])...,
+                        Float32.(vel[:, q])...,
+                        Int32(names[q]),
+                    )
+                    _write_fortran_record(io, take!(buf))
+                end
+            end
+        end
+        run_dir = mktempdir()
+        sim = joinpath(run_dir, "output")
+        mkpath(sim)
+        for (k, d) in enumerate((3.0, 12.0, 30.0))
+            write_snapshot(joinpath(sim, "conf.3_$(k).00000"), Float32(k), d)
+        end
+        write(joinpath(sim, "merger_ic.toml"), "[imbh]\nnames = [201, 202]\n")
+        stage(; kwargs...) = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            postprocess(
+                Nbody6Config(
+                    InstallConfig(; enabled = false),
+                    BuildConfig(),
+                    SimulationConfig(; run_test = false),
+                    PostprocessConfig(;
+                        enabled = true,
+                        parse_stdout = false,
+                        read_lagr = false,
+                        read_escapers = false,
+                        centre_stop_fraction = 1.0,
+                        kwargs...,
+                    ),
+                    VisualizationConfig(; enabled = false),
+                    MergerPipelineConfig(),
+                );
+                run_dir,
+            )[:imbh]
+        end
+        imbh = stage()
+        @test imbh.names == [201, 202]
+        thrown, central = imbh.bodies[1].departure, imbh.bodies[2].departure
+        @test imbh.bodies[1].name == 201 && imbh.bodies[2].name == 202
+        # the bound sets were passed: the stars that left do not count, in mass or in the half-mass radius
+        @test thrown.reference === :bound && thrown.external_field === :none
+        @test isapprox(thrown.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        @test isapprox(thrown.r_final_pc, 30.0; rtol = 1e-6)
+        @test isapprox(thrown.r_final_over_rh, 30.0; rtol = 1e-6)
+        # the names were passed: the central IMBH is no star, and it counts in the escape speed
+        @test isapprox(thrown.other_imbh_mass_msun, 0.05 * M_tot; rtol = 1e-6)
+        @test isapprox(thrown.v_escape_kms, sqrt(2 * (0.5 + 0.05 + 0.01) / 30.0) * vs; rtol = 1e-6)
+        @test isapprox(thrown.v_final_kms, 1.5 * v30 * vs; rtol = 1e-6)
+        @test thrown.present_at_end && thrown.t_final_myr == 3.0 && thrown.factor == 10.0
+        @test thrown.beyond && thrown.unbound && thrown.departed && thrown.t_beyond_myr == 2.0
+        @test !central.beyond && !central.departed && central.reference === :bound
+        @test isapprox(central.stellar_mass_msun, 0.5 * M_tot; rtol = 1e-6)
+        # the radius factor is the configuration key
+        wide = stage(; imbh_departure_factor = 40.0).bodies[1].departure
+        @test wide.factor == 40.0 && !wide.beyond && !wide.departed && wide.unbound
+        # without the integrals stage every other body is a star, and the row says so
+        every = stage(; snapshot_integrals = false).bodies[1].departure
+        @test every.reference === :all
+        @test isapprox(every.stellar_mass_msun, (0.5 + 20 * m_p) * M_tot; rtol = 1e-6)
     end
 
     @testset "Companion perturbation criterion" begin

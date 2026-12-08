@@ -31,10 +31,13 @@ entries say so.
   companions whose type is known, the black-hole fraction among those and the largest lag of a type.
   `imbh_departure` says where the IMBH is in the last snapshot that holds it: with `escapers = "keep"` the
   engine removes no body, and an IMBH thrown out by a recoil stays in the snapshots. The IMBH, as one body with
-  its bound companion, is `departed` when it lies beyond `postprocess.imbh_departure_factor` (10) half-mass
-  radii of the bound stars and moves faster, relative to them, than the escape speed of the two as point
-  masses; the other IMBHs of the run are not counted among the stars. The pipeline writes one row per IMBH
-  with both as `imbh_summary.csv` (`write_imbh_summary`).
+  everything bound to it inside its Hill radius, is `departed` when it lies beyond
+  `postprocess.imbh_departure_factor` (10) half-mass radii of the bound stars and moves faster, relative to
+  the cluster, than the escape speed of body and cluster as two point masses. The other IMBHs of the run do
+  not set the centre or the half-mass radius; one that belongs to the cluster counts in its mass. The test has
+  no tidal term: the row names the class of the run's external field, and the pipeline warns when an IMBH
+  lies beyond the radius in a run that has one. The pipeline writes one row per IMBH with both as
+  `imbh_summary.csv` (`write_imbh_summary`).
 
 ### Changed
 

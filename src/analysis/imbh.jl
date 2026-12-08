@@ -675,7 +675,9 @@ function _imbh_companion_type(type_epochs, name::Int, t::Float64)::Tuple{Int,Flo
     end
     k_best > 0 || return (KSTAR_ABSENT, NaN)
     kmap = type_epochs[k_best][2]::AbstractDict
-    return (Int(kmap[name]::Integer), max(t - t_best, 0.0))
+    # an epoch printed a rounding above or below the snapshot time is the snapshot's own
+    lag = abs(t - t_best) ≤ _BPOP_EPOCH_RTOL * max(1.0, abs(t)) ? 0.0 : t - t_best
+    return (Int(kmap[name]::Integer), lag)
 end
 
 """
@@ -919,7 +921,11 @@ const _IMBH_DEPARTURE_FIELDS = (
     :present_at_end,
     :t_final_myr,
     :reference,
+    :external_field,
     :stellar_mass_msun,
+    :other_imbh_mass_msun,
+    :body_mass_msun,
+    :n_body_members,
     :factor,
     :beyond,
     :t_beyond_myr,
@@ -932,23 +938,37 @@ const _IMBH_DEPARTURE_FIELDS = (
 )
 
 """
-    _imbh_departure_state(snap, i, j, reference; centre_kwargs...)
-        -> (; defined, r_pc, r_half_pc, v_kms, v_escape_kms, stellar_mass_msun)
+    _imbh_departure_state(snap, i, reference, others, others_bound; centre_kwargs...)
+        -> (; defined, r_pc, r_half_pc, v_kms, v_escape_kms, stellar_mass_msun,
+              other_imbh_mass_msun, body_mass_msun, n_body_members)
 
-The body in column `i` of `snap`, with the body in column `j` as one body at
-their centre of mass when `j > 0`, against the stars in the columns
-`reference` (neither `i` nor `j` among them): distance from their
-shrinking-sphere density centre, their half-mass radius about it, the speed
-relative to their mass-weighted mean velocity, and the escape speed
-`√(2 G (M⋆ + M)/r)` of the relative orbit of two point masses, `M⋆` the
-summed mass of the stars and `M` that of the body. `defined` is false, and
-the numbers `NaN`, without stars of positive mass.
+The IMBH in column `i` of `snap` with the bodies bound to it, as one body,
+against the stars in the columns `reference` (no IMBH among them).
+
+The bodies that travel with the IMBH are those inside its Hill radius
+`r_H = r (M• / 3 M⋆)^{1/3}`, `r` its distance from the density centre of the
+reference stars and `M⋆` their mass, with a negative two-body energy
+`½ |v_j − v•|² − (M• + m_j)/|x_j − x•|` against it (N-body units), whatever
+they are: stars, a black hole, another IMBH. The body is the IMBH and these
+at their centre of mass; they are taken out of the reference stars.
+
+Returned are the distance of the body from the shrinking-sphere density
+centre of the reference stars, their half-mass radius about it, the speed of
+the body relative to the mass-weighted mean velocity of the cluster (the
+reference stars and the counted other IMBHs), and the escape speed
+`√(2 G (M⋆ + M_o + M)/r)` of the relative orbit of two point masses, `M` the
+mass of the body and `M_o` the mass of the IMBHs in the columns `others`
+that belong to the cluster and not to the body: all of them when
+`others_bound` (the caller passes the members of the bound set), those
+nearer to the centre than the body otherwise. `defined` is false, and the
+numbers `NaN`, without reference stars of positive mass.
 """
 function _imbh_departure_state(
     snap::Snapshot,
     i::Int,
-    j::Int,
-    reference::Vector{Int};
+    reference::Vector{Int},
+    others::Vector{Int},
+    others_bound::Bool;
     centre_kwargs...,
 )
     h = snap.header
@@ -962,39 +982,82 @@ function _imbh_departure_state(
         v_kms = NaN,
         v_escape_kms = NaN,
         stellar_mass_msun = NaN,
+        other_imbh_mass_msun = NaN,
+        body_mass_msun = NaN,
+        n_body_members = 0,
     )
-    isempty(reference) && return undefined
+    m_i = Float64(snap.mass[i])
+    (isempty(reference) || !(m_i > 0)) && return undefined
+    x_i = ntuple(d -> Float64(snap.pos[d, i]), 3)
+    v_i = ntuple(d -> Float64(snap.vel[d, i]), 3)
     pos = Float64.(snap.pos[:, reference])
-    vel = Float64.(snap.vel[:, reference])
     mass = Float64.(snap.mass[reference])
     M_s = sum(mass)
     M_s > 0 || return undefined
     c = shrinking_sphere_centre(pos, mass; centre_kwargs...).centre
-    r_half = _lagrangian_radii(pos, mass, c, (0.5,))[1]
-    v_ref = zeros(3)
-    for q in eachindex(mass), d in 1:3
-        v_ref[d] += mass[q] * vel[d, q]
+    # Bodies bound to the IMBH inside its Hill radius about the cluster
+    r_i = sqrt((x_i[1] - c[1])^2 + (x_i[2] - c[2])^2 + (x_i[3] - c[3])^2)
+    r_hill = r_i * cbrt(m_i / (3 * M_s))
+    members = Int[]
+    for j in 1:nparticles(snap)
+        j == i && continue
+        dx = ntuple(d -> Float64(snap.pos[d, j]) - x_i[d], 3)
+        dist = sqrt(dx[1]^2 + dx[2]^2 + dx[3]^2)
+        (dist > 0 && dist < r_hill) || continue
+        dv = ntuple(d -> Float64(snap.vel[d, j]) - v_i[d], 3)
+        ε = 0.5 * (dv[1]^2 + dv[2]^2 + dv[3]^2) - (m_i + Float64(snap.mass[j])) / dist
+        ε < 0 && push!(members, j)
     end
-    v_ref ./= M_s
-    m_i = Float64(snap.mass[i])
-    m_j = j > 0 ? Float64(snap.mass[j]) : 0.0
-    M_b = m_i + m_j
-    M_b > 0 || return undefined
-    x = zeros(3)
-    v = zeros(3)
-    for d in 1:3
-        x[d] = m_i * Float64(snap.pos[d, i])
-        v[d] = m_i * Float64(snap.vel[d, i])
-        if j > 0
+    if !isempty(members)
+        kept = Int[s for s in reference if !(s in members)]
+        if length(kept) != length(reference)
+            isempty(kept) && return undefined
+            reference = kept
+            pos = Float64.(snap.pos[:, reference])
+            mass = Float64.(snap.mass[reference])
+            M_s = sum(mass)
+            M_s > 0 || return undefined
+            c = shrinking_sphere_centre(pos, mass; centre_kwargs...).centre
+        end
+    end
+    r_half = _lagrangian_radii(pos, mass, c, (0.5,))[1]
+    # The body: the IMBH and what is bound to it
+    M_b = m_i
+    x = [m_i * x_i[1], m_i * x_i[2], m_i * x_i[3]]
+    v = [m_i * v_i[1], m_i * v_i[2], m_i * v_i[3]]
+    for j in members
+        m_j = Float64(snap.mass[j])
+        M_b += m_j
+        for d in 1:3
             x[d] += m_j * Float64(snap.pos[d, j])
             v[d] += m_j * Float64(snap.vel[d, j])
         end
-        x[d] = x[d] / M_b - c[d]
-        v[d] = v[d] / M_b - v_ref[d]
     end
-    r = sqrt(x[1]^2 + x[2]^2 + x[3]^2) * L
-    speed = sqrt(v[1]^2 + v[2]^2 + v[3]^2) * V
-    v_esc = r > 0 ? sqrt(2 * _G_PC_KMS2_MSUN * (M_s + M_b) * Mu / r) : NaN
+    x ./= M_b
+    v ./= M_b
+    r_nb = sqrt((x[1] - c[1])^2 + (x[2] - c[2])^2 + (x[3] - c[3])^2)
+    # The cluster: the reference stars and the other IMBHs that belong to it
+    M_o = 0.0
+    p_ref = zeros(3)
+    for q in eachindex(reference), d in 1:3
+        p_ref[d] += mass[q] * Float64(snap.vel[d, reference[q]])
+    end
+    for o in others
+        (o == i || o in members) && continue
+        if !others_bound
+            d_o = sqrt(sum(d -> (Float64(snap.pos[d, o]) - c[d])^2, 1:3))
+            d_o < r_nb || continue
+        end
+        m_o = Float64(snap.mass[o])
+        M_o += m_o
+        for d in 1:3
+            p_ref[d] += m_o * Float64(snap.vel[d, o])
+        end
+    end
+    p_ref ./= (M_s + M_o)
+    speed = sqrt((v[1] - p_ref[1])^2 + (v[2] - p_ref[2])^2 + (v[3] - p_ref[3])^2) * V
+    r = r_nb * L
+    v_esc = r > 0 ? sqrt(2 * _G_PC_KMS2_MSUN * (M_s + M_o + M_b) * Mu / r) : NaN
     return (
         defined = true,
         r_pc = r,
@@ -1002,16 +1065,20 @@ function _imbh_departure_state(
         v_kms = speed,
         v_escape_kms = v_esc,
         stellar_mass_msun = M_s * Mu,
+        other_imbh_mass_msun = M_o * Mu,
+        body_mass_msun = M_b * Mu,
+        n_body_members = length(members),
     )
 end
 
 """
     imbh_departure(snaps::AbstractVector{Snapshot}, name::Integer; factor::Real = 10.0,
-                   imbh_names = (name,), bound_sets = nothing, companions = nothing,
+                   imbh_names = (name,), bound_sets = nothing, external_field::Symbol = :none,
                    centre_kwargs...)
-        -> NamedTuple{(:present_at_end, :t_final_myr, :reference, :stellar_mass_msun, :factor,
-                       :beyond, :t_beyond_myr, :r_final_pc, :r_final_over_rh, :v_final_kms,
-                       :v_escape_kms, :unbound, :departed)}
+        -> NamedTuple{(:present_at_end, :t_final_myr, :reference, :external_field,
+                       :stellar_mass_msun, :other_imbh_mass_msun, :body_mass_msun,
+                       :n_body_members, :factor, :beyond, :t_beyond_myr, :r_final_pc,
+                       :r_final_over_rh, :v_final_kms, :v_escape_kms, :unbound, :departed)}
 
 Where the IMBH of body name `name` is, relative to its cluster, in the last
 snapshot that holds it. With `escapers = "keep"` the engine removes no body,
@@ -1019,25 +1086,31 @@ so an IMBH that a recoil has thrown out of the cluster stays in the
 snapshots; this function says whether it has left.
 
 The cluster is the set of reference stars of a snapshot: the stars of its
-bound set (`bound_sets[k].stars`, one [`BoundSet`](@ref) per snapshot) or,
-with `bound_sets = nothing`, every body of the snapshot, which then counts
-the unbound stars the engine has kept; in both cases without the bodies
-named in `imbh_names` (the IMBHs of the run, so that one IMBH does not set
-the scale for another) and without the companion. The body is the IMBH
-together with its accepted bound companion of that snapshot, as one body at
-their centre of mass: `companions` is the series of
-[`imbh_companions`](@ref) for the same `snaps` and `name`, `nothing` for the
-IMBH alone. The velocity of the IMBH itself holds the reflex motion about a
-companion, which far from the cluster exceeds the escape speed of a bound
-pair on an excursion.
+bound set (`bound_sets[k].stars`, one [`BoundSet`](@ref) per snapshot; a set
+that ended as `:dissolved` is no cluster) or, with `bound_sets = nothing`,
+every body of the snapshot, which then counts the unbound stars the engine
+has kept; in both cases without the bodies named in `imbh_names`, the IMBHs
+of the run, so that one IMBH does not set the centre and the half-mass
+radius for another. The body is the IMBH together with everything bound to
+it inside its Hill radius about the cluster, at their centre of mass: the
+velocity of the IMBH alone holds its reflex motion about companions, which
+far from the cluster exceeds the escape speed of a body on a bound
+excursion. `n_body_members` counts those bodies and `body_mass_msun` is the
+mass `M` of the whole [M☉].
 
 - `present_at_end`: the last snapshot of `snaps` holds the IMBH; when it
   does not (removed as an escaper, or merged into another body) the fields
   below describe its last snapshot, at `t_final_myr` [Myr];
 - `reference`: `:bound`, `:all`, or `:none` when that snapshot has no
-  reference star (a dissolved bound set), in which case the flags are false
-  and the numbers `NaN`;
+  reference star, in which case the flags are false and the numbers `NaN`;
+- `external_field`: the keyword as given, the class of the run's external
+  field ([`tidal_mode`](@ref)); the test below has no tidal term, so with
+  another value than `:none` a body can be lost below this escape speed, and
+  velocities are those of the frame of the run;
 - `stellar_mass_msun`: summed mass `M⋆` of the reference stars [M☉];
+  `other_imbh_mass_msun`: mass `M_o` of the other IMBHs that belong to the
+  cluster and count in the escape speed [M☉], those in the bound set or,
+  without bound sets, those nearer to the centre than the body;
 - `r_final_pc`: distance of the body from the shrinking-sphere density
   centre of the reference stars (`centre_kwargs` as for
   [`imbh_trajectory`](@ref)) [pc]; `r_final_over_rh`: the same over their
@@ -1045,28 +1118,29 @@ pair on an excursion.
 - `beyond`: `r_final_over_rh > factor`;
 - `t_beyond_myr`: time [Myr] of the first snapshot of the last uninterrupted
   stretch of snapshots holding the IMBH, reaching to its last one, in which
-  it is beyond; `NaN` when `beyond` is false;
+  it is beyond; a snapshot without reference stars ends the stretch; `NaN`
+  when `beyond` is false;
 - `v_final_kms`: speed of the body relative to the mass-weighted mean
-  velocity of the reference stars [km s⁻¹];
-- `v_escape_kms = √(2 G (M⋆ + M)/r_final)`, `M` the mass of the body: the
-  escape speed of the relative orbit of the body and the stars as two point
-  masses, `G = 4.30091×10⁻³ pc km² s⁻² M☉⁻¹`. The potential of an extended
-  spherical cluster is nowhere deeper than that of the point mass, so the
-  point mass does not make a bound body unbound;
+  velocity of the cluster, the reference stars and those other IMBHs
+  [km s⁻¹];
+- `v_escape_kms = √(2 G (M⋆ + M_o + M)/r_final)`: the escape speed of the
+  relative orbit of the body and the cluster as two point masses,
+  `G = 4.30091×10⁻³ pc km² s⁻² M☉⁻¹`. The potential of an extended spherical
+  cluster is nowhere deeper than that of the point mass, so the point mass
+  does not make a bound body unbound;
 - `unbound`: `v_final_kms > v_escape_kms`; `departed`: `beyond && unbound`.
 
 `beyond` without `unbound` is an excursion on a bound orbit, which a longer
-run could bring back. The test has no tidal term: in an external field a
-body can leave below this escape speed. Without a snapshot that holds the
-IMBH the flags are false and the numbers `NaN`. `ArgumentError` unless
-`factor` is finite and positive, and when `bound_sets` or `companions` do
-not have one entry per snapshot, respectively per snapshot that holds the
-IMBH.
+run could bring back. An IMBH that the engine removed as an escaper left the
+snapshots inside twice the tidal radius: its row has `present_at_end` false
+and its escape is in the event list ([`imbh_events`](@ref)). Without a
+snapshot that holds the IMBH the flags are false and the numbers `NaN`.
+`ArgumentError` unless `factor` is finite and positive, and when
+`bound_sets` does not have one entry per snapshot.
 
 # Example
 ```julia
-comp = imbh_companions(snaps, imbh_name; gamma_max = 0.1)
-d = imbh_departure(snaps, imbh_name; companions = comp)
+d = imbh_departure(snaps, imbh_name)
 d.departed, d.t_beyond_myr
 ```
 """
@@ -1076,7 +1150,7 @@ function imbh_departure(
     factor::Real = 10.0,
     imbh_names = (name,),
     bound_sets::Union{Nothing,AbstractVector{BoundSet}} = nothing,
-    companions::Union{Nothing,AbstractVector{IMBHCompanion}} = nothing,
+    external_field::Symbol = :none,
     centre_kwargs...,
 )
     (isfinite(factor) && factor > 0) ||
@@ -1088,17 +1162,15 @@ function imbh_departure(
         ),
     )
     held = Int[k for k in eachindex(snaps) if _imbh_index(snaps[k], name) > 0]
-    (companions === nothing || length(companions) == length(held)) || throw(
-        ArgumentError(
-            "imbh_departure: $(length(companions)) companion rows for the $(length(held)) " *
-            "snapshots that hold body $name",
-        ),
-    )
     out = (
         present_at_end = false,
         t_final_myr = NaN,
         reference = :none,
+        external_field = external_field,
         stellar_mass_msun = NaN,
+        other_imbh_mass_msun = NaN,
+        body_mass_msun = NaN,
+        n_body_members = 0,
         factor = f,
         beyond = false,
         t_beyond_myr = NaN,
@@ -1116,20 +1188,28 @@ function imbh_departure(
     state = function (q::Int)
         snap = snaps[held[q]]
         i = _imbh_index(snap, name)
-        companion = companions === nothing ? 0 : companions[q].companion_name
-        j = companion == 0 ? 0 : _imbh_index(snap, companion)
-        pool = bound_sets === nothing ? (1:nparticles(snap)) : bound_sets[held[q]].stars
-        reference = Int[s for s in pool if s != i && s != j && !(Int(snap.name[s]) in excluded)]
-        return _imbh_departure_state(snap, i, j, reference; centre_kwargs...)
+        bound = bound_sets === nothing ? nothing : bound_sets[held[q]]
+        pool =
+            bound === nothing ? collect(1:nparticles(snap)) :
+            bound.status === :dissolved ? Int[] : bound.stars
+        reference = Int[s for s in pool if s != i && !(Int(snap.name[s]) in excluded)]
+        others = Int[s for s in pool if s != i && Int(snap.name[s]) in excluded]
+        return _imbh_departure_state(
+            snap,
+            i,
+            reference,
+            others,
+            bound !== nothing;
+            centre_kwargs...,
+        )
     end
     q_end = length(held)
-    last_snap = snaps[held[q_end]]
     st = state(q_end)
     out = merge(
         out,
         (
             present_at_end = held[q_end] == lastindex(snaps),
-            t_final_myr = time_myr(last_snap.header),
+            t_final_myr = time_myr(snaps[held[q_end]].header),
         ),
     )
     st.defined || return out
@@ -1151,6 +1231,9 @@ function imbh_departure(
         (
             reference = bound_sets === nothing ? :all : :bound,
             stellar_mass_msun = st.stellar_mass_msun,
+            other_imbh_mass_msun = st.other_imbh_mass_msun,
+            body_mass_msun = st.body_mass_msun,
+            n_body_members = st.n_body_members,
             beyond = beyond,
             t_beyond_myr = t_beyond,
             r_final_pc = st.r_pc,
@@ -1929,7 +2012,7 @@ a row with other fields.
 
 # Example
 ```julia
-row = merge((imbh_name = n,), imbh_companion_summary(comp), imbh_departure(snaps, n; companions = comp))
+row = merge((imbh_name = n,), imbh_companion_summary(comp), imbh_departure(snaps, n))
 write_imbh_summary("imbh_summary.csv", [row])
 ```
 """
