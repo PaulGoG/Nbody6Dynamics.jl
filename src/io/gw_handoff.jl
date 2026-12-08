@@ -54,7 +54,7 @@ The two kinds ([`handoff_kind`](@ref)): a record of the coalescence test is
 written when a pair meets the engine's merger condition (pericentre within 25
 Schwarzschild radii, or TGR below the orbital period), before the merger is
 carried out; a ladder record is written at the first check of a bound compact
-pair at which its f₂₂ = 2 f_orb stands at or above more of the frequencies
+pair at which its `f₂₂ = 2 f_orb` stands at or above more of the frequencies
 10⁻⁴, 10⁻³, 10⁻², 10⁻¹, 1 and 10 Hz than the pair has recorded: one record, of
 the highest rung reached, also when the pair is first checked above several.
 The count of rungs is not part of the engine's dump, so the present rung of a

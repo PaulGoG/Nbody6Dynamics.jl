@@ -42,7 +42,7 @@ marks a quantity that the orbit does not define.
 | `vx_rel_kms`, `vy_rel_kms`, `vz_rel_kms` | its velocity | km s⁻¹ |
 | `q_peri_au` | pericentre h²/(M(1 + e)) with h the norm of x × v: a(1 − e) of an ellipse, −a(e − 1) of a hyperbola (a < 0), finite at e = 1 | au |
 | `q_peri_rs` | pericentre over the Schwarzschild radius 2GM/c² of the total mass | — |
-| `f22_hz` | f₂₂ = 2 f_orb = √(M/a³)/π of a bound orbit, with the engine's Myr of 3.15×10¹³ s, as its ladder uses it | Hz |
+| `f22_hz` | `f₂₂ = 2 f_orb = √(M/a³)/π` of a bound orbit, with the engine's Myr of 3.15×10¹³ s, as its ladder uses it | Hz |
 | `t_peters_myr` | [`gw_inspiral_time`](@ref) of the orbit (bound, e < 1) | Myr |
 | `l_x`, `l_y`, `l_z` | unit vector of the orbital angular momentum x × v | — |
 | `inclination_rad` | angle of the angular momentum from the z axis | rad |
