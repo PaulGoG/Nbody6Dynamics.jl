@@ -308,13 +308,17 @@ order (an earlier time, or the same time earlier in the file) is a ladder
 record of the same unordered pair of names and the same rung. Of several
 records of the coalescence test of one unordered pair of names, the last
 in the order of `records` (the order of the file) is kept and the others are
-`repeated`: a pair coalesces once, and the engine appends, so the last one
-is that of the timeline that went on. The pipeline first removes the records
-that a restart wrote again, from the sizes of the file recorded at each
-launch; the records of a file read directly from a restarted run are only
-marked, and a rung of an interval that was run twice is then marked on the
-later of two nearly equal times, which need not be the record of the last
-segment. Throws an `ArgumentError` naming the argument when a unit is not
+`repeated`: a pair coalesces once, and the engine appends, so when a restart
+has run the interval of a merger again and the merger with it, the last
+record is that of the timeline that went on. The pipeline first removes the
+records of an interval that a restart ran again, from the sizes of the file
+recorded at each launch. The records of a file read directly from a
+restarted run are only marked: a rung of an interval that was run twice is
+then marked on the later of two nearly equal times, which need not be the
+record of the last segment, and a record of the discarded pass that the
+second pass did not write again (a merger that did not recur) stays
+unmarked, since nothing in the file tells it from a record of the surviving
+timeline. Throws an `ArgumentError` naming the argument when a unit is not
 finite and positive.
 
 # Example
@@ -378,8 +382,8 @@ and when it repeats an interval ([`_rerun_start`](@ref)) the records of the segm
 before it with a time beyond its start are dropped. Two records of one time and one
 pair are both kept: a rung of the ladder and the coalescence test can be written at one
 check. Without a run record, with a segment launched without the size, or with offsets
-that do not fit the file, every record is kept; the rung a restart writes again is
-marked by [`gw_handoff_table`](@ref) (`repeated`) in every case.
+that do not fit the file, every record is kept; a rung or a coalescence test that a
+restart writes again is marked by [`gw_handoff_table`](@ref) (`repeated`) in every case.
 """
 function _handoff_restart_dedup(
     records::AbstractVector{GWHandoffRecord},

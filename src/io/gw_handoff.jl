@@ -183,9 +183,14 @@ Read `gwhand.47`, the hand-off records of compact KS pairs written by
 when it holds exactly 42 values that parse (reals with the three-digit
 exponents of the engine, `1.5986314419680074E+000`) and a KIND of 1 to 4;
 other lines are skipped and counted in one warning. A missing file raises an
-error. The restart duplicates of the appended file are not removed here; the
-`repeated` column of [`gw_handoff_table`](@ref) marks the ladder records a
-restart writes again.
+error. The engine appends to the file, and the records of an interval that a
+restart ran again are not removed here. [`gw_handoff_table`](@ref) marks
+(`repeated`) those that the second pass wrote again, a rung or the
+coalescence test of the same pair; a record of the discarded interval
+without such a counterpart (a merger that the second pass did not repeat)
+cannot be told from the file alone and stays, unmarked. The pipeline removes
+the discarded records exactly, from the size of the file that it records at
+each launch.
 
 # Example
 ```julia

@@ -275,43 +275,47 @@ end
                 dir = joinpath(work, "handoff")
                 mkpath(dir)
                 rmin = 12 * ER.PLUMMER_RH / n_stars
-                spec = Nbody6ParameterSpec(;
-                    qe = 0.02,
-                    etai = 0.01,
-                    etar = 0.02,
-                    etau = 0.1,
-                    nnbopt = 30,
-                    rs0 = 0.4,
-                    rmin = rmin,
-                    dtmin = 0.016 * sqrt(rmin^3 * length(mass)),
-                    eclose = 1.0,
-                    gmin = 1.0e-6,
-                    gmax = 0.01,
-                    preset = "baseline",
-                    escapers = "keep",
-                    checkpoint = true,
-                    binary_physics = "full",
-                    gw_recoil = "off",
-                    bh_spin = "zero",
-                    kz = Dict(40 => 1),
-                )
-                Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
-                    Nbody6Dynamics.write_dat10(joinpath(dir, "dat.10"), mass, pos, vel)
-                    Nbody6Dynamics.generate_merger_inp(
-                        joinpath(dir, "merger.inp"),
-                        length(mass),
-                        1.0,
-                        m_total / length(mass);
-                        nbody6 = spec,
-                        stellar = StellarSpec(; kz19 = 3, dtplot = 0.25),
-                        tcrit = 2.0,
-                        dtadj = 0.25,
-                        deltat = 0.25,
-                        nbin0 = 1,
-                        mass_bounds = (1.0, 30.0),
-                        imbh = (route = :flag, names = [1, 2], dtbh_nb = 0.25),
+                # input of a model with the pair of black holes as its first two bodies
+                function write_planted(dir, mass, pos, vel, m_total, tcrit)
+                    spec = Nbody6ParameterSpec(;
+                        qe = 0.02,
+                        etai = 0.01,
+                        etar = 0.02,
+                        etau = 0.1,
+                        nnbopt = 30,
+                        rs0 = 0.4,
+                        rmin = rmin,
+                        dtmin = 0.016 * sqrt(rmin^3 * length(mass)),
+                        eclose = 1.0,
+                        gmin = 1.0e-6,
+                        gmax = 0.01,
+                        preset = "baseline",
+                        escapers = "keep",
+                        checkpoint = true,
+                        binary_physics = "full",
+                        gw_recoil = "off",
+                        bh_spin = "zero",
+                        kz = Dict(40 => 1),
                     )
+                    Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+                        Nbody6Dynamics.write_dat10(joinpath(dir, "dat.10"), mass, pos, vel)
+                        Nbody6Dynamics.generate_merger_inp(
+                            joinpath(dir, "merger.inp"),
+                            length(mass),
+                            1.0,
+                            m_total / length(mass);
+                            nbody6 = spec,
+                            stellar = StellarSpec(; kz19 = 3, dtplot = 0.25),
+                            tcrit = tcrit,
+                            dtadj = 0.25,
+                            deltat = 0.25,
+                            nbin0 = 1,
+                            mass_bounds = (1.0, 30.0),
+                            imbh = (route = :flag, names = [1, 2], dtbh_nb = 0.25),
+                        )
+                    end
                 end
+                write_planted(dir, mass, pos, vel, m_total, 2.0)
                 r = ER.run_engine(engine, dir; wall = 600)
                 @test !r.timed_out && r.ended && !r.halted
                 recs = read_gw_handoff(joinpath(dir, "gwhand.47"))
@@ -344,6 +348,55 @@ end
                     (c.name1, c.name2) == (1, 2) || (c.name1, c.name2) == (2, 1)
                 )
                 @test 0 ≤ merger.time_nb - recs[end].time_nb < 1.0e-4
+
+                # One merger, one record of the coalescence test. The same pair with e = 0.9 at its
+                # apocentre and a pericentre of 10 Schwarzschild radii, with a star on a circle of
+                # 20 apocentre distances about it, inside its perturber sphere: the test is met at
+                # the first step, and the merger routine then takes the pair to its pericentre by KS
+                # steps backwards in time, at each of which the test is met again (the engine prints
+                # its line there each time). None of those steps may write a record
+                m_total_p = n_stars + 50.0 + 1.0
+                f_p = n_stars / m_total_p
+                p1, p2 = 30.0 / m_total_p, 20.0 / m_total_p
+                rs = 2 * (p1 + p2) / (2.99792458e5 / (6.557e-2 * sqrt(m_total_p)))^2
+                a_p = 10 * rs / (1 - 0.9)
+                apo = a_p * (1 + 0.9)
+                dx_p = [apo, 0.0, 0.0]
+                dv_p = [0.0, sqrt((p1 + p2) * (1 - 0.9) / apo), 0.0]
+                d_star = 20 * apo
+                mass_p = vcat([p1, p2, 1.0 / m_total_p], f_p .* mb)
+                pos_p = hcat(
+                    -(p2 / (p1 + p2)) .* dx_p,
+                    (p1 / (p1 + p2)) .* dx_p,
+                    [0.0, d_star, 0.0],
+                    xb,
+                )
+                vel_p = hcat(
+                    -(p2 / (p1 + p2)) .* dv_p,
+                    (p1 / (p1 + p2)) .* dv_p,
+                    [-sqrt((p1 + p2 + 1.0 / m_total_p) / d_star), 0.0, 0.0],
+                    sqrt(f_p) .* vb,
+                )
+                dir_p = joinpath(work, "handoff_perturbed")
+                mkpath(dir_p)
+                write_planted(dir_p, mass_p, pos_p, vel_p, m_total_p, 0.5)
+                r_p = ER.run_engine(engine, dir_p; wall = 600)
+                @test !r_p.timed_out && r_p.ended && !r_p.halted
+                recs_p = read_gw_handoff(joinpath(dir_p, "gwhand.47"))
+                tests_p = [rec for rec in recs_p if handoff_kind(rec) === :coalescence]
+                @test length(tests_p) == 1
+                @test handoff_route(only(tests_p)) === :perturbed && only(tests_p).n_perturbers ≥ 1
+                @test (only(tests_p).name1, only(tests_p).name2) == (1, 2)
+                @test count(rec -> handoff_kind(rec) === :ladder, recs_p) ≤ 1
+                # the backward steps were taken: the engine's line of the test, more than once
+                @test count(
+                    l -> occursin("GR KSINT COLL", l),
+                    eachline(joinpath(dir_p, "out.log")),
+                ) > 1
+                @test count(
+                    c -> Set((c.name1, c.name2)) == Set((1, 2)),
+                    read_collision_log(joinpath(dir_p, "coll.13")),
+                ) == 1
             end
         end
         @info "B6 engine regression suite: $(round(time() - t_suite; digits = 1)) s"
