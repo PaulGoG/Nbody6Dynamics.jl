@@ -145,9 +145,10 @@ end
     plot_escape_anisotropy(escapers::Vector{EscaperRecord}, cfg::VisualizationConfig;
                            filename = "escape_anisotropy")
 
-Sky projection of the escape directions from esc.11: azimuth φ [deg]
-(from the x-axis, native range [0°, 360°]) against elevation θ [deg]
-(from the xy-plane, [-90°, 90°]), on plain Cartesian axes with equal
+Sky projection of the escapers of esc.11 at their removal: azimuth φ [deg]
+of the position from the density centre (from the x-axis, [0°, 360°))
+against its elevation θ [deg] (from the xy-plane, [-90°, 90°]), in the
+frame of the run, on plain Cartesian axes with equal
 data margins.  Luminous stars (K* < 10) and compact remnants (K* ≥ 10)
 are distinguished by colour and marker; the escaper count is annotated.
 
@@ -164,8 +165,8 @@ angles; otherwise saves the figure and returns `nothing`.
     valid = [r for r in escapers if isfinite(r.phi_deg) && isfinite(r.theta_deg)]
     isempty(valid) && (@warn "No escaper records with finite direction angles"; return nothing)
 
-    # escape.F writes φ ∈ [0°, 360°] and θ ∈ [-90°, 90°]; keep the native
-    # ranges and frame the data with equal fractional margins on both axes.
+    # φ ∈ [0°, 360°) and θ ∈ [-90°, 90°] of the records; frame the data with
+    # equal fractional margins on both axes.
     phi = [r.phi_deg for r in valid]
     theta = [r.theta_deg for r in valid]
     phi_lo, phi_hi = extrema(phi)

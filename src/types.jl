@@ -1108,10 +1108,11 @@ end
 """
     EscaperRecord
 
-A single escaper event from esc.11.  The direction angles follow the
-`escape.F` convention: `phi_deg` is the azimuth of the escape direction
-measured from the x-axis in [0°, 360°]; `theta_deg` is the elevation
-from the xy-plane in [-90°, 90°].
+A single escaper event from esc.11. The direction angles are those of the
+position of the escaper from the density centre at its removal, in the frame
+of the run: `phi_deg` is its azimuth from the x-axis in [0°, 360°) and
+`theta_deg` its elevation from the xy-plane in [-90°, 90°]. The engine does
+not write the azimuth itself; [`read_escapers`](@ref) forms it.
 """
 struct EscaperRecord
     time_myr::Float64         # escape time [Myr]
@@ -1120,8 +1121,8 @@ struct EscaperRecord
     velocity_kms::Float64     # escape velocity [km/s]
     stellar_type::Int         # K* stellar type
     name::Int                 # particle identifier
-    phi_deg::Float64          # escape azimuth from x-axis [deg], [0, 360]
-    theta_deg::Float64        # escape elevation from xy-plane [deg], [-90, 90]
+    phi_deg::Float64          # azimuth of the position at removal, from the x-axis [deg], [0, 360)
+    theta_deg::Float64        # elevation of that position from the xy-plane [deg], [-90, 90]
 end
 
 # ---------------------------------------------------------------------------

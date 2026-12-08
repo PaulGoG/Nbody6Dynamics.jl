@@ -37,6 +37,16 @@ entries say so.
   of `imbh_companion_summary` has four more fields. The constructor with the ten former positional arguments
   stays.
 
+### Fixed
+
+- Azimuth of an escaper. The `ANGLE PHI` of `esc.11` is not the azimuth of the escaper's position: the engine
+  writes `90° + atan(Y/X)` for `Y > 0` and `270° + atan(Y/X)` otherwise, which is the azimuth moved a quarter
+  turn forwards in the first and third quadrants and backwards in the other two. `read_escapers` now forms the
+  azimuth from it, so `phi_deg` of an `EscaperRecord` is what its documentation says, and
+  `plot_escape_anisotropy` places every escaper a quarter turn from where it stood. Checked on a run of 10⁴
+  bodies against the positions of the snapshots: the angle as written lies 90° from the azimuth, the azimuth
+  now formed within 0.02° (median). The elevation was right.
+
 ## [0.13.0] — 2026-12-07
 
 ### Added

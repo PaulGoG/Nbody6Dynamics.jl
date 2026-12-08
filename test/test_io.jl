@@ -326,22 +326,35 @@ end
     @test escs[1].velocity_kms ≈ 15.6
     @test escs[1].stellar_type == 0
     @test escs[1].name == 101
-    @test escs[1].phi_deg ≈ 12.0
+    @test escs[1].phi_deg ≈ 102.0      # written 12°: second quadrant
     @test escs[1].theta_deg ≈ 25.0
 
-    @test escs[2].phi_deg ≈ 185.0
+    @test escs[2].phi_deg ≈ 275.0      # written 185°: fourth quadrant
     @test escs[2].escape_energy ≈ 4.56e-157   # glued exponent of an E13.5 field
     @test escs[2].theta_deg ≈ -30.0
 
     @test escs[3].stellar_type == 14   # BH (Hurley convention)
     @test escs[3].name == 303
-    @test escs[3].phi_deg ≈ 340.0
+    @test escs[3].phi_deg ≈ 250.0      # written 340°: third quadrant
     @test escs[3].theta_deg ≈ 60.0
 
     # Empty file
     empty_path = joinpath(TESTDIR, "esc_empty.11")
     write(empty_path, "")
     @test isempty(read_escapers(empty_path))
+
+    # The azimuth of a position from the engine's angle. escape.F: A3 = Y1/X1, then
+    # 90 + DATAN(A3) for Y1 > 0 and 270 + DATAN(A3) otherwise, in degrees
+    engine_phi(x, y) = (y > 0 ? 90.0 : 270.0) + atand(y / x)
+    for az in 0.5:1.0:359.5
+        x, y = cosd(az), sind(az)
+        @test Nbody6Dynamics._escape_azimuth(engine_phi(x, y)) ≈ az atol = 1e-9
+    end
+    # as written the angle is a quarter turn from the azimuth in every quadrant
+    @test engine_phi(cosd(30.0), sind(30.0)) ≈ 120.0
+    @test engine_phi(cosd(120.0), sind(120.0)) ≈ 30.0
+    @test engine_phi(cosd(210.0), sind(210.0)) ≈ 300.0
+    @test engine_phi(cosd(300.0), sind(300.0)) ≈ 210.0
 end
 
 # =====================================================================
@@ -556,10 +569,10 @@ end
         @test e1.velocity_kms ≈ 209.841 rtol = 1e-5
         @test e1.stellar_type == 14                 # BH escaper
         @test e1.name == 2248
-        @test e1.phi_deg ≈ 22.2302 rtol = 1e-5      # ANGLE PHI [deg]
+        @test e1.phi_deg ≈ 112.2302 rtol = 1e-5     # azimuth; ANGLE PHI of the line is 22.2302
         @test e1.theta_deg ≈ 28.7010 rtol = 1e-5    # ANGLE THETA [deg]
-        # escape.F angle conventions: φ ∈ [0, 360], θ ∈ [-90, 90]
-        @test all(0.0 ≤ e.phi_deg ≤ 360.0 for e in escs)
+        # φ ∈ [0, 360), θ ∈ [-90, 90]
+        @test all(0.0 ≤ e.phi_deg < 360.0 for e in escs)
         @test all(-90.0 ≤ e.theta_deg ≤ 90.0 for e in escs)
     end
 

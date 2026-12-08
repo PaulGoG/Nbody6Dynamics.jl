@@ -1035,7 +1035,7 @@ Static plots take the extension from `visualization.format`; animations are alwa
 | `plot_hr(sevs, vis; epoch, bevs)` | HR diagram of one epoch coloured by stellar class, single stars and members of KS pairs (open markers) together, above a census strip of the stars per class against time with the epoch marked. Legend and axes are those of the whole run, so the figures of different epochs match; neutron stars and black holes are counted in the strip and never drawn on the plane | `hr_diagram_{early,mid,final}` |
 | `plot_hr_evolution(sevs, vis; bevs)` | The same layout with up to 6 evenly spaced epochs on shared axes under one legend; the strip marks the panel epochs and shows the classes that fall between them | `hr_evolution` |
 | `plot_escapers(escs, vis)` | Two panels: cumulative escaped mass step curve with totals annotation, and escape velocity vs time (log y) split into luminous / compact-remnant classes | `escapers` |
-| `plot_escape_anisotropy(escs, vis)` | Sky projection of escape directions φ ∈ [0°, 360°], θ ∈ [-90°, 90°] by stellar class | `escape_anisotropy` |
+| `plot_escape_anisotropy(escs, vis)` | Sky projection of the escapers' positions at removal, azimuth φ ∈ [0°, 360°) and elevation θ ∈ [-90°, 90°], by stellar class | `escape_anisotropy` |
 | `plot_mass_segregation(sev, vis)` | Distance from density centre RI vs stellar mass, log–log, epoch annotated | `mass_segregation` |
 | `plot_evolutionary_clock(sev, vis)` | Histogram of the MS age fraction t/T_MS (K* ≤ 1), turnoff boundary and past-turnoff fraction annotated | `evolutionary_clock` |
 | `plot_core_mass(sevs, vis)` | Core mass MC vs total mass for evolved stars (K* ≥ 2) at the last epoch, MC = M identity guide | `core_mass_growth` |

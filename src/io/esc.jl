@@ -17,13 +17,30 @@
 #   9      VKM  = VI[km/s] escape velocity [km/s]
 #   10     KSTARI = K*   stellar type
 #   11     NAMEI         particle identifier (NAME)
-#   12     ANGLE PHI     escape azimuth from the x-axis [deg], [0, 360]
-#   13     ANGLE THETA   escape elevation from the xy-plane [deg], [-90, 90]
+#   12     ANGLE PHI     azimuth of the escaper's position, shifted by a quarter turn (below) [deg]
+#   13     ANGLE THETA   elevation of that position from the xy-plane [deg], [-90, 90]
 #   14+    SSE quantities, energy budget, tidal terms
 #
 # The physical-unit quantities live in tokens 6–13, NOT 1–6 (the first five
 # columns are NB-unit diagnostics). Binary escapers go to unit 31 (escbin.31),
 # so every esc.11 data line has this single shape (27 tokens in full).
+
+"""
+    _escape_azimuth(phi_deg) -> Float64
+
+Azimuth [deg] in `[0, 360)` of an escaper's position from the engine's `ANGLE PHI`. With the
+position `(X, Y, Z)` of the escaper from the density centre, `escape.F` writes
+`90° + atan(Y/X)` for `Y > 0` and `270° + atan(Y/X)` otherwise: the azimuth `atan(Y, X)` moved
+a quarter turn forwards in the first and third quadrants and backwards in the second and
+fourth. The map is one to one away from the coordinate axes, so the azimuth is recovered by
+quadrant of the written angle; a position within the print precision of an axis keeps an
+ambiguity of half a turn.
+"""
+function _escape_azimuth(phi_deg::Real)::Float64
+    φ = Float64(phi_deg)
+    back = (90.0 < φ ≤ 180.0) || (270.0 < φ ≤ 360.0)
+    return mod(φ + (back ? -90.0 : 90.0), 360.0)
+end
 
 """
     read_escapers(path::AbstractString) -> Vector{EscaperRecord}
@@ -33,7 +50,9 @@ units: Myr, M☉, km/s, degrees). Skips blank lines and the header (the line
 starting with `TTOT`); a data line with fewer than 13 tokens (the direction
 angles in tokens 12–13 are part of the record; real files carry 27 tokens per
 line) or a field that does not parse is skipped and counted in one warning.
-Real fields with a glued exponent (`1.08726-157`) are read.
+Real fields with a glued exponent (`1.08726-157`) are read. `phi_deg` of a record is the
+azimuth of the escaper's position, formed from the engine's `ANGLE PHI`, which is not that
+azimuth but a quadrant-wise shift of it.
 """
 function read_escapers(path::AbstractString)::Vector{EscaperRecord}
     isfile(path) || error("Escaper file not found: $path")
@@ -61,7 +80,7 @@ function read_escapers(path::AbstractString)::Vector{EscaperRecord}
             vkm = _parse_fortran_real(tokens[9])
             kstar = parse(Int, tokens[10])
             namei = parse(Int, tokens[11])
-            phi = _parse_fortran_real(tokens[12])
+            phi = _escape_azimuth(_parse_fortran_real(tokens[12]))
             theta = _parse_fortran_real(tokens[13])
             push!(records, EscaperRecord(tesc, besc, eesc, vkm, kstar, namei, phi, theta))
         catch e
