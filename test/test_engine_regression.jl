@@ -248,7 +248,7 @@ end
                              abs(o.e - B6_PYTHAGOREAN.e) < 0.005
             end
         end
-        # Hand-off record of a compact pair (gwhand.47, engine tags after v2026.07.28): a pair of
+        # Hand-off record of a compact pair (gwhand.47, engine tags from v2026.07.29): a pair of
         # black holes of 30 + 20 M☉ on a circular orbit with a Peters time of 1.6 time units, at
         # the centre of 256 stars of 1 M☉, flagged as black holes at the start. The engine writes
         # the rungs of its frequency ladder as the pair decays and one record at its coalescence

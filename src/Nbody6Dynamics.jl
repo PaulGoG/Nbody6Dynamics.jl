@@ -798,7 +798,7 @@ function postprocess(
                     ),
                 ),
             )
-            # Hand-off records of compact pairs (engine fork tags after v2026.07.28)
+            # Hand-off records of compact pairs (engine fork tags from v2026.07.29)
             handoff_path = joinpath(sim_dir, "gwhand.47")
             if isfile(handoff_path)
                 if isfinite(scaling.zmbar) && scaling.zmbar > 0

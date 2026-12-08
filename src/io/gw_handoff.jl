@@ -9,7 +9,7 @@
 # GWHAND writes the state of a KS pair of two compact bodies at the engine's
 # coalescence test and on a fixed ladder of GW frequencies, for a waveform model
 # that continues from the N-body integration. The file exists on the engine
-# fork tags after v2026.07.28.
+# fork tags from v2026.07.29.
 
 """Values per record of `gwhand.47` (FORMAT 10 of `gwhand.f`)."""
 const _GWHAND_RECORD_VALUES = 42
@@ -178,7 +178,7 @@ _gw_handoff_header_line(::AbstractString)::Bool = false
     read_gw_handoff(path::AbstractString) -> Vector{GWHandoffRecord}
 
 Read `gwhand.47`, the hand-off records of compact KS pairs written by
-`gwhand.f` (engine fork tags after `v2026.07.28`), one
+`gwhand.f` (engine fork tags from `v2026.07.29`), one
 [`GWHandoffRecord`](@ref) per line, in file order. A line counts as a record
 when it holds exactly 42 values that parse (reals with the three-digit
 exponents of the engine, `1.5986314419680074E+000`) and a KIND of 1 to 4;

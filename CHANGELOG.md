@@ -8,7 +8,7 @@ entries say so.
 
 ### Added
 
-- Hand-off records of compact pairs. An engine tag after `v2026.07.28` writes `gwhand.47`: one line with the
+- Hand-off records of compact pairs. The engine from `v2026.07.29` writes `gwhand.47`: one line with the
   state of a pair of compact bodies at the engine's coalescence test, and at the first check of a bound pair at
   or above each of f₂₂ = 2 f_orb = 10⁻⁴, 10⁻³, 10⁻², 0.1, 1 and 10 Hz. `read_gw_handoff` reads the file into
   `GWHandoffRecord`s (relative position and velocity, the engine's a and e, the Taylor data of the centre of
@@ -33,21 +33,26 @@ entries say so.
 
 ### Changed
 
+- Engine pin `v2026.07.29` (fork). The engine writes the hand-off records `gwhand.47` (above), stops at
+  start-up when `Level = '0'` is combined with stellar evolution (`KZ(19) ≥ 3`: the stellar options are unset
+  then, and the package refuses the combination since 0.13.0), and ends a run with an invalid kick option on
+  every MPI rank. Nothing else of a run changes against `v2026.07.28`: the outputs of the planted test runs are
+  identical file by file, and so are those of a cluster of 10⁴ bodies with stellar evolution on one thread.
 - `IMBHCompanion` has two more fields, `companion_kstar` and `companion_kstar_lag_myr`, and
   `imbh_companions.csv` two more columns; the summary of `imbh_companion_summary` has seven more fields. The
   constructor with the ten former positional arguments stays.
 
 ### Fixed
 
+- `install.clean_build = true` cleans an engine tree that holds objects. The installer called `make clean` in
+  `build/`, whose Makefile has no such target, warned, and built on top of the objects; it now calls the clean
+  target of the engine's top-level Makefile. The Fortran objects were rebuilt all the same, since `configure`
+  rewrites a header they depend on; three C++ objects were not.
 - Azimuth of an escaper. The `ANGLE PHI` of `esc.11` is not the azimuth of the escaper's position: the engine
   writes `90° + atan(Y/X)` for `Y > 0` and `270° + atan(Y/X)` otherwise, which is the azimuth moved a quarter
   turn forwards in the first and third quadrants and backwards in the other two. `read_escapers` now forms the
   azimuth from it, so `phi_deg` of an `EscaperRecord` is what its documentation says, and
   `plot_escape_anisotropy` places every escaper a quarter turn from where it stood. Checked on a run of 10⁴
-- `install.clean_build = true` cleans an engine tree that holds objects. The installer called `make clean` in
-  `build/`, whose Makefile has no such target, warned, and built on top of the objects; it now calls the clean
-  target of the engine's top-level Makefile. The Fortran objects were rebuilt all the same, since `configure`
-  rewrites a header they depend on; three C++ objects were not.
   bodies against the positions of the snapshots: the angle as written lies 90° from the azimuth, the azimuth
   now formed within 0.02° (median). The elevation was right.
 
