@@ -105,8 +105,9 @@ Direction of one escaper against the spin axis of the bound set, from
 | `speed_kms` | escape velocity | km/s |
 | `nx`, `ny`, `nz` | unit vector of the position at removal ([`escape_direction`](@ref)) | — |
 | `k_axis` | snapshot whose spin axis is used, the last at or before the escape; 0 when none | — |
+| `k_body` | last snapshot at or before the escape that still holds the body; 0 when none | — |
 | `cos_spin` | cosine between the direction and the spin axis; `NaN` without an axis | — |
-| `prograde` | +1 or −1, the sign of the body's angular momentum about the bound set along the axis in snapshot `k_axis`; 0 when not available | — |
+| `prograde` | +1 or −1, the sign of the body's angular momentum about the bound set along the spin axis in snapshot `k_body`; 0 when not available | — |
 """
 Base.@kwdef struct EscapeDirectionRow
     time_myr::Float64
@@ -118,6 +119,7 @@ Base.@kwdef struct EscapeDirectionRow
     ny::Float64
     nz::Float64
     k_axis::Int
+    k_body::Int
     cos_spin::Float64
     prograde::Int
 end
@@ -172,13 +174,16 @@ Direction of every escaper against the spin axis of the bound set, one
 The direction is the unit vector of the position at removal ([`escape_direction`](@ref)).
 The axis is `budget.axis[:, k]` of the last snapshot `k` at or before the escape time `t`
 (`budget.time_myr[k] ≤ t + 10⁻⁵ max(1, |t|)`), `k_axis = 0` when there is none; `cos_spin`
-is the projection of the direction on it. `prograde` is the sign of `l · axis`, with `l`
-the angular momentum per unit mass of the escaper in snapshot `k_axis` about the centre
-of mass and the mass-weighted mean velocity of the bound set `bound_sets[k_axis].stars`:
-+1 for a body that moved in the sense of the rotation of the bound set before it left,
-−1 against it, 0 when the body is not in that snapshot, the bound set is empty, the axis
-is not finite, or `k_axis = 0`. `snaps`, `bound_sets` and `budget` are those of
-[`angular_momentum_budget`](@ref).
+is the projection of the direction on it. The sense of the escaper's motion is taken
+from the last snapshot at or before its removal that still holds it, `k_body`: the engine
+removes an escaper before it writes the snapshot of the same time, so `k_body` is usually
+`k_axis − 1`. `prograde` is the sign of `l · axis` there, with `l` the angular momentum
+per unit mass of the body about the centre of mass and the mass-weighted mean velocity of
+the bound set `bound_sets[k_body].stars` and the axis of that snapshot: +1 for a body that
+moved in the sense of the rotation of the bound set before it left, −1 against it, 0 when
+no snapshot holds the body (`k_body = 0`: the centre of mass of an escaping pair has a
+name of its own), or the bound set of that snapshot is empty or its axis not finite.
+`snaps`, `bound_sets` and `budget` are those of [`angular_momentum_budget`](@ref).
 
 Throws `ArgumentError` unless the snapshots, the bound sets and the budget have one
 length.
@@ -224,22 +229,32 @@ function escape_directions(
         end
         cos_spin = NaN
         prograde = 0
+        k_body = 0
         if k_axis > 0
             ax = (budget.axis[1, k_axis], budget.axis[2, k_axis], budget.axis[3, k_axis])
-            axis_ok = all(isfinite, ax)
-            if axis_ok && isfinite(nx) && isfinite(ny) && isfinite(nz)
+            if all(isfinite, ax) && isfinite(nx) && isfinite(ny) && isfinite(nz)
                 cos_spin = nx * ax[1] + ny * ax[2] + nz * ax[3]
             end
-            stars = bound_sets[k_axis].stars
-            if axis_ok && !isempty(stars)
-                snap = snaps[k_axis]
-                i = get(_orientation_slots!(slot_cache, snaps, k_axis), rec.name, 0)
+            # The last snapshot at or before the removal that still holds the body: the engine
+            # removes escapers before it writes the snapshot of the same time
+            i = 0
+            for k in k_axis:-1:1
+                i = get(_orientation_slots!(slot_cache, snaps, k), rec.name, 0)
                 if i > 0
-                    if !framed[k_axis]
-                        frames[k_axis] = _orientation_frame(snap, stars)
-                        framed[k_axis] = true
+                    k_body = k
+                    break
+                end
+            end
+            if k_body > 0
+                bx = (budget.axis[1, k_body], budget.axis[2, k_body], budget.axis[3, k_body])
+                stars = bound_sets[k_body].stars
+                if all(isfinite, bx) && !isempty(stars)
+                    snap = snaps[k_body]
+                    if !framed[k_body]
+                        frames[k_body] = _orientation_frame(snap, stars)
+                        framed[k_body] = true
                     end
-                    cx, cy, cz, vx, vy, vz = frames[k_axis]
+                    cx, cy, cz, vx, vy, vz = frames[k_body]
                     px = Float64(snap.pos[1, i]) - cx
                     py = Float64(snap.pos[2, i]) - cy
                     pz = Float64(snap.pos[3, i]) - cz
@@ -247,9 +262,9 @@ function escape_directions(
                     uy = Float64(snap.vel[2, i]) - vy
                     uz = Float64(snap.vel[3, i]) - vz
                     lz_axis =
-                        (py * uz - pz * uy) * ax[1] +
-                        (pz * ux - px * uz) * ax[2] +
-                        (px * uy - py * ux) * ax[3]
+                        (py * uz - pz * uy) * bx[1] +
+                        (pz * ux - px * uz) * bx[2] +
+                        (px * uy - py * ux) * bx[3]
                     prograde = isfinite(lz_axis) ? Int(sign(lz_axis)) : 0
                 end
             end
@@ -264,6 +279,7 @@ function escape_directions(
             ny = ny,
             nz = nz,
             k_axis = k_axis,
+            k_body = k_body,
             cos_spin = cos_spin,
             prograde = prograde,
         )

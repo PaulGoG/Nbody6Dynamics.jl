@@ -128,13 +128,19 @@ using Statistics: mean, std
             EscaperRecord(0.5, 0.5, 0.1, 5.0, 1, 101, 90.0, 0.0),     # before the first snapshot
             EscaperRecord(3.5, 0.6, 0.1, 5.0, 11, 999, 0.0, 90.0),    # along +z, a name no snapshot holds
             EscaperRecord(3.5, 0.5, 0.1, 5.0, 1, 101, NaN, NaN),      # no direction
+            # removed at the time of the third snapshot, which no longer holds it (the engine removes
+            # before it writes): the sense comes from the second. Body 206 at (−s/2, −5, 0) with
+            # velocity (0, 0, −u/2): r × v = (5u/2, −s u/4, 0), against the axis +y
+            EscaperRecord(3.0, 0.5, 0.1, 5.0, 1, 206, 0.0, 0.0),
         ]
         rows = escape_directions(escapers, snaps, bsets, budget)
-        @test length(rows) == 6 && [r.name for r in rows] == [101, 102, 5, 101, 999, 101]
-        @test [r.k_axis for r in rows] == [1, 2, 2, 0, 3, 3]
+        @test length(rows) == 7 && [r.name for r in rows] == [101, 102, 5, 101, 999, 101, 206]
+        @test [r.k_axis for r in rows] == [1, 2, 2, 0, 3, 3, 3]
+        @test [r.k_body for r in rows] == [1, 2, 2, 0, 0, 3, 2]
         @test rows[1].cos_spin ≈ 1 && rows[2].cos_spin ≈ -1 && abs(rows[3].cos_spin) < 1e-6
         @test isnan(rows[4].cos_spin) && abs(rows[5].cos_spin) < 1e-6 && isnan(rows[6].cos_spin)
-        @test [r.prograde for r in rows] == [1, -1, 1, 0, 0, 1]
+        @test abs(rows[7].cos_spin) < 1e-6
+        @test [r.prograde for r in rows] == [1, -1, 1, 0, 0, 1, -1]
         @test rows[2].mass_msun == 9.0 && rows[2].speed_kms == 50.0 && rows[2].stellar_type == 14
         @test isapprox([rows[1].nx, rows[1].ny, rows[1].nz], [0.0, 1.0, 0.0]; atol = 1e-12)
         @test isempty(escape_directions(EscaperRecord[], snaps, bsets, budget))
@@ -148,14 +154,15 @@ using Statistics: mean, std
         summary = escape_direction_summary(rows)
         @test [s.class for s in summary] == [:all, :luminous, :white_dwarf, :neutron_star, :black_hole]
         all_rows = summary[1]
-        @test all_rows.n == 4 &&
+        # cosines 1, −1, 0, 0, 0 (two rows have none); senses +, −, +, +, − (two rows have none)
+        @test all_rows.n == 5 &&
               abs(all_rows.mean_cos) < 1e-6 &&
-              isapprox(all_rows.mean_p2, 0.25; atol = 1e-6)
-        @test all_rows.n_prograde == 3 && all_rows.n_retrograde == 1
-        @test all_rows.prograde_fraction == 0.75 &&
-              all_rows.se_prograde == 0.25 &&
-              all_rows.z_prograde == 1.0
-        @test summary[2].n == 1 && summary[2].n_prograde == 2 && summary[2].prograde_fraction == 1.0
+              isapprox(all_rows.mean_p2, 0.1; atol = 1e-6)
+        @test all_rows.n_prograde == 3 && all_rows.n_retrograde == 2
+        @test all_rows.prograde_fraction == 0.6 &&
+              all_rows.se_prograde ≈ 0.5 / sqrt(5) &&
+              all_rows.z_prograde ≈ 0.2 * sqrt(5)
+        @test summary[2].n == 2 && summary[2].n_prograde == 2 && summary[2].n_retrograde == 1
         @test summary[3].n == 1 && summary[3].n_prograde + summary[3].n_retrograde == 0
         @test isnan(summary[3].prograde_fraction) && isnan(summary[3].z_prograde)
         @test summary[4].n == 1 && summary[4].n_prograde == 1
@@ -166,7 +173,7 @@ using Statistics: mean, std
         @test write_escape_directions(file, rows) == file
         lines = readlines(file)
         @test split(lines[1], ',') == String.(collect(fieldnames(EscapeDirectionRow)))
-        @test length(lines) == 7 && split(lines[2], ',')[2] == "101"
+        @test length(lines) == 8 && split(lines[2], ',')[2] == "101"
         sfile = joinpath(dir, "escape_direction_summary.csv")
         @test write_escape_direction_summary(sfile, summary) == sfile
         slines = readlines(sfile)
