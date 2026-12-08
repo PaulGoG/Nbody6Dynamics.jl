@@ -184,6 +184,12 @@ bound set.
 # Fields
 - `angular_momentum`: write `angular_momentum.csv` (angular-momentum budget,
   rotation of the bound set and per initial-mass class, elapsed relaxation times)
+- `orientations`: write `escape_directions.csv`, `escape_direction_summary.csv`,
+  `binary_orientations.csv` and `binary_orientation_summary.csv` (directions of
+  escapers and orbit normals of black-hole pairs against the spin axis of the bound
+  set; needs `angular_momentum`, and `bound_spans` for the pairs)
+- `orientation_max_angle_error`: largest single-precision uncertainty of an orbit
+  normal [rad] that enters the pair summary; > 0
 - `mass_class_edges`: edges of the initial-mass classes [M☉]; > 0, strictly increasing
 - `mass_class_n_min`: bound members a mass class or radial subset needs for its
   rotation measure, and the shell membership of the class profiles; ≥ 2
@@ -326,6 +332,8 @@ Base.@kwdef struct PostprocessConfig
     pair_tidal_factor::Float64 = 1 / 3
     relaxation_gamma::Vector{Float64} = [0.02, 0.11]
     angular_momentum::Bool = true
+    orientations::Bool = false
+    orientation_max_angle_error::Float64 = 0.1
     mass_class_edges::Vector{Float64} = [0.5, 5.0]
     mass_class_n_min::Int = 100
     equipartition::Bool = true

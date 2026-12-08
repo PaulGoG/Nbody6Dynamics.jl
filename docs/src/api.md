@@ -323,6 +323,23 @@ angular_momentum_budget
 write_angular_momentum
 ```
 
+## Orientation Statistics
+
+```@docs
+orientation_statistics
+escape_direction
+EscapeDirectionRow
+escape_directions
+escape_direction_summary
+BinaryOrientationRow
+binary_orientations
+binary_orientation_summary
+write_escape_directions
+write_escape_direction_summary
+write_binary_orientations
+write_binary_orientation_summary
+```
+
 ## Equipartition
 
 ```@docs

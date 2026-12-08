@@ -4,6 +4,21 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Added
+
+- Orientations against the spin of the cluster (`postprocess.orientations`, off by default). For every
+  escaper of `esc.11`: the direction of its position at removal, its cosine against the spin axis of the bound
+  set at the last snapshot before, and whether the body moved in the sense of the cluster's rotation in that
+  snapshot (`escape_directions`, `escape_directions.csv`), with a summary by stellar class
+  (`escape_direction_summary`). For every bound pair of black holes of `bound_spans`, at the first and at the
+  last snapshot of its span: the orbit normal from the snapshot, its cosine against the spin axis, and the
+  uncertainty of the normal that the single-precision positions of a snapshot leave (`binary_orientations`,
+  `binary_orientations.csv`), with a summary over the pairs below `postprocess.orientation_max_angle_error`
+  (`binary_orientation_summary`). `orientation_statistics` gives the mean cosine and the mean second Legendre
+  polynomial of a set of cosines with the standard errors of an isotropic sample.
+
 ## [0.14.0] — 2026-12-08
 
 ### Added

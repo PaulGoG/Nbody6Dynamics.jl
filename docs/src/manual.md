@@ -142,6 +142,8 @@ Every key below is parsed by `load_config` (`src/config.jl`). Missing keys fall 
 | `pair_tidal_factor`   | Float  | `1/3`    | Tidal filter of `snapshot_pairs`, `a(1 + e) < pair_tidal_factor × r_third` (`tidal_factor`); must be > 0 |
 | `relaxation_gamma`    | [Float] | `[0.02, 0.11]` | The two Coulomb-logarithm factors γ of `relaxation_times`; each > 0; γN > 1 is checked when the relaxation time is evaluated |
 | `angular_momentum`    | Bool   | `true`   | Write `angular_momentum.csv`: the angular-momentum budget of the stars, the rotation of the bound set inside its Lagrangian radii and per initial-mass class, and the elapsed relaxation times |
+| `orientations`        | Bool   | `false`  | Write `escape_directions.csv`, `escape_direction_summary.csv`, `binary_orientations.csv` and `binary_orientation_summary.csv`: the directions of the escapers and the orbit normals of black-hole pairs against the spin axis of the bound set, with isotropy statistics; needs `angular_momentum`, and `bound_spans` for the pairs |
+| `orientation_max_angle_error` | Float | `0.1` | Largest single-precision uncertainty of an orbit normal [rad] that enters `binary_orientation_summary.csv`; > 0 |
 | `mass_class_edges`    | [Float] | `[0.5, 5.0]` | Edges of the initial-mass classes [M☉]; > 0, strictly increasing |
 | `mass_class_n_min`    | Int    | `100`    | Bound members a mass class or a radial subset needs for its rotation measure, and the shell membership of the class profiles; ≥ 2 |
 | `equipartition`       | Bool   | `true`   | Write `equipartition.csv`: the Bianchini equipartition mass of the luminous bound stars within the half-mass radius |

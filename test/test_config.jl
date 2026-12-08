@@ -206,6 +206,11 @@ format = "pdf"
         ),
         ("bound_n_miss", "[postprocess]\nbound_n_miss = -1\n", "postprocess.bound_n_miss"),
         (
+            "orientation_max_angle_error",
+            "[postprocess]\norientation_max_angle_error = 0.0\n",
+            "postprocess.orientation_max_angle_error",
+        ),
+        (
             "population_frame",
             "[postprocess]\npopulation_frame = \"shells\"\n",
             "postprocess.population_frame",

@@ -145,6 +145,7 @@ include("analysis/bh_merger_remnants.jl")
 include("analysis/collision_catalogue.jl")
 include("analysis/survival.jl")
 include("analysis/imbh.jl")
+include("analysis/orientation.jl")
 
 # ---------------------------------------------------------------------------
 # Parameter sweeps
@@ -608,6 +609,21 @@ function postprocess(
                 n_min_class = pp.mass_class_n_min,
             )
         end
+        # Escape directions against the spin axis of the bound set
+        if pp.orientations && haskey(results, :angular_momentum)
+            escapers = get(results, :escapers, EscaperRecord[])::AbstractVector{EscaperRecord}
+            if !isempty(escapers)
+                esc_rows = escape_directions(
+                    escapers,
+                    results[:snapshots],
+                    bsets,
+                    results[:angular_momentum],
+                )
+                @info "Escape directions against the spin axis: $(length(esc_rows)) escapers"
+                results[:escape_directions] = esc_rows
+                results[:escape_direction_summary] = escape_direction_summary(esc_rows)
+            end
+        end
         lap!("angular_momentum")
         if pp.equipartition
             @info "Equipartition mass of the luminous stars within r_h..."
@@ -683,6 +699,22 @@ function postprocess(
             gamma_max = pp.bound_gamma_max,
             n_miss = pp.bound_n_miss,
         )
+    end
+    # Orbit normals of the black-hole pairs against the spin axis of the bound set
+    if pp.orientations && haskey(results, :angular_momentum) && haskey(results, :bound_spans)
+        pair_rows = binary_orientations(
+            results[:bound_spans],
+            results[:snapshots],
+            results[:angular_momentum];
+            type_epochs = stellar_type_epochs(
+                get(results, :stellar_evo, StellarEvolutionSnapshot[]),
+                get(results, :binary_evo, BinaryEvolutionSnapshot[]),
+            ),
+        )
+        @info "Orbit normals of bound pairs against the spin axis: $(length(pair_rows)) rows"
+        results[:binary_orientations] = pair_rows
+        results[:binary_orientation_summary] =
+            binary_orientation_summary(pair_rows; max_angle_error = pp.orientation_max_angle_error)
     end
     lap!("bound_spans")
     if haskey(results, :binary_spans) && haskey(results, :bound_spans)
@@ -1341,6 +1373,30 @@ function _finish_pipeline_phases(
             results[:angular_momentum],
         )
     end
+    if haskey(results, :escape_directions) && !isempty(products_dir)
+        write_escape_directions(
+            joinpath(products_dir, "escape_directions.csv"),
+            results[:escape_directions],
+        )
+    end
+    if haskey(results, :escape_direction_summary) && !isempty(products_dir)
+        write_escape_direction_summary(
+            joinpath(products_dir, "escape_direction_summary.csv"),
+            results[:escape_direction_summary],
+        )
+    end
+    if haskey(results, :binary_orientations) && !isempty(products_dir)
+        write_binary_orientations(
+            joinpath(products_dir, "binary_orientations.csv"),
+            results[:binary_orientations],
+        )
+    end
+    if haskey(results, :binary_orientation_summary) && !isempty(products_dir)
+        write_binary_orientation_summary(
+            joinpath(products_dir, "binary_orientation_summary.csv"),
+            results[:binary_orientation_summary],
+        )
+    end
     if haskey(results, :equipartition) && !isempty(products_dir)
         write_equipartition(joinpath(products_dir, "equipartition.csv"), results[:equipartition])
     end
@@ -1761,6 +1817,10 @@ export SnapshotPair, local_density, snapshot_pairs, reconcile_pairs
 export EquipartitionFit, EquipartitionRow, equipartition_fit, equipartition_series
 export write_equipartition
 export AngularMomentumBudget, angular_momentum_budget, write_angular_momentum
+export orientation_statistics, escape_direction, EscapeDirectionRow, escape_directions
+export escape_direction_summary, BinaryOrientationRow, binary_orientations
+export binary_orientation_summary, write_escape_directions, write_escape_direction_summary
+export write_binary_orientations, write_binary_orientation_summary
 export MergerEvent, MergerTree, merger_tree, write_merger_tree
 export ProgenitorBudgetRow, progenitor_budget, write_progenitor_budget
 export ValidityRecord, ValidityEpoch, ValiditySnapshot, validity_record
