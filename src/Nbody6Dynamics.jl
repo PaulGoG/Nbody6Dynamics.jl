@@ -714,6 +714,7 @@ function postprocess(
                 get(results, :stellar_evo, StellarEvolutionSnapshot[]),
                 get(results, :binary_evo, BinaryEvolutionSnapshot[]),
             ),
+            external_field = mode,
         )
         @info "Orbit normals of bound pairs against the spin axis: $(length(pair_rows)) rows"
         results[:binary_orientations] = pair_rows

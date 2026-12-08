@@ -188,7 +188,9 @@ no snapshot holds the body (`k_body = 0`: the centre of mass of an escaping pair
 name of its own), or the bound set of that snapshot is empty or its axis not finite.
 `snaps`, `bound_sets` and `budget` are those of [`angular_momentum_budget`](@ref).
 `excess_energy` is [`escape_excess_energy`](@ref) of the record under the class
-`external_field` of the external field ([`tidal_mode`](@ref)).
+`external_field` of the external field ([`tidal_mode`](@ref)). Under a linearised tide
+the sense is formed from velocities of the non-rotating frame, as the budget forms its
+axis when it is given the same `external_field`; the budget passed in has to be that one.
 
 Throws `ArgumentError` unless the snapshots, the bound sets and the budget have one
 length.
@@ -264,8 +266,10 @@ function escape_directions(
                     px = Float64(snap.pos[1, i]) - cx
                     py = Float64(snap.pos[2, i]) - cy
                     pz = Float64(snap.pos[3, i]) - cz
-                    ux = Float64(snap.vel[1, i]) - vx
-                    uy = Float64(snap.vel[2, i]) - vy
+                    # relative velocity in the non-rotating frame: (v − v̄) + Ω ẑ × (x − c)
+                    Ω = _frame_rotation(snap, external_field)
+                    ux = Float64(snap.vel[1, i]) - vx - Ω * py
+                    uy = Float64(snap.vel[2, i]) - vy + Ω * px
                     uz = Float64(snap.vel[3, i]) - vz
                     lz_axis =
                         (py * uz - pz * uy) * bx[1] +
@@ -443,6 +447,7 @@ function binary_orientations(
     budget::AngularMomentumBudget;
     type_epochs = nothing,
     kstar::Union{Nothing,Integer} = 14,
+    external_field::Symbol = :none,
 )::Vector{BinaryOrientationRow}
     n_t = length(budget.time_myr)
     length(snaps) == n_t || throw(
@@ -477,8 +482,10 @@ function binary_orientations(
             rx = Float64(snap.pos[1, i1]) - Float64(snap.pos[1, i2])
             ry = Float64(snap.pos[2, i1]) - Float64(snap.pos[2, i2])
             rz = Float64(snap.pos[3, i1]) - Float64(snap.pos[3, i2])
-            ux = Float64(snap.vel[1, i1]) - Float64(snap.vel[1, i2])
-            uy = Float64(snap.vel[2, i1]) - Float64(snap.vel[2, i2])
+            # relative velocity in the non-rotating frame: Δv + Ω ẑ × Δx
+            Ω = _frame_rotation(snap, external_field)
+            ux = Float64(snap.vel[1, i1]) - Float64(snap.vel[1, i2]) - Ω * ry
+            uy = Float64(snap.vel[2, i1]) - Float64(snap.vel[2, i2]) + Ω * rx
             uz = Float64(snap.vel[3, i1]) - Float64(snap.vel[3, i2])
             r = sqrt(rx^2 + ry^2 + rz^2)
             lx = ry * uz - rz * uy

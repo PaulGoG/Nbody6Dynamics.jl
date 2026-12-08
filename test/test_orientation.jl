@@ -181,6 +181,60 @@ using Statistics: mean, std
         @test first(split(slines[2], ',')) == "all" && first(split(slines[6], ',')) == "black_hole"
     end
 
+    @testset "Sense of an escaper in the frame of a linearised tide" begin
+        # A ring that rotates about +z with speed 0.7 at radius 1, and a body at x = 3 that orbits against
+        # it with speed 0.5, seen from a frame that rotates about +z with Ω = 1 (stored velocities
+        # v − Ω ẑ × r, TIDAL(4) = 2 in the header). In that frame the ring moves at −0.3 and the body at
+        # −3.5: taken as stored, the axis would be −z and the body would move "with" the ring
+        Ω = 1.0
+        β = [2π * (q - 1) / n_ring for q in 1:n_ring]
+        x = hcat(permutedims(hcat(cos.(β), sin.(β), zeros(n_ring))), [3.0, 0.0, 0.0])
+        v = hcat(0.7 .* permutedims(hcat(-sin.(β), cos.(β), zeros(n_ring))), [0.0, -0.5, 0.0])
+        v_stored = vcat((v[1, :] .+ Ω .* x[2, :])', (v[2, :] .- Ω .* x[1, :])', v[3, :]')
+        function tide_snapshot(t)
+            params = zeros(Float32, 20)
+            params[1] = t
+            params[3] = 1.0f0
+            params[4] = Float32(m_unit)
+            params[6] = Float32(2Ω)
+            params[11] = 1.0f0
+            params[12] = 1.0f0
+            return Snapshot(
+                SnapshotHeader(Int32(n_ring + 1), Int32(1), Int32(1), Int32(20), params),
+                Int32.(vcat(1:n_ring, 101)),
+                Float32.(vcat(fill(m_ring, n_ring), 2.0e-3)),
+                Float32.(x),
+                Float32.(v_stored),
+                Float32[],
+                Float32[],
+                0,
+                Int32[],
+            )
+        end
+        tide_snaps = [tide_snapshot(1.0), tide_snapshot(2.0)]
+        tide_sets = [ring_set, ring_set]
+        units = UnitScaling(1.0, m_unit, 1.0, 1.0)
+        escaper = [EscaperRecord(1.5, 0.5, 0.1, 5.0, 1, 101, 0.0, 90.0)]    # leaves along +z
+        in_frame =
+            angular_momentum_budget(tide_snaps, tide_sets, units; external_field = :linearised)
+        @test isapprox(in_frame.axis[:, 1], [0.0, 0.0, 1.0]; atol = 1e-6)
+        row = only(
+            escape_directions(
+                escaper,
+                tide_snaps,
+                tide_sets,
+                in_frame;
+                external_field = :linearised,
+            ),
+        )
+        @test row.cos_spin ≈ 1 && row.prograde == -1
+        # the same series taken as stored
+        as_stored = angular_momentum_budget(tide_snaps, tide_sets, units)
+        @test isapprox(as_stored.axis[:, 1], [0.0, 0.0, -1.0]; atol = 1e-6)
+        wrong = only(escape_directions(escaper, tide_snaps, tide_sets, as_stored))
+        @test wrong.cos_spin ≈ -1 && wrong.prograde == 1
+    end
+
     @testset "Orbit normals of bound pairs" begin
         span(n1, n2, j1, j2) = BoundSpan(;
             name1 = n1,
