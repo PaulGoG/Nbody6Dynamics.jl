@@ -596,7 +596,17 @@ function postprocess(
     if haskey(results, :integrals) && haskey(results, :diagnostics) && haskey(results, :snapshots)
         bsets = [s.bound for s in results[:integrals]]
         units = extract_scaling(results[:diagnostics])
-        if pp.angular_momentum
+        # A series in a field whose class the log does not give: the budget of the stored
+        # velocities would be that of a rotating frame
+        field_unknown =
+            mode === :none &&
+            any(s -> length(s.header.params) ≥ 6 && s.header.params[6] != 0, results[:snapshots])
+        field_unknown &&
+            pp.angular_momentum &&
+            @warn "Angular-momentum budget skipped: the snapshot headers hold a non-zero " *
+                  "TIDAL(4), the mark of a run in an external field, but the options of the " *
+                  "run were not found in the stdout capture"
+        if pp.angular_momentum && !field_unknown
             @info "Angular-momentum budget and rotation by radius and mass class..."
             results[:angular_momentum] = angular_momentum_budget(
                 results[:snapshots],

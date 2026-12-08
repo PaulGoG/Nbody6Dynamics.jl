@@ -152,62 +152,128 @@ end
     end
 end
 
-# Under a linearised tide the engine stores the velocities of the frame that rotates with the Galactic
-# orbit, v_stored = v − Ω ẑ × r with TIDAL(4) = 2Ω in the header. The budget of such a series, told the class
-# of the field, is the budget of the same model with the velocities of the non-rotating frame.
+# Under a linearised tide the engine stores positions and velocities of the frame that rotates with the
+# Galactic orbit about z: at time t a body at r with velocity v in the frame at rest is stored at
+# r' = R_z(−Ω t) r with v' = R_z(−Ω t) v − Ω ẑ × r', and the header holds TIDAL(4) = 2Ω. The budget of such a
+# series, told the class of the field, is the budget of the same model in the frame at rest.
 @testset "angular_momentum_budget in the frame of a linearised tide" begin
     rng = StableRNG(2208)
     N = 3000
-    pos, vel = Nbody6Dynamics.sample_plummer(N, 1.0; rng)
-    lynden_bell_flip!(vel, pos, [0.0, 0.0, 1.0], 1.0; rng)
+    Ω = 0.05
     mass = fill(1 / N, N)
     units = UnitScaling(1.0, 1000.0, 1.0, 1.0)
-    Ω = 0.05
-    stored(v, x) = vcat((v[1, :] .+ Ω .* x[2, :])', (v[2, :] .- Ω .* x[1, :])', v[3, :]')
+    settings = PostprocessConfig(; rotation_n_min = 500, rotation_n_null = 10)
+    turn(a, φ) = vcat(
+        (cos(φ) .* a[1, :] .- sin(φ) .* a[2, :])',
+        (sin(φ) .* a[1, :] .+ cos(φ) .* a[2, :])',
+        a[3, :]',
+    )
+    function stored(x, v, t)
+        xs = turn(x, -Ω * t)
+        vs = turn(v, -Ω * t)
+        return xs, vcat((vs[1, :] .+ Ω .* xs[2, :])', (vs[2, :] .- Ω .* xs[1, :])', vs[3, :]')
+    end
+    # A model that rotates about an axis tilted against z, static in the frame at rest, with a
+    # hundred stars removed in the second and third snapshot. Times up to half a turn of the frame
+    pos, vel = Nbody6Dynamics.sample_plummer(N, 1.0; rng)
+    lynden_bell_flip!(vel, pos, [1.0, 0.0, 1.0] ./ sqrt(2), 1.0; rng)
     r = vec(sqrt.(sum(abs2, pos; dims = 1)))
     keep = sortperm(r)[1:(N - 100)]
-    series(v; tidal4) = [
-        _am_snapshot(mass, pos, v; t = 0.0, tidal4),
-        _am_snapshot(mass[keep], pos[:, keep], v[:, keep]; t = 1.0, names = keep, tidal4),
+    times = (0.0, π / (2Ω), π / Ω)
+    cols = (collect(1:N), keep, keep)
+    at_rest = [
+        _am_snapshot(
+            mass[cols[k]],
+            pos[:, cols[k]],
+            vel[:, cols[k]];
+            t = times[k],
+            names = cols[k],
+        ) for k in 1:3
     ]
-    at_rest = series(vel; tidal4 = 0.0)
-    rotating = series(stored(vel, pos); tidal4 = 2Ω)
+    rotating = map(1:3) do k
+        xs, vs = stored(pos[:, cols[k]], vel[:, cols[k]], times[k])
+        _am_snapshot(mass[cols[k]], xs, vs; t = times[k], names = cols[k], tidal4 = 2Ω)
+    end
     bsets = [bound_set(s) for s in at_rest]
-    settings = PostprocessConfig(; rotation_n_min = 500, rotation_n_null = 10)
     reference = angular_momentum_budget(at_rest, bsets, units; settings)
     b = angular_momentum_budget(rotating, bsets, units; settings, external_field = :linearised)
-    # single-precision storage of the two velocity sets differs in the last digits
+    @test b.external_field === :linearised && b.omega_frame ≈ Ω
+    @test reference.external_field === :none && reference.omega_frame == 0.0
+    # single-precision storage of the turned positions and velocities differs in the last digits
     for field in (:l_total, :l_removed, :l_bound, :axis, :residual)
-        @test isapprox(getfield(b, field), getfield(reference, field); atol = 2e-6)
+        @test isapprox(getfield(b, field), getfield(reference, field); atol = 5e-6)
     end
     @test isapprox(b.l_scale, reference.l_scale; rtol = 1e-5)
-    @test isapprox(b.lambda_r_radius, reference.lambda_r_radius; atol = 1e-3, nans = true)
-    @test reference.axis[3, 1] > 0.99
-    # Without the class of the field the stored velocities are taken as they are: the internal angular
-    # momentum about z is lower by Ω Σ m ((x − c_x)² + (y − c_y)²)
-    plain = angular_momentum_budget(rotating, bsets, units; settings)
+    @test isapprox(b.lambda_r_radius, reference.lambda_r_radius; atol = 2e-3, nans = true)
+    # the axis is tilted and fixed, and the budget closes: nothing is a torque here
+    @test isapprox(reference.axis[:, 1], [1.0, 0.0, 1.0] ./ sqrt(2); atol = 0.05)
+    @test isapprox(b.axis[:, 3], b.axis[:, 2]; atol = 1e-5)    # the same stars a quarter turn of the frame apart
+    @test maximum(abs, b.residual) < 5e-6
+
+    # The same series taken on its stored axes (a field without a frame of its own, the class :orbit):
+    # at t = 0 the z angular momentum is lower by Ω Σ m ((x − c_x)² + (y − c_y)²), and the components
+    # across z have turned by half a turn in the third snapshot
+    as_stored = angular_momentum_budget(rotating, bsets, units; settings, external_field = :orbit)
     c = vec(sum(Float64.(Float32.(pos)) .* mass'; dims = 2))
     izz =
         sum(mass[i] * ((Float32(pos[1, i]) - c[1])^2 + (Float32(pos[2, i]) - c[2])^2) for i in 1:N)
-    @test isapprox(plain.l_total[3, 1], reference.l_total[3, 1] - Ω * izz; atol = 2e-6)
-    @test abs(plain.l_total[3, 1] - reference.l_total[3, 1]) > 100 * 2e-6
+    @test isapprox(as_stored.l_total[3, 1], reference.l_total[3, 1] - Ω * izz; atol = 5e-6)
+    @test abs(as_stored.l_total[3, 1] - reference.l_total[3, 1]) > 100 * 5e-6
+    @test as_stored.l_bound[1, 3] * reference.l_bound[1, 3] < 0
+    @test as_stored.omega_frame == 0.0
 
-    # A model without rotation seen from the rotating frame: with the class of the field it has no
-    # angular momentum beyond the noise of N stars; taken as stored it "rotates" against the frame
-    pos0, vel0 = Nbody6Dynamics.sample_plummer(N, 1.0; rng)
-    still = [_am_snapshot(mass, pos0, stored(vel0, pos0); t = 0.0, tidal4 = 2Ω)]
-    set0 = [bound_set(_am_snapshot(mass, pos0, vel0; t = 0.0))]
-    with_field = angular_momentum_budget(still, set0, units; settings, external_field = :linearised)
-    as_stored = angular_momentum_budget(still, set0, units; settings)
-    @test sqrt(sum(abs2, with_field.l_bound[:, 1])) / with_field.l_scale[1] < 0.05
-    @test as_stored.axis[3, 1] < -0.9
-    @test abs(as_stored.l_bound[3, 1]) > 3 * sqrt(sum(abs2, with_field.l_bound[:, 1]))
-
+    # A class that the headers contradict is refused: a run in a field passed without its class or
+    # with a misspelt one, a linearised tide without the rotation of its frame
+    @test_throws ArgumentError angular_momentum_budget(rotating, bsets, units; settings)
+    @test_throws ArgumentError angular_momentum_budget(
+        rotating,
+        bsets,
+        units;
+        settings,
+        external_field = :external,
+    )
+    @test_throws ArgumentError angular_momentum_budget(
+        rotating,
+        bsets,
+        units;
+        settings,
+        external_field = :linearized,
+    )
+    @test_throws ArgumentError angular_momentum_budget(
+        at_rest,
+        bsets,
+        units;
+        settings,
+        external_field = :linearised,
+    )
     @test Nbody6Dynamics._frame_rotation(rotating[1], :linearised) ≈ Ω
-    @test Nbody6Dynamics._frame_rotation(rotating[1], :none) == 0.0
     @test Nbody6Dynamics._frame_rotation(rotating[1], :orbit) == 0.0
+    @test Nbody6Dynamics._frame_rotation(at_rest[1], :none) == 0.0
     @test_throws ArgumentError Nbody6Dynamics._frame_rotation(
         _am_snapshot(mass, pos, vel; tidal4 = NaN),
         :linearised,
     )
+
+    # A model without rotation seen from the rotating frame: with the class of the field it has no
+    # angular momentum beyond the noise of N stars; on the stored axes it "rotates" against the frame
+    pos0, vel0 = Nbody6Dynamics.sample_plummer(N, 1.0; rng)
+    xs0, vs0 = stored(pos0, vel0, 0.0)
+    still = [_am_snapshot(mass, xs0, vs0; t = 0.0, tidal4 = 2Ω)]
+    set0 = [bound_set(_am_snapshot(mass, pos0, vel0; t = 0.0))]
+    with_field = angular_momentum_budget(still, set0, units; settings, external_field = :linearised)
+    on_stored = angular_momentum_budget(still, set0, units; settings, external_field = :orbit)
+    @test sqrt(sum(abs2, with_field.l_bound[:, 1])) / with_field.l_scale[1] < 0.05
+    @test on_stored.axis[3, 1] < -0.9
+    @test abs(on_stored.l_bound[3, 1]) > 3 * sqrt(sum(abs2, with_field.l_bound[:, 1]))
+
+    # the file says which frame its vectors are in
+    mktempdir() do dir
+        first_line(budget) = readline(
+            write_angular_momentum(joinpath(dir, "am_$(budget.external_field).csv"), budget),
+        )
+        @test occursin("external_field=linearised", first_line(b)) &&
+              occursin("axes=nonrotating", first_line(b))
+        @test occursin("external_field=none", first_line(reference)) &&
+              occursin("axes=stored", first_line(reference))
+    end
 end

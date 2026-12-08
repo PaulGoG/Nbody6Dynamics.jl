@@ -9,14 +9,26 @@ entries say so.
 ### Fixed
 
 - Angular-momentum budget of a run in a linearised tide (`merger.tidal.kz14 = 1, 2`). The engine integrates
-  such a run in the frame that rotates with the Galactic orbit, and a snapshot holds the velocities of that
-  frame. The budget took them as stored: every term of `angular_momentum.csv` carried the frame term
-  `−Ω Σ m (x² + y²)`, a cluster at rest had a spin axis along −z, and the rotation measures by radius and by mass
-  class described the frame. `angular_momentum_budget` now takes the class of the external field
-  (`external_field`, passed by the pipeline) and forms the velocities of the non-rotating frame, `v + Ω ẑ × r`
-  with `Ω` half of the header's `TIDAL(4)`. For a King model in the tide the z angular momentum of the first
-  snapshot then equals the engine's own conserved integral to its six printed digits. Runs without a field, or
-  with one of the other classes, are unchanged.
+  such a run in the frame that rotates with the Galactic orbit, and a snapshot holds positions and velocities
+  of that frame. The budget took them as stored: the z terms of `angular_momentum.csv` carried the frame term
+  `−Ω Σ m (x² + y²)`, a cluster at rest had a spin axis along −z, the rotation measures by radius and by mass
+  class described the frame, and the components across z were summed on axes that turn. `angular_momentum_budget`
+  now takes the class of the external field (`external_field`, passed by the pipeline), forms the velocities of
+  the non-rotating frame, `v + Ω ẑ × r` with `Ω` half of the header's `TIDAL(4)`, and turns positions and
+  velocities by the angle `Ω t` of the frame, so that every vector of the budget is on axes that do not rotate.
+  The z angular momentum of all stars then equals the engine's own conserved integral at every output (to its
+  six printed digits, on a King model of 8192 stars and in an engine-gated test). A class that the snapshot
+  headers contradict is refused: a series of a run in a field passed without its class gave the budget of the
+  rotating frame silently. The first line of `angular_momentum.csv` records the class, the angular velocity of
+  the frame and the axes; `validity.toml` records the class beside the residual, which under a tide holds the
+  torque of the field and the angular momentum that departing stars gain on their way to the distance of their
+  removal, and is no error measure there. Runs without a field, or with a field of another class, are unchanged.
+
+### Changed
+
+- `AngularMomentumBudget` has two more fields, `external_field` and `omega_frame`. The pipeline writes no
+  `angular_momentum.csv`, with a warning, for a run whose snapshots show an external field while the options of
+  the run are missing from the stdout capture.
 
 ## [0.14.0] — 2026-12-08
 

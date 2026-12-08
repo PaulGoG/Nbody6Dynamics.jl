@@ -24,7 +24,13 @@ the bound set's angular momentum about its centre of mass `l_bound` (3 × `n_t`)
 with `fractions`, `lambda_r_radius` and `lambda_r_radius_floor` (`n_f × n_t`) inside them;
 the initial-mass classes `class_edges` [M☉] with, per class (`n_c × n_t`), the members in
 the bound set `n_class`, the angular momentum along the axis `l_z_class`, its fraction
-`l_z_class_fraction` of the bound set's, and `lambda_r_class`, `lambda_r_class_floor`.
+`l_z_class_fraction` of the bound set's, and `lambda_r_class`, `lambda_r_class_floor`;
+`external_field`, the class of the field the budget was formed for, and `omega_frame`,
+the angular velocity about z of the frame of the snapshots (0 unless the field is a
+linearised tide). For a linearised tide every vector is on axes that do not rotate,
+those of the run at t = 0, and the residual is the torque of the tide together with the
+angular momentum that departing stars gain between the cluster and the distance of
+their removal.
 """
 struct AngularMomentumBudget
     time_nb::Vector{Float64}
@@ -49,30 +55,55 @@ struct AngularMomentumBudget
     l_z_class_fraction::Matrix{Float64}
     lambda_r_class::Matrix{Float64}
     lambda_r_class_floor::Matrix{Float64}
+    external_field::Symbol
+    omega_frame::Float64
 end
 
 """
     _frame_rotation(snap::Snapshot, external_field::Symbol) -> Float64
 
-Angular velocity Ω about z of the frame in which the velocities of `snap` are stored,
-relative to a frame that does not rotate. Under a linearised tide
+Angular velocity Ω about z of the frame in which positions and velocities of `snap` are
+stored, relative to a frame that does not rotate. Under a linearised tide
 (`external_field === :linearised`, the engine's `KZ(14) = 1, 2`) the engine integrates in
 the frame that rotates with the Galactic orbit, and Ω is half of `TIDAL(4)`, the sixth
-value of the snapshot header; 0 for every other class of field. A velocity of the
-non-rotating frame is `v + Ω ẑ × r`, and the angular momentum about z formed with it is
-the engine's conserved integral, `Σ m (x v_y − y v_x) + ½ TIDAL(4) Σ m (x² + y²)`. Throws
-an `ArgumentError` for a linearised tide when the header does not hold the value.
+value of the snapshot header; 0 for the other classes. A velocity of the non-rotating
+frame is `v + Ω ẑ × r`, and the angular momentum about z formed with it is the engine's
+conserved integral, `Σ m (x v_y − y v_x) + ½ TIDAL(4) Σ m (x² + y²)`.
+
+The class is checked against the header, since the engine holds `TIDAL(4) = 0` exactly
+when there is no field (`KZ(14) = 0`) or a field without a frame of its own (`KZ(14) = 4`).
+Throws an `ArgumentError` for a symbol that is no class of [`tidal_mode`](@ref), for
+`:linearised` with a header that holds no or a zero `TIDAL(4)`, and for `:none` or
+`:external` with a header that holds a non-zero one: the series is that of a run in a
+field, and a budget from the stored velocities would be that of the rotating frame.
 """
 function _frame_rotation(snap::Snapshot, external_field::Symbol)::Float64
-    external_field === :linearised || return 0.0
-    params = snap.header.params
-    (length(params) ≥ 6 && isfinite(params[6])) || throw(
+    external_field in (:none, :linearised, :orbit, :external) || throw(
         ArgumentError(
-            "the header of the snapshot at t = $(time_nb(snap.header)) holds no TIDAL(4): " *
-            "the rotation of the frame of a linearised tide is unknown",
+            "external_field must be one of :none, :linearised, :orbit, :external; " *
+            "got :$external_field",
         ),
     )
-    return Float64(params[6]) / 2
+    params = snap.header.params
+    tidal4 = length(params) ≥ 6 ? Float64(params[6]) : 0.0
+    t = time_nb(snap.header)
+    if external_field === :linearised
+        (isfinite(tidal4) && tidal4 != 0) || throw(
+            ArgumentError(
+                "external_field = :linearised, but the header of the snapshot at t = $t " *
+                "holds TIDAL(4) = $tidal4: the rotation of the frame is unknown",
+            ),
+        )
+        return tidal4 / 2
+    end
+    (external_field === :orbit || tidal4 == 0) || throw(
+        ArgumentError(
+            "the header of the snapshot at t = $t holds TIDAL(4) = $tidal4, the mark of a " *
+            "run in an external field, but external_field = :$external_field: pass the " *
+            "class of the field (tidal_mode of the run's options)",
+        ),
+    )
+    return 0.0
 end
 
 """
@@ -207,17 +238,31 @@ its snapshot `NaN`.
 - `settings`: [`PostprocessConfig`](@ref) (centre, rotation and relaxation keys)
 - `n_min_class`: shell membership of the class profiles and minimum subset size, `≥ 2`
 - `external_field`: class of the external field of the run ([`tidal_mode`](@ref)). With
-  `:linearised` every velocity is taken to the non-rotating frame first, `v + Ω ẑ × r`
-  with `Ω` half of the header's `TIDAL(4)`: a snapshot of such a run holds the velocities
-  of the frame that rotates with the Galactic orbit, in which a cluster at rest appears
-  to rotate against the orbit and every term of the budget would carry `−Ω Σ m (x² + y²)`.
-  The other classes leave the velocities as stored
+  `:linearised` the snapshots hold positions and velocities of the frame that rotates
+  with the Galactic orbit about z, with `Ω` half of the header's `TIDAL(4)`; taken as
+  stored, a cluster at rest appears to rotate against the orbit, and the z terms of the
+  budget carry `−Ω Σ m (x² + y²)`. The velocities are taken to the non-rotating frame,
+  `v + Ω ẑ × r`, and positions and velocities are turned by the angle `Ω t` of the
+  frame, so that the vectors of all snapshots are on the same, non-rotating axes. The
+  z angular momentum of all stars is then the engine's conserved integral. The stars
+  of such a run are removed at twice the tidal radius, where their angular momentum
+  about the cluster is of the order `m Ω r²`: `l_removed` and the residual are of the
+  size of `l_scale` there and are no measure of an error. The other classes leave the
+  snapshots as stored. The class is checked against the header of every snapshot
 
 # Returns
 An [`AngularMomentumBudget`](@ref).
 
 Throws `ArgumentError` without snapshots, for a bound-set count other than the snapshot
-count, or for invalid `fractions`, `class_edges_solar` or `n_min_class`.
+count, for invalid `fractions`, `class_edges_solar` or `n_min_class`, and for an
+`external_field` that the snapshot headers contradict (a run in a field passed as
+`:none`, a linearised tide without the rotation of its frame in the header).
+
+The spin axis of a cluster without net rotation is the direction of the noise angular
+momentum of its stars, and the sign-flip floor of `λ_R` is built for a fixed axis. In
+fifty Plummer models of 3000 stars without rotation the ratio of `λ_R` to its floor
+inside the half-mass radius had a median of 1.0, exceeded 1.7 in one model of ten and
+reached 2.9: a ratio below about three is no detection of rotation.
 
 # Example
 ```julia
@@ -298,6 +343,7 @@ function angular_momentum_budget(
         end
     end
 
+    Ω_frame = 0.0
     remnant_kinds = (:remnant_formation, :kick_full, :kick_zero, :kick_low)
     remnant_events = [e for e in events if e.kind in remnant_kinds && e.name1 != 0]
     pos_prev = zeros(3, 0)
@@ -308,13 +354,22 @@ function angular_momentum_budget(
     for (k, snap) in enumerate(snaps)
         pos = Matrix{Float64}(snap.pos)
         vel = Matrix{Float64}(snap.vel)
-        # Velocities of the non-rotating frame: under a linearised tide the snapshot holds
-        # those of the frame that rotates with the Galactic orbit
-        Ω_frame = _frame_rotation(snap, external_field)
-        if Ω_frame != 0
+        # Under a linearised tide the snapshot holds positions and velocities of the frame
+        # that rotates with the Galactic orbit. Velocities of the non-rotating frame,
+        # v + Ω ẑ × r, then both turned by the angle Ω t of the frame, so that every vector
+        # of the budget is on axes that do not rotate (those of the run at t = 0)
+        Ω_k = _frame_rotation(snap, external_field)
+        k == 1 && (Ω_frame = Ω_k)
+        if Ω_k != 0
+            sin_φ, cos_φ = sincos(Ω_k * time_nb(snap.header))
             @inbounds for i in axes(vel, 2)
-                vel[1, i] -= Ω_frame * pos[2, i]
-                vel[2, i] += Ω_frame * pos[1, i]
+                x, y = pos[1, i], pos[2, i]
+                ux = vel[1, i] - Ω_k * y
+                uy = vel[2, i] + Ω_k * x
+                pos[1, i] = cos_φ * x - sin_φ * y
+                pos[2, i] = sin_φ * x + cos_φ * y
+                vel[1, i] = cos_φ * ux - sin_φ * uy
+                vel[2, i] = sin_φ * ux + cos_φ * uy
             end
         end
         mass = Vector{Float64}(snap.mass)
@@ -537,6 +592,8 @@ function angular_momentum_budget(
         l_z_class_fraction,
         λr_class,
         λr_class_floor,
+        external_field,
+        Ω_frame,
     )
 end
 
@@ -544,7 +601,9 @@ end
     write_angular_momentum(path, b::AngularMomentumBudget) -> String
 
 Write `b` as CSV, one line per snapshot (N-body units plus `time_myr`). A leading
-comment line records `fractions` and `class_edges_solar`; the columns are the times,
+comment line records `fractions`, `class_edges_solar`, the class of the external field,
+the angular velocity of the frame of the snapshots and whether the vectors are on the
+stored axes or on non-rotating ones (a linearised tide); the columns are the times,
 `n_rh_1`, `n_rh_2`, the components of `l_total` (`lx`, `ly`, `lz`), `l_removed`,
 `l_added`, `l_stellar`, `l_remnant`, `residual`, `l_scale`, `l_bound` and `axis`, then `r_lagr_j`, `lambda_r_j`,
 `lambda_r_floor_j` per fraction `j` and `n_class_c`, `l_z_class_c`, `l_z_fraction_c`,
@@ -612,6 +671,12 @@ function write_angular_momentum(path::AbstractString, b::AngularMomentumBudget):
             join(_csv_precise.(b.fractions), ";"),
             " class_edges_solar=",
             join(_csv_precise.(b.class_edges), ";"),
+            " external_field=",
+            String(b.external_field),
+            " omega_frame=",
+            _csv_precise(b.omega_frame),
+            " axes=",
+            b.omega_frame == 0 ? "stored" : "nonrotating",
         )
         println(io, join(header, ","))
         row = Vector{String}()

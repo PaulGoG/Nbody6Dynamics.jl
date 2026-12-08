@@ -115,7 +115,8 @@ end
 """
     write_engine_input(dir, mass, pos, vel; tcrit, dtadj, deltat, etai, etar, etau, rmin, dtmin,
                        nbin0 = 0, gmin = 1e-6, gmax = 0.01, qe = 0.02, nnbopt, rs0,
-                       eclose = 1.0, kz = Dict(), rbar = 1.0, zmbar = 1.0) -> String
+                       eclose = 1.0, kz = Dict(), rbar = 1.0, zmbar = 1.0,
+                       tidal = TidalSpec()) -> String
 
 Write `dat.10` and `merger.inp` for a raw engine run in `dir` and return the input path. The
 bodies are read as given (`KZ(22) = 2`, no rescaling); the first `2 nbin0` bodies are regularised
@@ -147,6 +148,7 @@ function write_engine_input(
     kz::Dict{Int,Int} = Dict{Int,Int}(),
     rbar::Real = 1.0,
     zmbar::Real = 1.0,
+    tidal::TidalSpec = TidalSpec(),
 )
     for (label, dt) in (("tcrit", tcrit), ("dtadj", dtadj), ("deltat", deltat))
         dt > 0 && isinteger(dt * 2^9) || throw(
@@ -187,9 +189,32 @@ function write_engine_input(
             deltat = Float64(deltat),
             nbin0 = Int(nbin0),
             mass_bounds = extrema(mass) .* (zmbar * N),
+            tidal = tidal,
         )
     end
     return path
+end
+
+"""
+    conserved_az(dir) -> Vector{Float64}
+
+The engine's angular-momentum integral about z, one value per output of the run in `dir`:
+the column `AZ` of the `#1` lines of `out.log` (the sixteenth value of the line, under the
+header that names it). Under a linearised tide the engine adds the term of the rotating
+frame, `½ TIDAL(4) Σ m (x² + y²)`, before it prints.
+"""
+function conserved_az(dir::AbstractString)
+    az = Float64[]
+    labelled = false
+    for line in eachline(joinpath(dir, "out.log"))
+        tokens = split(line)
+        if length(tokens) ≥ 16 && tokens[1] == "<R>"
+            labelled = tokens[16] == "AZ"
+        elseif labelled && length(tokens) ≥ 17 && tokens[1] == "#1"
+            push!(az, parse(Float64, tokens[17]))
+        end
+    end
+    return az
 end
 
 """

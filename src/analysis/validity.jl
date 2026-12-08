@@ -662,6 +662,7 @@ function _validity_angular_momentum(am::Union{Nothing,AngularMomentumBudget})::D
             "available" => false,
             "max_residual_over_scale" => NaN,
             "final_residual_over_scale" => NaN,
+            "external_field" => "",
         )
     end
     ratio = Float64[
@@ -669,10 +670,13 @@ function _validity_angular_momentum(am::Union{Nothing,AngularMomentumBudget})::D
         sqrt(am.residual[1, j]^2 + am.residual[2, j]^2 + am.residual[3, j]^2) / am.l_scale[j] :
         NaN for j in eachindex(am.l_scale)
     ]
+    # Under a linearised tide the residual holds the torque of the tide and the angular
+    # momentum gained by departing stars on their way out: no error measure there
     return Dict{String,Any}(
         "available" => true,
         "max_residual_over_scale" => _validity_finite_max(ratio),
         "final_residual_over_scale" => ratio[end],
+        "external_field" => String(am.external_field),
     )
 end
 
