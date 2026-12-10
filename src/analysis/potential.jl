@@ -388,10 +388,11 @@ Result of the iterative energetic unbinding of [`bound_set`](@ref):
 
 - `stars`: sorted star indices of the bound systems
 - `systems`: indices of the bound systems in the [`SystemSet`](@ref)
-- `passes`: energy evaluations performed
-- `status`: `:converged` (a pass removed nothing), `:pass_limit` (the last of
-  `max_passes` passes still removed systems; the set is not verified) or
-  `:dissolved` (fewer than `min_members` systems remained)
+- `passes`: energy evaluations of the iteration that gave the result
+- `status`: `:converged` (a pass in the set's own frame changed nothing: no
+  member with ``E ≥ 0`` and no other system with ``E < 0``), `:pass_limit` (the
+  last of `max_passes` passes still changed the set; the set is not verified)
+  or `:dissolved` (fewer than `min_members` systems remained)
 - `v_ref`: mass-weighted mean velocity of the bound systems
 - `kinetic`: ``T = ½ Σ M |V − v_ref|²`` of the bound systems
 - `potential`: ``W = ½ Σ M Φ`` with Φ from the bound systems only
@@ -409,7 +410,9 @@ struct BoundSet
     excluded::Vector{Int}
 end
 
-"""Default limit on unbinding passes (a safety bound; convergence takes a few passes)."""
+"""
+Default limit on unbinding passes of one start (a safety bound; convergence takes a few passes).
+"""
 const _BOUND_MAX_PASSES = 100
 """Default number of systems below which a set counts as dissolved."""
 const _BOUND_MIN_MEMBERS = 10
@@ -419,15 +422,33 @@ const _BOUND_MIN_MEMBERS = 10
               backend = KernelAbstractions.CPU()) -> BoundSet
     bound_set(snap::Snapshot, idx = 1:nparticles(snap); kwargs...) -> BoundSet
 
-Self-bound subset of the systems by iterative energetic unbinding: at every
-pass the reference velocity is the mass-weighted mean velocity of the current
-set and systems with ``½|V − v_\\mathrm{ref}|² + Φ ≥ 0`` are removed, Φ being the
-potential of the current set; the potential of the survivors is then updated
-by subtracting the removed systems' contribution, O(n·n_removed). The
-iteration stops when a pass removes nothing (Springel et al. 2001,
-doi:10.1046/j.1365-8711.2001.04912.x). `potential` may pass the potential of
-every system from all the others when it is already known (it is not
-modified).
+Self-bound subset of the systems by iterative energetic unbinding. A system
+belongs to the set when ``½|V − v_\\mathrm{ref}|² + Φ < 0``, Φ being the
+potential at the system of the current set and ``v_\\mathrm{ref}`` the
+mass-weighted mean velocity of that set. Every system handed in is tested at
+every pass, so a system removed in one pass can return in a later one, and the
+result is a set that a further pass leaves unchanged. A pass removes the
+members that are unbound and admits the other systems that are bound; it does
+both at once only when that lowers the energy ``T + W`` of the set in its own
+frame, which makes the iteration end.
+
+The first pass needs a reference velocity from outside the set, and two are
+tried. The mean velocity of all systems is the frame of a bound pair of
+clusters and of a small system. The mean velocity of the more strongly bound
+half of the systems, by potential, is not moved by unbound bodies that carry
+momentum, such as kept escapers or the ejecta of a merger. Of the two results
+a converged one is preferred, then the one of lower energy. The potential is
+kept for every system and updated by the systems that left and entered the
+set, `O(n·n_changed)` per pass.
+
+A snapshot can hold more than one such set: two self-bound objects, or a close
+pair that is not reduced to its centre of mass and escapes, which stays or
+leaves as a whole. The routine then returns the set of lower energy among
+those its two starts reach. The energy criterion is that of the unbinding of
+Springel et al. 2001 (doi:10.1046/j.1365-8711.2001.04912.x), whose procedure
+removes particles only; the re-admission, the two starts and the choice by
+energy are this routine's. `potential` may pass the potential of every system
+from all the others when it is already known (it is not modified).
 
 The snapshot form reduces the regularised pairs of the snapshot among the
 stars `idx` to their centres of mass first; a pair with only one component in
@@ -446,47 +467,136 @@ function bound_set(
     max_passes ≥ 1 || throw(ArgumentError("max_passes must be ≥ 1, got $max_passes"))
     min_members ≥ 2 || throw(ArgumentError("min_members must be ≥ 2, got $min_members"))
     n = length(sys.mass)
-    Φ =
+    Φ_all =
         potential === nothing ? pair_potential(sys.pos, sys.mass; backend = backend) :
         Vector{Float64}(potential)
-    length(Φ) == n || throw(DimensionMismatch("potential has $(length(Φ)) entries for $n systems"))
-    set = collect(1:n)
+    length(Φ_all) == n ||
+        throw(DimensionMismatch("potential has $(length(Φ_all)) entries for $n systems"))
+    v_all, v_core = _start_velocities(sys, Φ_all)
+    kw = (; max_passes = max_passes, min_members = min_members, backend = backend)
+    result = _unbind(sys, Φ_all, v_all; kw...)
+    other = _unbind(sys, Φ_all, v_core; kw...)
+    # The second start replaces the first only when strictly better.
+    _bound_order(other) < _bound_order(result) && (result = other)
+    if result.status === :pass_limit
+        passes = result.passes
+        set = result.systems
+        @warn "Bound set not converged after $passes passes ($(length(set)) systems left); raise [postprocess] bound_max_passes"
+    end
+    return result
+end
+
+"""
+    _start_velocities(sys, Φ_all) -> (v_all, v_core)
+
+Reference velocities of the first unbinding pass. `v_all`, the mass-weighted
+mean velocity of all systems, is the frame of a bound pair of clusters and of a
+small system. `v_core`, that of the `cld(n, 2)` systems of lowest `Φ_all` (ties
+by the lower index), is not moved by unbound bodies that carry momentum, such
+as kept escapers or the ejecta of a merger.
+"""
+function _start_velocities(sys::SystemSet, Φ_all::Vector{Float64})::NTuple{2,NTuple{3,Float64}}
+    n = length(sys.mass)
+    core = sortperm(Φ_all)[1:cld(n, 2)]
+    return (_mean_velocity(sys, collect(1:n)), _mean_velocity(sys, core))
+end
+
+"""Rank of an unbinding result: status (converged, pass limit, dissolved), then ``T + W``."""
+function _bound_order(b::BoundSet)::Tuple{Int,Float64}
+    rank = b.status === :converged ? 0 : b.status === :pass_limit ? 1 : 2
+    return (rank, b.kinetic + b.potential)
+end
+
+"""Energy ``Σ m (½|V − v|² + ½Φ)`` of the members in their own frame, v their mean velocity."""
+function _set_energy(sys::SystemSet, member::BitVector, Φ::Vector{Float64})::Float64
+    set = findall(member)
+    v = _mean_velocity(sys, set)
+    H = 0.0
+    @inbounds for s in set
+        v2 = (sys.vel[1, s] - v[1])^2 + (sys.vel[2, s] - v[2])^2 + (sys.vel[3, s] - v[3])^2
+        H += sys.mass[s] * (0.5 * v2 + 0.5 * Φ[s])
+    end
+    return H
+end
+
+"""
+    _unbind(sys, Φ_all, v_start; max_passes, min_members, backend) -> BoundSet
+
+Unbinding iteration of [`bound_set`](@ref) from one start: `Φ_all` is the
+potential of every system from all the others (not modified), `v_start` the
+reference velocity of the first pass; later passes take the mass-weighted mean
+velocity of the members. Each pass evaluates ``E = ½|V − v|² + Φ`` of every
+system, Φ from the current members; members with ``E ≥ 0`` leave, other
+systems with ``E < 0`` enter. The iteration converges on a pass after the first
+that changes nothing. Does not warn on the pass limit.
+"""
+function _unbind(
+    sys::SystemSet,
+    Φ_all::Vector{Float64},
+    v_start::NTuple{3,Float64};
+    max_passes::Integer,
+    min_members::Integer,
+    backend,
+)::BoundSet
+    n = length(sys.mass)
+    member = trues(n)
+    # Potential at every system, member or not, of the current members other than itself.
+    Φ = copy(Φ_all)
     passes = 0
     status = :pass_limit
     while passes < max_passes
-        if length(set) < min_members
+        if count(member) < min_members
             status = :dissolved
             break
         end
         passes += 1
-        vref = _mean_velocity(sys, set)
-        keep = BitVector(undef, length(set))
-        @inbounds for (q, s) in enumerate(set)
-            v2 =
-                (sys.vel[1, s] - vref[1])^2 +
-                (sys.vel[2, s] - vref[2])^2 +
-                (sys.vel[3, s] - vref[3])^2
-            keep[q] = 0.5 * v2 + Φ[s] < 0
+        v = passes == 1 ? v_start : _mean_velocity(sys, findall(member))
+        E = Vector{Float64}(undef, n)
+        @inbounds for s in 1:n
+            v2 = (sys.vel[1, s] - v[1])^2 + (sys.vel[2, s] - v[2])^2 + (sys.vel[3, s] - v[3])^2
+            E[s] = 0.5 * v2 + Φ[s]
         end
-        if all(keep)
+        # A member leaves unless its energy is negative: a NaN does not keep it.
+        out = findall(s -> member[s] && !(E[s] < 0), 1:n)
+        into = findall(s -> !member[s] && E[s] < 0, 1:n)
+        if isempty(out) && isempty(into)
+            # The first pass tests in the start velocity, not in the frame of the set.
+            passes > 1 || continue
             status = :converged
             break
         end
-        removed = set[.!keep]
-        set = set[keep]
-        isempty(set) && continue
-        ΔΦ = pair_potential(
-            sys.pos[:, set],
-            sys.pos[:, removed],
-            sys.mass[removed];
-            backend = backend,
-        )
-        @inbounds for (q, s) in enumerate(set)
-            Φ[s] -= ΔΦ[q]
+        # Removing the unbound members does not raise the energy H of the set in its own
+        # frame, and admitting the bound outsiders lowers it. Both at once need not: two
+        # bodies bound only through each other, one of them a member, would change places
+        # for ever, so that move is made only when it lowers H. H then falls from pass to
+        # pass over a finite number of sets.
+        ΔΦ_out =
+            isempty(out) ? Float64[] :
+            pair_potential(sys.pos, sys.pos[:, out], sys.mass[out]; backend = backend)
+        ΔΦ_in =
+            isempty(into) ? Float64[] :
+            pair_potential(sys.pos, sys.pos[:, into], sys.mass[into]; backend = backend)
+        if isempty(into)
+            member[out] .= false
+            Φ .-= ΔΦ_out
+        elseif isempty(out)
+            member[into] .= true
+            Φ .+= ΔΦ_in
+        else
+            trial = copy(member)
+            trial[out] .= false
+            trial[into] .= true
+            Φ_trial = Φ .- ΔΦ_out .+ ΔΦ_in
+            if _set_energy(sys, trial, Φ_trial) < _set_energy(sys, member, Φ)
+                copyto!(member, trial)
+                copyto!(Φ, Φ_trial)
+            else
+                member[out] .= false
+                Φ .-= ΔΦ_out
+            end
         end
     end
-    status === :pass_limit &&
-        @warn "Bound set not converged after $passes passes ($(length(set)) systems left); raise [postprocess] bound_max_passes"
+    set = findall(member)
     vref = isempty(set) ? (NaN, NaN, NaN) : _mean_velocity(sys, set)
     T = 0.0
     W = 0.0

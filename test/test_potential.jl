@@ -35,6 +35,32 @@ function _kepler_relative(M, a, e, E)
     return x, v
 end
 
+"""Potential at every body of the members of `set` other than itself, by a plain double sum (`G = 1`)."""
+function _plain_potential(mass, pos, set)
+    Φ = zeros(length(mass))
+    for i in eachindex(mass), j in set
+        j == i && continue
+        Φ[i] -=
+            mass[j] /
+            sqrt((pos[1, i] - pos[1, j])^2 + (pos[2, i] - pos[2, j])^2 + (pos[3, i] - pos[3, j])^2)
+    end
+    return Φ
+end
+
+"""
+Members of `set` with `E ≥ 0` and other bodies with `E < 0`, `E = ½|v − v(set)|² + Φ(set)`, by plain
+sums: `(0, 0)` for a fixed point of the unbinding.
+"""
+function _bound_certificate(mass, pos, vel, set)
+    Φ = _plain_potential(mass, pos, set)
+    M = sum(mass[set])
+    v = [sum(mass[set] .* vel[k, set]) / M for k in 1:3]
+    E = [0.5 * sum(abs2, vel[:, i] .- v) + Φ[i] for i in eachindex(mass)]
+    member = falses(length(mass))
+    member[set] .= true
+    return count(i -> E[i] ≥ 0, set), count(i -> !member[i] && E[i] < 0, eachindex(mass))
+end
+
 @testset "Potential provider" begin
     using StableRNGs
     # Two and three bodies against closed forms.
@@ -306,6 +332,141 @@ end
     split = bound_set(snap_p, vcat(1, 3:(N + 2)))
     @test split.excluded == [1]
     @test !(1 in split.stars)
+end
+
+@testset "Bound set among unbound bodies that carry momentum" begin
+    using StableRNGs
+    N = 2000
+    a = 3π / 16
+    pos, vel = sample_plummer(N, a; rng = StableRNG(11))
+    mass = fill(1.0 / N, N)
+    own = collect(1:N)
+    # Every star of this sample is bound in the model's own frame and potential.
+    @test _bound_certificate(mass, pos, vel, own) == (0, 0)
+    v_own = [sum(mass .* vel[k, :]) for k in 1:3]
+    σ = sqrt(sum(mass[i] * sum(abs2, vel[:, i] .- v_own) for i in 1:N))
+    T_own = 0.5 * σ^2
+    W_own = 0.5 * sum(mass .* _plain_potential(mass, pos, own))
+
+    # A distant body of a tenth of the model's mass at the speed that puts the mean velocity of all
+    # bodies Δ = f V / (1 + f) from the model's: the bound set is the model, whatever Δ/σ.
+    f = 0.1
+    for ratio in (0.5, 1.5, 3.0, 10.0)
+        V = ratio * σ * (1 + f) / f
+        m_all = vcat(mass, f)
+        x_all = hcat(pos, [200.0, 0.0, 0.0])
+        v_all = hcat(vel, v_own .+ [0.0, V, 0.0])
+        v_mean = [sum(m_all .* v_all[k, :]) / sum(m_all) for k in 1:3]
+        @test sqrt(sum(abs2, v_mean .- v_own)) ≈ ratio * σ
+        @test _bound_certificate(m_all, x_all, v_all, own) == (0, 0)
+        b = bound_set(m_all, x_all, v_all)
+        @test b.status === :converged
+        @test b.stars == own
+        @test collect(b.v_ref) ≈ v_own atol = 1e-12
+        @test b.kinetic ≈ T_own rtol = 1e-10
+        @test b.potential ≈ W_own rtol = 1e-10
+        # Galilean invariance.
+        @test bound_set(m_all, x_all, v_all .+ [3.0, -7.0, 11.0]).stars == own
+    end
+
+    # The same momentum in 200 bodies whose velocity dispersion (0.5) is far above the escape speed of
+    # their group (≈ 0.1).
+    rng = StableRNG(12)
+    n_g = 200
+    for ratio in (0.5, 1.5, 3.0)
+        V = ratio * σ * (1 + f) / f
+        m_all = vcat(mass, fill(f / n_g, n_g))
+        x_all = hcat(pos, [200.0, 0.0, 0.0] .+ 20.0 .* randn(rng, 3, n_g))
+        v_all = hcat(vel, v_own .+ [0.0, V, 0.0] .+ 0.5 .* randn(rng, 3, n_g))
+        @test _bound_certificate(m_all, x_all, v_all, own) == (0, 0)
+        b = bound_set(m_all, x_all, v_all)
+        @test b.status === :converged
+        @test b.stars == own
+    end
+
+    # Marginal systems: the model with stars injected at twice the local escape speed. The result is a
+    # fixed point with both halves of the certificate.
+    rng = StableRNG(5)
+    p5, v5 = sample_plummer(N, a; rng = rng)
+    n_inj = 100
+    pinj, _ = sample_plummer(n_inj, a; rng = rng)
+    vinj = similar(pinj)
+    for i in 1:n_inj
+        r = sqrt(sum(abs2, pinj[:, i]))
+        u = randn(rng, 3)
+        vinj[:, i] = 2 * sqrt(2 / sqrt(r^2 + a^2)) .* u ./ sqrt(sum(abs2, u))
+    end
+    m_inj = fill(1.0 / N, N + n_inj)
+    x_inj = hcat(p5, pinj)
+    v_inj = hcat(v5, vinj)
+    b_inj = bound_set(m_inj, x_inj, v_inj)
+    @test b_inj.status === :converged
+    @test _bound_certificate(m_inj, x_inj, v_inj, b_inj.stars) == (0, 0)
+
+    # A bound two-body orbit: the more bound half of two bodies is one of them, and its velocity is not
+    # the frame of the pair. Both stars are bound at every phase.
+    m_k = [0.6, 0.4]
+    for E in range(0, 2π; length = 9)[1:8]
+        x, u = _kepler_relative(1.0, 1.0, 0.5, E)
+        x_k = hcat(-m_k[2] .* x, m_k[1] .* x)
+        v_k = hcat(-m_k[2] .* u, m_k[1] .* u)
+        @test 0.5 * sum(abs2, u) - 1 / sqrt(sum(abs2, x)) < 0
+        b_k = bound_set(m_k, x_k, v_k; min_members = 2)
+        @test b_k.status === :converged
+        @test b_k.stars == [1, 2]
+    end
+
+    # Two models of equal mass on a bound orbit, the second ten times more compact: nearly all of its
+    # stars lie deeper in the potential than any star of the first, so the more bound half is the second
+    # model. The bound set is the pair.
+    rng = StableRNG(21)
+    p1, v1 = sample_plummer(N, a; rng = rng)
+    p2, v2 = sample_plummer(N, 0.1a; rng = rng)
+    sep = 4a
+    v_rel = sqrt(2 * (1 - 0.6) / sep)      # apocentre of a two-body orbit of total mass 2, e = 0.6
+    m_p = fill(1.0 / N, 2N)
+    x_p = hcat(p1 .- [sep / 2, 0.0, 0.0], p2 .+ [sep / 2, 0.0, 0.0])
+    v_p = hcat(v1 .- [0.0, v_rel / 2, 0.0], v2 .+ [0.0, v_rel / 2, 0.0])
+    deeper = sortperm(_plain_potential(m_p, x_p, 1:(2N)))[1:N]
+    @test count(>(N), deeper) ≥ 0.95N
+    b_p = bound_set(m_p, x_p, v_p)
+    @test b_p.status === :converged
+    @test _bound_certificate(m_p, x_p, v_p, b_p.stars) == (0, 0)
+    @test count(≤(N), b_p.stars) ≥ 0.98N
+    @test count(>(N), b_p.stars) ≥ 0.98N
+
+    # A configuration on which passes that replace the whole set at once alternate for ever. The more
+    # bound half of the model moves at +s along x and the other half at −s, and a distant unbound body
+    # puts the mean velocity of all bodies at +s as well: both start velocities are s from the mean
+    # velocity of the set that the first pass leaves. A distant pair of unequal masses, not reduced to
+    # its centre of mass: each star is bound only through the other, and the heavier one is unbound at
+    # +s and bound in the frame of the set. Whole-set passes then hold the heavier star without the
+    # lighter and the lighter without the heavier in turn.
+    s = 0.05
+    w = 2.0
+    order = sortperm(_plain_potential(mass, pos, own))
+    v_s = copy(vel)
+    v_s[1, order[1:(N ÷ 2)]] .+= s
+    v_s[1, order[(N ÷ 2 + 1):N]] .-= s
+    D = 50.0
+    m_heavy, m_light = 1e-6, 1e-7
+    d = m_light / (0.5 * w^2 + 0.5 * w * s - 1 / D)
+    m_c = vcat(mass, [m_heavy, m_light, f])
+    x_c = hcat(pos, [D, 0.0, 0.0], [D, d, 0.0], [0.0, 200.0, 0.0])
+    v_c = hcat(v_s, [-w, 0.0, 0.0], [-w, 0.0, 4.0], [s * (1 + f) / f, 0.0, 0.0])
+    heavy, light = N + 1, N + 2
+    # The model alone, with its two halves counter-moving, keeps every star.
+    @test _bound_certificate(mass, pos, v_s, own) == (0, 0)
+    # Neither star of the pair is bound to the model alone; with one of them a member the other is
+    # bound and the member is not, so a whole-set pass exchanges them.
+    @test _bound_certificate(m_c, x_c, v_c, own) == (0, 0)
+    @test _bound_certificate(m_c, x_c, v_c, vcat(own, heavy)) == (1, 1)
+    @test _bound_certificate(m_c, x_c, v_c, vcat(own, light)) == (1, 1)
+    b_c = @test_logs min_level = Base.CoreLogging.Warn bound_set(m_c, x_c, v_c)
+    @test b_c.status === :converged
+    @test _bound_certificate(m_c, x_c, v_c, b_c.stars) == (0, 0)
+    @test (heavy in b_c.stars) == (light in b_c.stars)
+    @test !((N + 3) in b_c.stars)
 end
 
 @testset "Snapshot integrals" begin
