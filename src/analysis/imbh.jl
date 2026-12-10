@@ -556,8 +556,10 @@ engine before fork tag v2026.07.30 does not hold; left out by the reader as
 a chain member of such a file whose name could not be restored; or written
 with its mass at the engine's ghost coordinate, as the members of a merged
 hierarchy of four or more bodies are) are skipped and counted in
-one `@info`; the members of a chain and those of a merged hierarchy are in
-`conf.3` with their own mass, position and velocity. `ArgumentError` for an empty `snaps`, a `name` not in
+one `@info`. The members of a chain, of a merged triple and of a merged
+quadruple of two pairs are in `conf.3` with their own mass, position and
+velocity; those of a larger merged hierarchy are not, and an IMBH inside one
+has no row. `ArgumentError` for an empty `snaps`, a `name` not in
 `imbh_names`, a `host` outside `0` to the number of clusters, or a negative
 `coalescence_index`; `DimensionMismatch` for `bound_sets` of another length
 than `snaps`.

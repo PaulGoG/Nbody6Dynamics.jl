@@ -48,7 +48,10 @@ star is kept. A file written by an engine before fork tag v2026.07.30 while a
 chain regularisation is active carries one chain member under the name 0; the
 star is kept under that name, which is no name: products that go by name need
 `read_all_conf3`, which restores it from the neighbouring snapshots or leaves
-the star out. Throws `ArgumentError` when the header pair count is
+the star out. A member of a merged hierarchy of four or more bodies is kept as
+the engine writes it as well, with a mass at the ghost coordinate (first
+coordinate 10⁶ N-body lengths) and at rest; `read_all_conf3` reads it as a
+massless ghost. Throws `ArgumentError` when the header pair count is
 inconsistent with the number of entries.
 """
 function read_conf3(path::AbstractString)::Snapshot
