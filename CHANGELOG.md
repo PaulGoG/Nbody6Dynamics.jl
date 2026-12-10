@@ -4,6 +4,40 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Fixed
+
+- `bound_set` lost bound stars when unbound bodies of the snapshot carried momentum. The unbinding started in
+  the mean velocity of every system it was given and never took back a system it had removed; a bound star
+  moving against the offset between that velocity and the cluster's was removed in the first pass and stayed
+  out, with the status still `converged`. Three kinds of run are affected.
+  With `escapers = "keep"` the cluster recoils against its escapers, natal kicks above all: at a recoil of 0.2
+  to 0.4 of the cluster's velocity dispersion the set was 0.1 to 1 % of its mass short, at 1.5 it held 60 % of the
+  bound mass with a half-mass radius 25 % too small (clusters of 8192 stars over 100 Myr).
+  After a merger the unbound ejecta carry momentum although the engine removes escapers: 1.2 % of the mass
+  70 Myr into a merger of two clusters of 4096 stars, 0.1 % in a merger of three clusters of 2×10⁴.
+  Inside the stars of one progenitor of a merger, the selection behind the self-bound masses of
+  `merger_epochs`, the stripped members move with the other cluster: the self-bound mass of a progenitor was up
+  to a third too low (0.256 of the snapshot's mass where it is 0.389). The epochs themselves (contact, core
+  coalescence, dissolution, regimes) are the same on the five runs with two to five clusters that were
+  compared.
+  Single clusters with the engine's removal of escapers are unchanged: identical sets in 20 snapshots of five
+  runs, with and without stellar evolution, a tide and primordial binaries.
+  The routine now tests every system at every pass, removes the unbound members and admits the bound
+  outsiders, the two at once only when that lowers the energy of the set in its own frame, and ends at a set
+  that a further pass leaves unchanged. The first pass is made from two reference velocities, the mean velocity
+  of all systems and that of the more strongly bound half by potential, and the result of lower energy is
+  returned; the second does not follow distant bodies, the first is the frame of a bound pair of clusters and of
+  a system of a few bodies. `converged` now states that no member is unbound and no other system is bound.
+  Signature, keywords and the fields of `BoundSet` are as before; `bound_max_passes` holds for each start.
+  Every product that reads a bound set changes on an affected run: bound mass, `T`, `W` and angular momentum of
+  the bound set in `snapshot_integrals.csv`, the terms and rotation measures of `angular_momentum.csv`, the
+  remnant diagnostics, `equipartition.csv`, the bound binary population, the progenitor budget and the merger
+  tree, the virial and bound-set entries of `validity.toml`, and the figures drawn from them. For two
+  self-bound objects that pass each other with more kinetic energy than the lesser one's binding energy the
+  set is now the more bound object, where a stripped union of both was returned.
+
 ## [0.14.1] — 2026-12-08
 
 ### Fixed
