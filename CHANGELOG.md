@@ -26,7 +26,7 @@ entries say so.
     speed at that distance, in 85 of 174 snapshots, and moved the centre of mass of the set by its mass fraction
     times 10⁶ lengths: 230 to 260 N-body lengths for two stars, 1.4 × 10⁴ for an IMBH;
   - an IMBH inside such a hierarchy had trajectory rows at 10⁶ pc, 2 and 3 rows in two runs, whose wandering
-    radius about the density centre came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc in place of 0.061 and 0.071 pc;
+    radius about the density centre came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc in place of 0.061 and 0.068 pc;
   - a star of an absorbed pair stood in one snapshot with 243 N-body velocity units.
 - The IMBH products follow from the same reading. An IMBH that is a ghost of such a hierarchy has no row. One
   that is the first star of the slot has its row at the centre of mass of its inner system, with that system's
