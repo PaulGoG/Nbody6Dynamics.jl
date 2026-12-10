@@ -4,6 +4,36 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Fixed
+
+- A snapshot written while a chain regularisation is active lacked one body in every product. The engine
+  restores its chain members for `conf.3`, but tags before `v2026.07.30` wrote one of them under the name 0,
+  and the reader dropped that entry as if it were a centre-of-mass body (the known issue of 0.15.0).
+  `read_conf3` keeps the star, and `read_all_conf3` gives it its name back from the nearest snapshots without
+  such a star: the name that is absent from the snapshot, or that of a massless ghost of it, whose mass there
+  equals the mass of the unnamed star. The name stays 0 when that does not single out one name (equal masses
+  beside a ghost, a mass changed by stellar evolution beside other absent names), and one log line gives the
+  counts. On the runs at hand: both snapshots of a 650 Myr chain run are restored and the trajectory of its
+  IMBH has its missing row; 57 of 61 such snapshots across fourteen runs are restored.
+- The same engine tags wrote more than the name wrongly, which no reader can repair: when the slot of another
+  chain member came before the unnamed one in the engine's arrays, that member's data were written into the
+  unnamed slot, its own slot stayed a massless ghost, and the data of the member that belonged there were not
+  written; the components of a tight pair that a chain holds as one body were written massless. In planted
+  models with a heavy body and many pairs this is the case in three quarters of the snapshots with a chain, and up
+  to 6 % of the mass is missing from one snapshot; in the 650 Myr runs with an IMBH it is the case in none. Such
+  files are read as they are; with the engine pin of this release the files are complete.
+- An IMBH whose snapshot entry is massless (a body absorbed in a merger, or a chain member whose data an older
+  file does not hold) counts as absent from that snapshot in the IMBH products. It gave a row at the engine's
+  ghost coordinate.
+
+### Changed
+
+- Engine pin `v2026.07.30` (fork). `conf.3` carries every member of an active chain in its own slot under its
+  own name, and a tight pair inside a chain with the masses of its components; nothing else of the engine's
+  output changes, and the integration is the same.
+
 ## [0.15.0] — 2026-12-10
 
 ### Changed

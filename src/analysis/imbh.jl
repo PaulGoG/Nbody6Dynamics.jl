@@ -216,9 +216,9 @@ velocity of the IMBH is that of the body plus its motion about the partner,
 which does not scale. In a merged hierarchy the IMBH has companions and no KS
 partner: the body is then the IMBH alone and its velocity carries the motion
 about them. The same holds while the IMBH is a member of an active chain,
-which a snapshot does not mark. The chain member that the engine writes under
-the name 0 is dropped by the reader: an IMBH in that place has no row for that
-snapshot.
+which a snapshot does not mark. An IMBH whose entry is a massless ghost (a body
+absorbed in a merger, or a chain member whose data a file of an engine before
+fork tag v2026.07.30 does not hold) has no row for that snapshot.
 """
 Base.@kwdef struct IMBHState
     time_nb::Float64
@@ -547,11 +547,11 @@ than `min_members` reference stars) keeps the time, the index, the masses,
 the pair flags and the counts, with `NaN` in every offset, velocity and
 radius.
 
-Snapshots without the IMBH (removed as an escaper, merged into another body,
-or written under the name 0 as a member of an active chain, an entry the
-reader drops) are skipped and counted in one `@info`; the other members of a
-chain and those of a merged hierarchy are in `conf.3` with their own mass,
-position and velocity. `ArgumentError` for an empty `snaps`, a `name` not in
+Snapshots without the IMBH (removed as an escaper, or present as a massless
+ghost: merged into another body, or a chain member whose data a file of an
+engine before fork tag v2026.07.30 does not hold) are skipped and counted in
+one `@info`; the members of a chain and those of a merged hierarchy are in
+`conf.3` with their own mass, position and velocity. `ArgumentError` for an empty `snaps`, a `name` not in
 `imbh_names`, a `host` outside `0` to the number of clusters, or a negative
 `coalescence_index`; `DimensionMismatch` for `bound_sets` of another length
 than `snaps`.
