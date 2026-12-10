@@ -180,7 +180,10 @@ of the inner binary, star 2k the outer body, and the second inner component is
 written among the single stars; the binary is then (2k − 1, j), j the star
 nearest to 2k − 1 (Euclidean distance, ties to the lower index) among the
 massive stars that are not KS components, counted in `n_hierarchies`, and the
-outer body 2k is a single. Level `:bound` takes the pairs of
+outer body 2k is a single. When that star lies farther from 2k − 1 than star 2k
+does, it is not the second inner component (the file holds none among the
+singles: a quadruple of two pairs, a hierarchy of a hierarchy), no binary is
+formed for the slot, and both its stars are singles. Level `:bound` takes the pairs of
 [`bound_pairs`](@ref); the inner pair of a stable triple is a binary and its
 outer body a single. Every other star is a single. A binary has the mass m₁ + m₂ and the position
 of its centre of mass; its primary is the heavier component and
@@ -607,8 +610,8 @@ function _bpop_components(
             end
             # Merged hierarchy: 2k − 1 is the first inner component, 2k the
             # outer body (a single); the second inner component is the nearest
-            # massive star outside the KS slots
-            j = _bpop_nearest_single(snap, a, n_ks, claimed)
+            # massive star outside the KS slots, when it lies inside the slot
+            j = _bpop_second_inner(snap, p, n_ks, claimed)
             (j == 0 || !massive(a, j)) && continue
             claimed[j] = true
             push!(comps, (a, j))
@@ -625,6 +628,21 @@ function _bpop_components(
         push!(hierarchy, p.hierarchy)
     end
     return comps, hierarchy
+end
+
+# Column of the second inner component of the merged hierarchy in slot `p` of the pair
+# listing: the massive, unclaimed single nearest to the slot's first star, when it lies no
+# farther from that star than the slot's second star does; 0 otherwise. The inner pair of a
+# hierarchy is closer than its outer body. The condition fails where the file does not hold
+# the second inner component among the singles: in a quadruple of two pairs (the engine
+# writes it into the slot's second column) and in a hierarchy of a hierarchy (its ghosts have
+# no position), where the nearest single is an unrelated star.
+function _bpop_second_inner(snap::Snapshot, p::Int, n_ks::Int, claimed::BitVector)::Int
+    a = 2p - 1
+    j = _bpop_nearest_single(snap, a, n_ks, claimed)
+    j == 0 && return 0
+    d2(i, k) = sum(d -> (Float64(snap.pos[d, i]) - Float64(snap.pos[d, k]))^2, 1:3)
+    return d2(a, j) ≤ d2(a, a + 1) ? j : 0
 end
 
 # Index of the massive, unclaimed star beyond the KS components (index > n_ks)

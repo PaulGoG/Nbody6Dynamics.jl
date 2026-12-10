@@ -439,70 +439,192 @@ end
 
     # 9. Leaving unnamed stars out keeps the block of pair components whole, and a snapshot without one is
     #    returned as it is
-    # 9b. A star written with a mass at the ghost coordinate, at rest (a member of a merged hierarchy of four or
-    #     more bodies, whose mass the engine restores for the snapshot and whose position it does not): the
-    #     series reads it as a massless ghost and says so; one file read alone keeps it as written. A star that
-    #     moves through that coordinate, a star at rest elsewhere and a massless ghost are left as they are.
+    # 9b. Members of merged hierarchies of four or more bodies, which the engine writes without their own data.
+    #     A star with a mass at the ghost coordinate is a ghost in the series; one file read alone keeps it as
+    #     written. With KZ(31) > 0 the engine's centre-of-mass correction shifts the ghost before it is written
+    #     (10⁶ − Δx, velocity −Δv). A body that travelled to that coordinate (speed 50), a star at rest at
+    #     another distant coordinate, a star at rest in the cluster and a massless ghost are left as they are.
     d9b = joinpath(TESTDIR, "chain_parked")
-    function write_parked(k, parked::Bool)
-        path = plain(d9b, k)
-        s = read_conf3(path)
-        pos = copy(s.pos)
-        vel = copy(s.vel)
-        mass = copy(s.mass)
-        if parked
-            pos[:, 3] .= Float32[1.0f6, 0, 0]      # parked with its mass
-            vel[:, 3] .= 0
-            pos[:, 5] .= Float32[1.0f6, 2, -1]     # at that coordinate, moving
-            vel[:, 5] .= Float32[0, 0.25, 0]
-            pos[:, 6] .= Float32[2.0f5, 0, 0]      # at rest at another distant coordinate
-            vel[:, 6] .= 0
-            vel[:, 7] .= 0                         # at rest inside the cluster
-            pos[:, 8] .= Float32[1.0f6, 0, 0]      # a massless ghost
-            vel[:, 8] .= 0
-            mass[8] = 0
-        end
+    # one file from explicit entries: `mass`, `pos`, `vel`, `names` hold the stars and then the pair entries
+    function write_entries(dir, k, names, mass, pos, vel; npairs = 0)
+        mkpath(dir)
+        ntot = length(names)
+        path = joinpath(dir, "conf.3_$(k)")
         open(path, "w") do io
-            _write_fortran_record(io, Int32[n, 1, 1, 20])
+            _write_fortran_record(io, Int32[ntot, 1, 1, 20])
             params = zeros(Float32, 20)
             params[1] = Float32(k)
+            params[2] = Float32(npairs)
             _write_fortran_record(
                 io,
                 vcat(
                     params,
-                    mass,
-                    fill(1.0f0, n),
-                    zeros(Float32, n),
-                    vec(pos),
-                    vec(vel),
-                    fill(-0.5f0, n),
-                    reinterpret(Float32, Int32.(1:n)),
+                    Float32.(mass),
+                    fill(1.0f0, ntot),
+                    zeros(Float32, ntot),
+                    vec(Float32.(pos)),
+                    vec(Float32.(vel)),
+                    fill(-0.5f0, ntot),
+                    reinterpret(Float32, Int32.(names)),
                 ),
             )
         end
         return path
+    end
+    function write_parked(k, parked::Bool)
+        s = read_conf3(plain(d9b, k))
+        pos = copy(s.pos)
+        vel = copy(s.vel)
+        mass = copy(s.mass)
+        if parked
+            pos[:, 3] .= Float32[1.0f6, 0, 0]          # at the ghost coordinate, at rest, with its mass
+            vel[:, 3] .= 0
+            pos[:, 4] .= Float32[1.0f6 - 0.25f0, 0.5, 0]   # the same after a centre-of-mass correction
+            vel[:, 4] .= Float32[3.0f-10, -1.0f-9, 0]
+            pos[:, 5] .= Float32[1.0f6, 2, -1]         # a body that travelled there
+            vel[:, 5] .= Float32[40, 30, 0]
+            pos[:, 6] .= Float32[2.0f5, 0, 0]          # at rest at another distant coordinate
+            vel[:, 6] .= 0
+            vel[:, 7] .= 0                             # at rest inside the cluster
+            pos[:, 8] .= Float32[1.0f6, 0, 0]          # a massless ghost
+            vel[:, 8] .= 0
+            mass[8] = 0
+        end
+        return write_entries(d9b, k, 1:n, mass, pos, vel)
     end
     write_parked(1, false)
     path_parked = write_parked(2, true)
     write_parked(3, true)
     raw_parked = read_conf3(path_parked)
     @test raw_parked.mass[3] == masses[3] && raw_parked.pos[1, 3] == 1.0f6
-    @test Nbody6Dynamics._is_parked(raw_parked, 3)
+    @test Nbody6Dynamics._is_parked(raw_parked, 3) && Nbody6Dynamics._is_parked(raw_parked, 4)
     @test !any(i -> Nbody6Dynamics._is_parked(raw_parked, i), (1, 5, 6, 7, 8))
     msg =
-        r"2 snapshots carry a star with a mass at the engine's ghost coordinate.*: 2 such entries read as massless ghosts"
+        r"2 snapshots hold members of merged hierarchies of four or more bodies.*: 4 entries at the ghost coordinate and 0 stars of ghost pairs read as massless, the first star of 0 slots"
     snaps = @test_logs (:info, msg) match_mode = :any read_series(d9b)
     @test snaps[1].mass == masses
     for k in (2, 3)
-        @test snaps[k].mass == Float32[0.11, 0.12, 0, 0.14, 0.15, 0.16, 0.17, 0]
+        @test snaps[k].mass == Float32[0.11, 0.12, 0, 0, 0.15, 0.16, 0.17, 0]
         @test snaps[k].name == Int32.(1:n)
         @test snaps[k].pos == read_conf3(joinpath(d9b, "conf.3_$(k)")).pos
     end
     @test read_all_conf3(d9b; threaded = true)[2].mass == snaps[2].mass
+    # the limits themselves: a body at the ghost coordinate just above the speed limit, and one just outside
+    # the window, are bodies
+    edge = read_conf3(plain(joinpath(TESTDIR, "chain_edge"), 1))
+    edge.pos[:, 1] .= Float32[1.0f6, 0, 0]
+    edge.vel[:, 1] .= Float32[1.01, 0, 0]
+    edge.pos[:, 2] .= Float32[1.0f6 + 1.1f3, 0, 0]
+    edge.vel[:, 2] .= 0
+    edge.pos[:, 3] .= Float32[1.0f6 - 0.9f3, 0, 0]
+    edge.vel[:, 3] .= Float32[0.6, 0.6, 0.5]
+    @test [Nbody6Dynamics._is_parked(edge, i) for i in 1:3] == [false, false, true]
     # a series without such a star: no line about it
     d9c = joinpath(TESTDIR, "chain_none")
     foreach(k -> plain(d9c, k), 1:2)
     @test_logs min_level = Base.CoreLogging.Info read_series(d9c)
+
+    # 9c. The same with the pair listing. Engine arrays of a quartet [[B(1,5),S₆],S₂']: the slot's first star
+    #     (name 1) stands for the inner triple, the second carries the fourth body; output.F writes m₁ + m₅ on
+    #     star 1 and the masses of stars 5 and 6 at the ghost coordinate. The slot's name is that of a
+    #     hierarchy of a hierarchy (−2 N₀ − 1 with N₀ = 8), its entry carries the mass of all four. The series
+    #     gives star 1 the mass of the inner triple (entry less second star) and reads 5 and 6 as ghosts. A
+    #     second pair is a ghost pair (entry without mass) whose star 4 got a mass at a stale place: a ghost.
+    d9d = joinpath(TESTDIR, "chain_quartet")
+    function quartet(k; name_slot, entry_mass, parked, ghost_pair_mass)
+        m = Float32[
+            0.11 + 0.15,
+            0.12,
+            0,
+            ghost_pair_mass,
+            parked ? 0.15 : 0,
+            parked ? 0.16 : 0,
+            0.17,
+            0.18,
+        ]
+        pos = zeros(Float32, 3, n + 2)
+        vel = zeros(Float32, 3, n + 2)
+        for i in 1:n
+            pos[:, i] .= Float32[0.1f0 * i, 0.5f0 * k, -0.1f0 * i]
+            vel[:, i] .= 0.01f0 * i
+        end
+        for i in (5, 6)
+            pos[:, i] .= Float32[1.0f6, 0, 0]
+            vel[:, i] .= 0
+        end
+        vel[:, 4] .= Float32[150, 0, 0]                # stale velocity of a ghost pair's star
+        pos[:, n + 2] .= Float32[1.0f6, 0, 0]          # the ghost pair's entry
+        return write_entries(
+            d9d,
+            k,
+            vcat(1:n, name_slot, 7),                   # the ghost pair's entry carries a star's name
+            vcat(m, entry_mass, 0.0f0),
+            pos,
+            vel;
+            npairs = 2,
+        )
+    end
+    total = Float32(0.11 + 0.15) + 0.12f0 + 0.16f0 + 0.17f0 + 0.18f0   # stars 1+5, 2, 6, 7, 8
+    entry = Float32(0.11 + 0.15) + 0.16f0 + 0.12f0                     # the slot's entry: all four members
+    # file 1: the defect in full
+    p1 = quartet(1; name_slot = -17, entry_mass = entry, parked = true, ghost_pair_mass = 0.14f0)
+    # file 2: a slot of the first level (name −1) beside the same ghost entries: its first star is left alone
+    quartet(2; name_slot = -1, entry_mass = entry, parked = true, ghost_pair_mass = 0.14f0)
+    # file 3: the deep slot without any ghost entry (a file that holds every member): left as written
+    quartet(3; name_slot = -17, entry_mass = entry, parked = false, ghost_pair_mass = 0.0f0)
+    raw1 = read_conf3(p1)
+    @test raw1.npairs == 2 && raw1.pair_name == Int32[-17, 7] && raw1.pair_mass == Float32[entry, 0]
+    @test raw1.mass[[1, 4, 5, 6]] == Float32[0.11 + 0.15, 0.14, 0.15, 0.16]
+    @test Nbody6Dynamics._is_deep_slot(raw1, 1) && !Nbody6Dynamics._is_deep_slot(raw1, 2)
+    msg =
+        r"2 snapshots hold members of merged hierarchies of four or more bodies.*: 4 entries at the ghost coordinate and 2 stars of ghost pairs read as massless, the first star of 1 slots"
+    snaps = @test_logs (:info, msg) match_mode = :any read_series(d9d)
+    @test snaps[1].mass == Float32[entry - 0.12f0, 0.12, 0, 0, 0, 0, 0.17, 0.18]
+    @test sum(snaps[1].mass) ≈ total rtol = 1.0f-6
+    @test snaps[2].mass == Float32[0.11 + 0.15, 0.12, 0, 0, 0, 0, 0.17, 0.18]
+    @test snaps[3].mass == Float32[0.11 + 0.15, 0.12, 0, 0, 0, 0, 0.17, 0.18]
+    @test snaps[1].pair_mass == Float32[entry, 0] && snaps[1].pair_name == Int32[-17, 7]
+    # the routine on a snapshot without the pair entries' masses: the ghost-coordinate rule alone
+    bare = Snapshot(
+        raw1.header,
+        raw1.name,
+        copy(raw1.mass),
+        raw1.pos,
+        raw1.vel,
+        raw1.rho,
+        raw1.phi,
+        2,
+        raw1.pair_name,
+    )
+    @test Nbody6Dynamics._ghost_hierarchy_members!(bare) ==
+          (; parked = 2, ghost_pair_stars = 0, slots = 0)
+    @test bare.mass == Float32[0.11 + 0.15, 0.12, 0, 0.14, 0, 0, 0.17, 0.18]
+    # an unnamed first star does not make a slot deep
+    unnamed = Snapshot(
+        raw1.header,
+        Int32[0, 2, 3, 4, 5, 6, 7, 8],
+        copy(raw1.mass),
+        raw1.pos,
+        raw1.vel,
+        raw1.rho,
+        raw1.phi,
+        2,
+        raw1.pair_name,
+        raw1.pair_mass,
+    )
+    @test !Nbody6Dynamics._is_deep_slot(unnamed, 1)
+    @test_throws DimensionMismatch Snapshot(
+        raw1.header,
+        raw1.name,
+        raw1.mass,
+        raw1.pos,
+        raw1.vel,
+        raw1.rho,
+        raw1.phi,
+        2,
+        raw1.pair_name,
+        Float32[1],
+    )
 
     without = Nbody6Dynamics._without_unnamed
     pn = collect(1:n)

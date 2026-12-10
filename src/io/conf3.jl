@@ -156,17 +156,22 @@ function read_all_conf3(
             @warn msg
         end
     end
-    n_parked = 0
     n_files = 0
+    parked = 0
+    ghost_pair_stars = 0
+    slots = 0
     for snap in snaps
-        k = _ghost_parked!(snap)
-        n_parked += k
-        n_files += k > 0
+        c = _ghost_hierarchy_members!(snap)
+        n_files += c.parked + c.ghost_pair_stars > 0
+        parked += c.parked
+        ghost_pair_stars += c.ghost_pair_stars
+        slots += c.slots
     end
-    if n_parked > 0
-        @info "$(n_files) snapshots carry a star with a mass at the engine's ghost coordinate " *
-              "(a member of a merged hierarchy of four or more bodies, written without its " *
-              "position): $(n_parked) such entries read as massless ghosts"
+    if n_files > 0
+        @info "$(n_files) snapshots hold members of merged hierarchies of four or more bodies " *
+              "that the engine writes without their own data: $(parked) entries at the ghost " *
+              "coordinate and $(ghost_pair_stars) stars of ghost pairs read as massless, the " *
+              "first star of $(slots) slots given the mass of its inner system"
     end
     return snaps
 end
@@ -179,33 +184,100 @@ has no position of its own.
 const _GHOST_COORDINATE = 1.0f6
 
 """
+Half-width of the window about the ghost coordinate [N-body lengths] and the
+largest speed [N-body velocities] of an entry that counts as kept there. With
+`KZ(31) > 0` the engine corrects the centre of mass before it writes a snapshot
+and shifts every entry, ghosts included, by the correction (`cmcorr.f`): a
+ghost is then written at 10⁶ − Δx with the velocity −Δv (3 × 10⁻¹⁰ in the runs
+at hand). A body that travelled that far is faster: it needs more than
+10⁶ time units at the speed limit (the slowest on record there: 47).
+"""
+const _GHOST_WINDOW = 1.0f3
+const _GHOST_SPEED = 1.0f0
+
+"""
     _is_parked(snap::Snapshot, i::Integer) -> Bool
 
-Whether star `i` of `snap` is written with a mass at the ghost coordinate, at
-rest. A star that moves through that coordinate is a star.
+Whether star `i` of `snap` is written with a mass at the ghost coordinate: its
+first coordinate within [`_GHOST_WINDOW`](@ref) of it and its speed at most
+[`_GHOST_SPEED`](@ref). A star that moves through that coordinate is a star.
 """
 @inline function _is_parked(snap::Snapshot, i::Integer)::Bool
-    return snap.mass[i] > 0 &&
-           snap.pos[1, i] == _GHOST_COORDINATE &&
-           snap.vel[1, i] == 0 &&
-           snap.vel[2, i] == 0 &&
-           snap.vel[3, i] == 0
+    snap.mass[i] > 0 || return false
+    abs(snap.pos[1, i] - _GHOST_COORDINATE) ≤ _GHOST_WINDOW || return false
+    v2 = snap.vel[1, i]^2 + snap.vel[2, i]^2 + snap.vel[3, i]^2
+    return v2 ≤ _GHOST_SPEED^2
 end
 
 """
-    _ghost_parked!(snap::Snapshot) -> Int
+    _is_deep_slot(snap::Snapshot, p::Integer) -> Bool
 
-Set the mass of every star of `snap` that [`_is_parked`](@ref) to zero, in
-place, and return their number.
+Whether slot `p` of the pair listing is a hierarchy of a hierarchy (a quartet
+[[B,S],S] and above). The engine names the centre of mass of a merged
+hierarchy −(name of the slot's first star) and lowers that name by twice the
+initial number of bodies for every further level (`merge.f`, `merge2.f`), so
+the slot is one when its name is negative and is not minus the name of its
+first star. False when the pair names are unknown or the first star is unnamed.
 """
-function _ghost_parked!(snap::Snapshot)::Int
-    n = 0
+@inline function _is_deep_slot(snap::Snapshot, p::Integer)::Bool
+    isempty(snap.pair_name) && return false
+    first_name = Int(snap.name[2p - 1])
+    return snap.pair_name[p] < 0 && first_name != 0 && -Int(snap.pair_name[p]) != first_name
+end
+
+"""
+    _ghost_hierarchy_members!(snap::Snapshot) -> (; parked, ghost_pair_stars, slots)
+
+Bring the members of merged hierarchies of four or more bodies, which the
+engine writes without their own data, to the form they have in the engine's
+arrays, in place:
+
+1. a star of a pair whose centre-of-mass entry carries no mass is a ghost (the
+   engine gives such stars a mass at the place where their pair was absorbed):
+   its mass is set to zero (`ghost_pair_stars`);
+2. a star written with a mass at the ghost coordinate
+   ([`_is_parked`](@ref)) is a ghost: its mass is set to zero (`parked`);
+3. in a snapshot where 1 or 2 applied, the first star of every slot that
+   [`_is_deep_slot`](@ref) stands for the whole inner system of its hierarchy,
+   at that system's centre of mass: its mass is set to the mass of the slot's
+   centre-of-mass entry less the slot's second star (`slots`, counted where
+   that changes the mass).
+
+The sum of the masses is then that of the bodies, and the centre of mass of
+every hierarchy is in place. Rules 1 and 3 need the masses of the pair entries
+(`snap.pair_mass`). A file that holds every member with its own data has no
+entry for rules 1 and 2 and is left as it is.
+"""
+function _ghost_hierarchy_members!(snap::Snapshot)
+    parked = 0
+    ghost_pair_stars = 0
+    slots = 0
+    known = snap.npairs > 0 && length(snap.pair_mass) == snap.npairs
+    if known
+        for p in 1:(snap.npairs)
+            snap.pair_mass[p] == 0 || continue
+            for i in (2p - 1, 2p)
+                snap.mass[i] > 0 || continue
+                snap.mass[i] = 0
+                ghost_pair_stars += 1
+            end
+        end
+    end
     for i in eachindex(snap.mass)
         _is_parked(snap, i) || continue
         snap.mass[i] = 0
-        n += 1
+        parked += 1
     end
-    return n
+    if known && parked + ghost_pair_stars > 0
+        for p in 1:(snap.npairs)
+            _is_deep_slot(snap, p) || continue
+            m = snap.pair_mass[p] - snap.mass[2p]
+            (m > 0 && m != snap.mass[2p - 1]) || continue
+            snap.mass[2p - 1] = m
+            slots += 1
+        end
+    end
+    return (; parked, ghost_pair_stars, slots)
 end
 
 """
@@ -230,6 +302,7 @@ function _without_unnamed(snap::Snapshot)::Snapshot
         pick(snap.phi),
         snap.npairs,
         snap.pair_name,
+        snap.pair_mass,
     )
 end
 
@@ -531,8 +604,8 @@ end
 
 Keep the stars of the engine's NTOT entries, every one of them. Dropped are only
 the centre-of-mass entries of regularised pairs behind the stars (`output.F`
-writes `J = 1, NTOT` with NTOT = N + NPAIRS, NPAIRS in AS(2)), whose names are
-kept as `pair_name`. The chain member that an engine before fork tag v2026.07.30
+writes `J = 1, NTOT` with NTOT = N + NPAIRS, NPAIRS in AS(2)), whose names and
+masses are kept as `pair_name` and `pair_mass`. The chain member that an engine before fork tag v2026.07.30
 writes under NAME = 0 while a chain regularisation is active is a star and is
 kept under that name.
 """
@@ -546,7 +619,8 @@ function _star_snapshot(header::SnapshotHeader, name, mass, pos, vel, rho, phi):
     2npairs ≤ n ||
         throw(ArgumentError("conf.3 header NPAIRS = $npairs is inconsistent with NTOT = $ntot"))
     pair_name = name[(n + 1):ntot]
-    npairs == 0 && return Snapshot(header, name, mass, pos, vel, rho, phi, 0, pair_name)
+    pair_mass = mass[(n + 1):ntot]
+    npairs == 0 && return Snapshot(header, name, mass, pos, vel, rho, phi, 0, pair_name, pair_mass)
     keep = 1:n
     pick(a) = isempty(a) ? a : a[keep]
     return Snapshot(
@@ -559,5 +633,6 @@ function _star_snapshot(header::SnapshotHeader, name, mass, pos, vel, rho, phi):
         pick(phi),
         npairs,
         pair_name,
+        pair_mass,
     )
 end

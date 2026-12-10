@@ -518,9 +518,11 @@ by the lower index), is not moved by unbound bodies that carry momentum, such
 as kept escapers or the ejecta of a merger.
 """
 function _start_velocities(sys::SystemSet, Φ_all::Vector{Float64})::NTuple{2,NTuple{3,Float64}}
-    n = length(sys.mass)
-    core = sortperm(Φ_all)[1:cld(n, 2)]
-    return (_mean_velocity(sys, collect(1:n)), _mean_velocity(sys, core))
+    # massless systems (ghosts) are no part of either frame, wherever they stand in the potential
+    massive = findall(>(0), sys.mass)
+    order = sortperm(@view Φ_all[massive])
+    core = massive[order[1:cld(length(massive), 2)]]
+    return (_mean_velocity(sys, massive), _mean_velocity(sys, core))
 end
 
 """Rank of the status of an unbinding result: converged, pass limit, dissolved."""
@@ -699,6 +701,7 @@ function _mean_velocity(sys::SystemSet, set::AbstractVector{Int})::NTuple{3,Floa
     px = py = pz = 0.0
     @inbounds for s in set
         m = sys.mass[s]
+        m == 0 && continue    # a massless system has no part in it, whatever its velocity holds
         M += m
         px += m * sys.vel[1, s]
         py += m * sys.vel[2, s]

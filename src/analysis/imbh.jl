@@ -133,7 +133,9 @@ whose masses the engine restores for the snapshot and whose coordinates it does 
 function _imbh_index(snap::Snapshot, name::Integer)::Int
     i = findfirst(==(name), snap.name)
     i === nothing && return 0
-    return (snap.mass[i] == 0 || _is_parked(snap, i)) ? 0 : i
+    (snap.mass[i] == 0 || _is_parked(snap, i)) && return 0
+    (i ≤ 2 * snap.npairs && iseven(i) && _is_deep_slot(snap, i ÷ 2)) && return 0
+    return i
 end
 
 """Column of the KS partner of star `i` (`i ≤ 2 npairs`), 0 when `i` is no KS component."""
@@ -147,8 +149,8 @@ Whether column `i` of `snap` belongs to a merged hierarchy. A slot of the pair
 listing with a negative name holds the first inner component and the outer
 body, which are not a pair; the second inner component is written among the
 single stars and is taken, as in the binary census
-(`_bpop_nearest_single`), to be the massive single nearest to the slot's first
-column. False when the pair names are unknown. A snapshot marks none of the
+(`_bpop_second_inner`), to be the massive single nearest to the slot's first
+column when it lies no farther from it than the slot's second column. False when the pair names are unknown. A snapshot marks none of the
 members of an active chain.
 """
 function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
@@ -158,7 +160,7 @@ function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
     claimed = falses(length(snap.mass))
     for p in 1:(snap.npairs)
         snap.pair_name[p] < 0 || continue
-        j = _bpop_nearest_single(snap, 2p - 1, n_ks, claimed)
+        j = _bpop_second_inner(snap, p, n_ks, claimed)
         j == 0 && continue
         j == i && return true
         claimed[j] = true

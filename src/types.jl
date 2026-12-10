@@ -704,7 +704,8 @@ time_myr(h::SnapshotHeader) = time_nb(h) * tscale(h)
 # ---------------------------------------------------------------------------
 
 """
-    Snapshot(header, name, mass, pos, vel, rho, phi[, npairs = 0, pair_name = Int32[]])
+    Snapshot(header, name, mass, pos, vel, rho, phi[, npairs = 0, pair_name = Int32[],
+             pair_mass = Float32[]])
 
 Stars of a single conf.3 snapshot. Positions and velocities are stored
 column-major: `pos[:, i]` gives star i. The engine's centre-of-mass entries of
@@ -713,8 +714,10 @@ regularised pairs are not part of the snapshot; the components of the
 `2k − 1` and `2k` (see [`pair_indices`](@ref)). `pair_name[k]` is the name of
 pair k's centre-of-mass entry: negative for a hierarchical merger, whose
 stars 2k − 1 and 2k are an inner component and the outer body rather than a
-pair; empty when unknown. `rho` and `phi` are empty when the file does not
-carry them.
+pair; empty when unknown. `pair_mass[k]` is the mass of that entry as the file
+holds it (the mass of everything the pair stands for; 0 for a pair that the
+engine keeps as a ghost); empty when unknown. `rho` and `phi` are empty when
+the file does not carry them.
 
 Throws `DimensionMismatch` when the arrays disagree in length and
 `ArgumentError` when `2npairs` exceeds the number of stars.
@@ -729,6 +732,7 @@ struct Snapshot
     phi::Vector{Float32}      # potential       (empty if unavailable)
     npairs::Int               # regularised pairs; components are stars 1:2npairs
     pair_name::Vector{Int32}  # names of the pairs' centre-of-mass entries (empty if unknown)
+    pair_mass::Vector{Float32}  # masses of those entries as written (empty if unknown)
 
     function Snapshot(
         header,
@@ -740,6 +744,7 @@ struct Snapshot
         phi,
         npairs::Integer = 0,
         pair_name = Int32[],
+        pair_mass = Float32[],
     )
         n = length(name)
         length(mass) == n ||
@@ -755,7 +760,10 @@ struct Snapshot
         isempty(pair_name) ||
             length(pair_name) == npairs ||
             throw(DimensionMismatch("pair_name has $(length(pair_name)) entries for $npairs pairs"))
-        return new(header, name, mass, pos, vel, rho, phi, Int(npairs), pair_name)
+        isempty(pair_mass) ||
+            length(pair_mass) == npairs ||
+            throw(DimensionMismatch("pair_mass has $(length(pair_mass)) entries for $npairs pairs"))
+        return new(header, name, mass, pos, vel, rho, phi, Int(npairs), pair_name, pair_mass)
     end
 end
 

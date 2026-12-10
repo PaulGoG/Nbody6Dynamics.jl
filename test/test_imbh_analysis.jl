@@ -157,7 +157,7 @@ using StableRNGs: StableRNG
         @test nd._imbh_index(snaps[1], bh) == N + 1
         # The engine writes a member of a merged hierarchy of four or more bodies with its mass at the ghost
         # coordinate, at rest: no position, no row (it gave a row at 10⁶ N-body lengths and a wandering
-        # radius of that order). A body that moves through that coordinate is a body
+        # radius of that order). A body that travelled to that coordinate is a body
         parked =
             mksnap(2.0, 1:(N + 1), mass_all, hcat(pos_s, [1.0e6, 0.2, -0.1]), hcat(vel_s, zeros(3)))
         @test nd._imbh_index(parked, bh) == 0
@@ -166,7 +166,7 @@ using StableRNGs: StableRNG
             1:(N + 1),
             mass_all,
             hcat(pos_s, [1.0e6, 0.2, -0.1]),
-            hcat(vel_s, [0.0, 0.3, 0.0]),
+            hcat(vel_s, [0.0, 30.0, 0.0]),
         )
         @test nd._imbh_index(moving, bh) == N + 1
         @test length(nd.imbh_trajectory([snaps[1], parked, snaps[2]], bh)) == 2
@@ -398,7 +398,7 @@ using StableRNGs: StableRNG
             Float32[],
             Float32[],
             1,
-            Int32[-7],
+            Int32[-(N + 5)],
         )
         s_inner = only(nd.imbh_trajectory([inner], bh))
         @test !s_inner.in_pair && s_inner.in_hierarchy && s_inner.partner_name == 0
@@ -424,13 +424,41 @@ using StableRNGs: StableRNG
             Float32[],
             Float32[],
             2,
-            Int32[-7, -8],
+            Int32[-(N + 11), -(N + 13)],
         )
         @test nd._imbh_in_hierarchy(claim, 5)                   # the single nearest to both first columns
         @test nd._imbh_in_hierarchy(claim, 6)
         @test !nd._imbh_in_hierarchy(claim, 7)
+        # The nearest single is the second inner component only inside the slot: with the slot's second
+        # star nearer to the first than any single (a quadruple of two pairs, a hierarchy of a hierarchy,
+        # whose second inner component the file does not hold among the singles) the slot claims none
+        tight = nd.Snapshot(
+            claim.header,
+            claim.name,
+            claim.mass,
+            Float32.(
+                hcat(
+                    [0.3000, 0.0, 0.0],
+                    [0.30005, 0.0, 0.0],
+                    [0.3004, 0.0, 0.0],
+                    [0.33, 0.0, 0.0],
+                    [0.3002, 0.0, 0.0],
+                    [0.3008, 0.0, 0.0],
+                    pos_s,
+                ),
+            ),
+            claim.vel,
+            Float32[],
+            Float32[],
+            2,
+            claim.pair_name,
+        )
+        @test nd._bpop_second_inner(tight, 1, 4, falses(N + 6)) == 0
+        @test nd._bpop_second_inner(claim, 1, 4, falses(N + 6)) == 5
+        @test nd._imbh_in_hierarchy(tight, 5)                   # now the nearest single of the second slot
+        @test !nd._imbh_in_hierarchy(tight, 6)
         # Companions and pairs read a hierarchy slot as no KS pair
-        c_h = only(nd.imbh_companions([pair_listing(-7)], bh))
+        c_h = only(nd.imbh_companions([pair_listing(-bh)], bh))
         @test c_h.companion_name == N + 5 && !c_h.in_pair
         @test only(nd.imbh_companions([ks2], bh)).in_pair
         both_in_slot(pair_name) = nd.Snapshot(
@@ -445,7 +473,16 @@ using StableRNGs: StableRNG
             Int32[pair_name],
         )
         @test only(nd.imbh_pairs([both_in_slot(N + 9)], [bh, N + 6])).in_pair
-        @test !only(nd.imbh_pairs([both_in_slot(-7)], [bh, N + 6])).in_pair
+        @test !only(nd.imbh_pairs([both_in_slot(-bh)], [bh, N + 6])).in_pair
+        # The slot of a hierarchy of a hierarchy (its name is not minus the name of its first star): the
+        # first star stands for the inner system and has a row; the second carries the data of another
+        # member, so an IMBH under that name is absent
+        deep = both_in_slot(-(2 * (N + 6) + bh))
+        @test nd._is_deep_slot(deep, 1) && !nd._is_deep_slot(both_in_slot(-bh), 1)
+        @test nd._imbh_index(deep, bh) == 1 && nd._imbh_index(deep, N + 6) == 0
+        @test nd._imbh_index(both_in_slot(-bh), N + 6) == 2
+        @test only(nd.imbh_trajectory([deep], bh; imbh_names = [bh, N + 6])).in_hierarchy
+        @test isempty(nd.imbh_trajectory([deep], N + 6; imbh_names = [bh, N + 6]))
 
         # Several clusters and no host: every bound star, labelled as the system before the
         # coalescence index and as the remnant from it on

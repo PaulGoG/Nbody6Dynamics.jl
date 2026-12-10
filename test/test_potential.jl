@@ -309,6 +309,23 @@ end
     @test b_g.status === b.status
     @test collect(b_g.v_ref) ≈ collect(b.v_ref)
     @test b_g.kinetic ≈ b.kinetic && b_g.potential ≈ b.potential
+    # Nor does a massless system enter either start velocity: one at the deepest potential of the model with
+    # a velocity that is not a number (the systems of a pair of two massless stars have such) leaves both as
+    # they are, and the set with them
+    sys0 = reduce_pairs(m_all, x_all, v_all, NTuple{2,Int}[])
+    Φ0s = pair_potential(sys0.pos, sys0.mass)
+    i_deep = argmin(Φ0s)
+    sys1 = reduce_pairs(
+        vcat(m_all, 0.0),
+        hcat(x_all, x_all[:, i_deep]),
+        hcat(v_all, [NaN, NaN, NaN]),
+        NTuple{2,Int}[],
+    )
+    Φ1s = vcat(Φ0s, 2 * Φ0s[i_deep])
+    @test Nbody6Dynamics._start_velocities(sys1, Φ1s) == Nbody6Dynamics._start_velocities(sys0, Φ0s)
+    b_n = bound_set(sys1; potential = Φ1s)
+    @test b_n.stars == b.stars && b_n.status === b.status
+    @test b_n.kinetic ≈ b.kinetic && b_n.potential ≈ b.potential
     # A precomputed potential gives the same result and is not modified.
     Φ0 = pair_potential(x_all, m_all)
     Φcopy = copy(Φ0)
