@@ -382,7 +382,10 @@ end
                 end
                 write_planted(dir, mass, pos, vel, m_total, 2.0)
                 r = ER.run_engine(engine, dir; wall = 600)
-                @test !r.timed_out && r.ended && !r.halted
+                # One assertion per way the run can fail, so that a log says which it was
+                @test !r.timed_out
+                @test r.ended
+                @test !r.halted
                 recs = read_gw_handoff(joinpath(dir, "gwhand.47"))
                 @test [rec.rung for rec in recs] == [1, 2, 3, 4, 5, 0]
                 @test handoff_kind.(recs) == [fill(:ladder, 5); :coalescence]
