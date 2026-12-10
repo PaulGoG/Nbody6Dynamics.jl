@@ -39,9 +39,10 @@
 # slot's first star stands for the whole inner system at its centre of mass, the
 # second star keeps its name and carries mass and position of the body that
 # joined last, and the other members are ghosts; in the file the first star
-# carries a part of the inner system, the ghosts a mass at the ghost coordinate,
-# and the stars of a ghost pair a mass at the place and with the velocity the
-# pair had when absorbed, beside an entry without mass.
+# carries the inner system or a part of it, most ghosts a mass at the ghost
+# coordinate, and a ghost pair either stars with a mass at the place and with the
+# velocity the pair had when absorbed beside an entry without mass, or massless
+# stars beside an entry with the mass of another member.
 # read_conf3 keeps every entry as written; read_all_conf3 restores the name from
 # neighbours and brings the members of such hierarchies to the form of the arrays.
 
@@ -128,7 +129,8 @@ with a mass they would stand 10⁶ lengths from the cluster, or at a stale place
 with a stale velocity, in every sum over the stars. In a snapshot with such
 entries the first star of the slot of a hierarchy of a hierarchy is given the
 mass of its inner system, the mass of the slot's entry less the slot's second
-star. The sum of the masses is then that of the bodies, and the centre of mass
+star (a slot whose second star is massless is a hierarchy absorbed by another
+one and stays a ghost). The sum of the masses is then that of the bodies, and the centre of mass
 of every hierarchy is in place. The single members are not in the file: the
 slot's first star stands for its inner system, and the name on the slot's
 second star carries the data of the body that joined last. One log line

@@ -182,8 +182,10 @@ nearest to 2k − 1 (Euclidean distance, ties to the lower index) among the
 massive stars that are not KS components, counted in `n_hierarchies`, and the
 outer body 2k is a single. When that star lies farther from 2k − 1 than star 2k
 does, it is not the second inner component (the file holds none among the
-singles: a quadruple of two pairs, a hierarchy of a hierarchy), no binary is
-formed for the slot, and both its stars are singles. Level `:bound` takes the pairs of
+singles: a quadruple of two pairs), and the slot of a hierarchy of a hierarchy
+(a name that is not minus the name of star 2k − 1) has none whose position the
+file holds: no binary is formed for such a slot, and both its stars are
+singles. Level `:bound` takes the pairs of
 [`bound_pairs`](@ref); the inner pair of a stable triple is a binary and its
 outer body a single. Every other star is a single. A binary has the mass m₁ + m₂ and the position
 of its centre of mass; its primary is the heavier component and

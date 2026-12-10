@@ -17,21 +17,24 @@ entries say so.
   engine's arrays: those entries are read as massless ghosts, and the slot's first star gets the mass of its
   inner system from the slot's centre-of-mass entry. The sum of the masses is then that of the bodies and the
   centre of mass of every hierarchy is in place; one log line gives the counts. `read_conf3` keeps the file as
-  written. Measured on six runs of 650 Myr (8193 to 9012 equal-mass bodies, 326 or 327 snapshots), with 0.15.1
-  and with this release:
-  - such entries in 1 to 3 snapshots without primordial binaries and in 30 to 72 with a binary fraction of 0.1;
-  - the mass of such a snapshot was that of the bodies in 78 of 176, over by one to four stars in 93 and by the
+  written. Measured on six runs of 650 Myr (8192 or 9011 equal-mass stars, five of the runs with an IMBH of 128
+  stellar masses; 326 or 327 snapshots), with 0.15.1 and with this release:
+  - the reader changes 1 to 3 snapshots of a run without primordial binaries and 30 to 74 with a binary fraction
+    of 0.1;
+  - the mass of such a snapshot was that of the bodies in 78 of 179, over by one to four stars in 96 and by the
     mass of the IMBH in 5; it is now that of the bodies in all of them, to single precision;
   - an entry at the ghost coordinate entered the bound set whenever the cluster moved slower than the escape
     speed at that distance, in 85 of 174 snapshots, and moved the centre of mass of the set by its mass fraction
     times 10⁶ lengths: 230 to 260 N-body lengths for two stars, 1.4 × 10⁴ for an IMBH;
   - an IMBH inside such a hierarchy had trajectory rows at 10⁶ pc, 2 and 3 rows in two runs, whose wandering
     radius about the density centre came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc in place of 0.061 and 0.068 pc;
-  - a star of an absorbed pair stood in one snapshot with 243 N-body velocity units.
+  - in two of the runs a star of an absorbed pair stood in a snapshot with a mass, faster than 100 N-body
+    velocity units.
 - The IMBH products follow from the same reading. An IMBH that is a ghost of such a hierarchy has no row. One
   that is the first star of the slot has its row at the centre of mass of its inner system, with that system's
   mass and `in_hierarchy` set. The name on the slot's second star carries the data of another member, so an
-  IMBH under that name has no row. A snapshot read alone with `read_conf3` is treated the same way.
+  IMBH under that name has no row. In a snapshot read alone with `read_conf3` an IMBH that is such a ghost has
+  no row either; the mass on the slot's first star is then as the file gives it.
 - `bound_set` admitted massless systems. A massless entry of a snapshot is a ghost, kept at rest at the ghost
   coordinate, where its energy in the frame of the set is negative whenever the cluster moves slowly. It added
   no mass to any sum, but the star list of the set held it (128 entries in the bound sets of the six runs), and
@@ -40,10 +43,12 @@ entries say so.
   set that reached it only with massless ones is dissolved.
 - The second inner component of a merged hierarchy, which the binary census at the KS level and the
   `in_hierarchy` flag of the IMBH products take to be the massive single nearest to the slot's first star, is
-  taken only when it lies no farther from that star than the slot's second star. In a quadruple of two pairs
-  and in a hierarchy of a hierarchy the file holds no such single and an unrelated star was taken: in five of
-  the runs above the nearest single lies outside the slot in 0 to 3 % of the slots of a first-level hierarchy
-  and in 96 to 100 % of the deeper ones. Such a slot now forms no binary, and both its stars are singles.
+  taken only when it lies no farther from that star than the slot's second star, and never for the slot of a
+  hierarchy of a hierarchy, whose further members have no position. In a quadruple of two pairs the file holds
+  no such single either, and an unrelated star was taken: in five of the runs above the nearest single lies
+  outside the slot in 0 to 3 % of the slots of a first-level hierarchy. A slot without a second inner component
+  forms no binary, and both its stars are singles. The condition goes by distance: a triple caught with its
+  outer body nearer to the first star than the second inner component is refused as well.
 
 ### Added
 
