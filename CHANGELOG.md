@@ -4,7 +4,7 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
-## [Unreleased]
+## [0.15.1] — 2026-12-10
 
 ### Fixed
 
@@ -35,9 +35,34 @@ entries say so.
 
 ### Changed
 
-- Engine pin `v2026.07.30` (fork). `conf.3` carries every member of an active chain in its own slot under its
-  own name, and a tight pair inside a chain with the masses of its components; nothing else of the engine's
-  output changes, and the integration is the same.
+- Engine pin `v2026.07.30` (fork). Corrections found with planted models of a heavy body and many tight pairs
+  (eight models of 257 to 281 bodies; on `v2026.07.29` three of them ended with a step-list error and one changed
+  its energy by 98 % in one snapshot interval):
+  - `conf.3` carries every member of an active chain in its own slot under its own name, and a tight pair that a
+    chain holds as one body with the masses of its components (the first two entries under "Fixed").
+  - Chain formation, absorption, reduction and termination: the perturbers of a terminated chain keep their
+    addresses when a second pair forms; a tight pair that leaves a chain together with another member is
+    re-activated instead of entering a KS pair as a component and staying a point mass for the rest of the run;
+    the members of a chain survive the termination of a pair it takes in (a star that was no member lost its
+    mass otherwise); the force of the chain's centre of mass after an absorption or reduction is formed from the
+    current member coordinates (a stale slot gave a force of 10⁹ and a chain that left at 54 velocity units);
+    the reference body of a chain is followed when it is the centre of mass of a pair; the re-activation of a
+    pair books no potential term a second time.
+  - Every run with regularised pairs: the routine that estimates how long a pair stays unperturbed predicted
+    the pair's "nearest body" from an index that is not renamed when bodies move; an index one above the last
+    body made the engine overwrite position and velocity of the first two single bodies.
+  - Runs with an IMBH: the record of `mbh.45` resolved the KS pair of the black hole by the index of its first
+    component, so that for a black hole in the second or a later pair another pair was resolved and the record
+    was written from the black hole's unresolved components.
+  A run without regularised pairs is unchanged; a run with pairs or chains differs from one of `v2026.07.29`
+  from early on (a model with twelve pairs and no chains: from the fourth energy check), and is not reproduced
+  by a restart across the pin. Seven of the eight planted models now reach their end with every name and mass in
+  place and no energy change above 1 % of the total in one snapshot interval. Open in the engine: one model
+  stops in a zero-interval test of the regular force after a chain termination; a tight pair that is the
+  nearest partner of a body when their chain ends is left unperturbed for too long; the snapshot of a quadruple
+  or higher hierarchy and of an active three- or four-body regularisation still carries members as ghosts or
+  under another name; the energy check does not see a change booked by a snapshot output between two
+  adjustments (snapshot interval below the adjustment interval).
 
 ## [0.15.0] — 2026-12-10
 
