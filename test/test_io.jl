@@ -439,6 +439,69 @@ end
 
     # 9. Leaving unnamed stars out keeps the block of pair components whole, and a snapshot without one is
     #    returned as it is
+    # 9b. A star written with a mass at the ghost coordinate, at rest (a member of a merged hierarchy of four or
+    #     more bodies, whose mass the engine restores for the snapshot and whose position it does not): the
+    #     series reads it as a massless ghost and says so; one file read alone keeps it as written. A star that
+    #     moves through that coordinate, a star at rest elsewhere and a massless ghost are left as they are.
+    d9b = joinpath(TESTDIR, "chain_parked")
+    function write_parked(k, parked::Bool)
+        path = plain(d9b, k)
+        s = read_conf3(path)
+        pos = copy(s.pos)
+        vel = copy(s.vel)
+        mass = copy(s.mass)
+        if parked
+            pos[:, 3] .= Float32[1.0f6, 0, 0]      # parked with its mass
+            vel[:, 3] .= 0
+            pos[:, 5] .= Float32[1.0f6, 2, -1]     # at that coordinate, moving
+            vel[:, 5] .= Float32[0, 0.25, 0]
+            vel[:, 7] .= 0                         # at rest inside the cluster
+            pos[:, 8] .= Float32[1.0f6, 0, 0]      # a massless ghost
+            vel[:, 8] .= 0
+            mass[8] = 0
+        end
+        open(path, "w") do io
+            _write_fortran_record(io, Int32[n, 1, 1, 20])
+            params = zeros(Float32, 20)
+            params[1] = Float32(k)
+            _write_fortran_record(
+                io,
+                vcat(
+                    params,
+                    mass,
+                    fill(1.0f0, n),
+                    zeros(Float32, n),
+                    vec(pos),
+                    vec(vel),
+                    fill(-0.5f0, n),
+                    reinterpret(Float32, Int32.(1:n)),
+                ),
+            )
+        end
+        return path
+    end
+    write_parked(1, false)
+    path_parked = write_parked(2, true)
+    write_parked(3, true)
+    raw_parked = read_conf3(path_parked)
+    @test raw_parked.mass[3] == masses[3] && raw_parked.pos[1, 3] == 1.0f6
+    @test Nbody6Dynamics._is_parked(raw_parked, 3)
+    @test !any(i -> Nbody6Dynamics._is_parked(raw_parked, i), (1, 5, 7, 8))
+    msg =
+        r"2 snapshots carry a star with a mass at the engine's ghost coordinate.*: 2 such entries read as massless ghosts"
+    snaps = @test_logs (:info, msg) match_mode = :any read_series(d9b)
+    @test snaps[1].mass == masses
+    for k in (2, 3)
+        @test snaps[k].mass == Float32[0.11, 0.12, 0, 0.14, 0.15, 0.16, 0.17, 0]
+        @test snaps[k].name == Int32.(1:n)
+        @test snaps[k].pos == read_conf3(joinpath(d9b, "conf.3_$(k)")).pos
+    end
+    @test read_all_conf3(d9b; threaded = true)[2].mass == snaps[2].mass
+    # a series without such a star: no line about it
+    d9c = joinpath(TESTDIR, "chain_none")
+    foreach(k -> plain(d9c, k), 1:2)
+    @test_logs min_level = Base.CoreLogging.Info read_series(d9c)
+
     without = Nbody6Dynamics._without_unnamed
     pn = collect(1:n)
     pn[[2, 4, 5, 8]] .= 0                              # 4 is the last pair component, 5 the first single

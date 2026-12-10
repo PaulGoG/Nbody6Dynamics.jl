@@ -298,6 +298,17 @@ end
     vref = [sum(m_all[sb] .* v_all[k, sb]) / sum(m_all[sb]) for k in 1:3]
     @test collect(b.v_ref) ≈ vref
     @test b.kinetic ≈ 0.5 * sum(m_all[i] * sum(abs2, v_all[:, i] .- vref) for i in sb)
+    # A massless system is no member, although the energy test admits it: the ghost of a snapshot, at rest at
+    # the engine's ghost coordinate (E = −GM/10⁶ < 0 in the frame of a cluster at rest), and one inside the
+    # cluster. The set of the others, its frame and its energies are those without them.
+    m_g = vcat(m_all, 0.0, 0.0)
+    x_g = hcat(x_all, [1.0e6, 0.0, 0.0], [0.1, 0.0, 0.0])
+    v_g = hcat(v_all, collect(b.v_ref), collect(b.v_ref))
+    b_g = bound_set(m_g, x_g, v_g)
+    @test b_g.stars == b.stars
+    @test b_g.status === b.status
+    @test collect(b_g.v_ref) ≈ collect(b.v_ref)
+    @test b_g.kinetic ≈ b.kinetic && b_g.potential ≈ b.potential
     # A precomputed potential gives the same result and is not modified.
     Φ0 = pair_potential(x_all, m_all)
     Φcopy = copy(Φ0)

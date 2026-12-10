@@ -155,6 +155,21 @@ using StableRNGs: StableRNG
         )
         @test nd._imbh_index(ghost, bh) == 0
         @test nd._imbh_index(snaps[1], bh) == N + 1
+        # The engine writes a member of a merged hierarchy of four or more bodies with its mass at the ghost
+        # coordinate, at rest: no position, no row (it gave a row at 10⁶ N-body lengths and a wandering
+        # radius of that order). A body that moves through that coordinate is a body
+        parked =
+            mksnap(2.0, 1:(N + 1), mass_all, hcat(pos_s, [1.0e6, 0.2, -0.1]), hcat(vel_s, zeros(3)))
+        @test nd._imbh_index(parked, bh) == 0
+        moving = mksnap(
+            2.0,
+            1:(N + 1),
+            mass_all,
+            hcat(pos_s, [1.0e6, 0.2, -0.1]),
+            hcat(vel_s, [0.0, 0.3, 0.0]),
+        )
+        @test nd._imbh_index(moving, bh) == N + 1
+        @test length(nd.imbh_trajectory([snaps[1], parked, snaps[2]], bh)) == 2
         @test nd._imbh_index(snaps[1], N + 7) == 0
         @test length(nd.imbh_trajectory([snaps[1], ghost, snaps[2]], bh)) == 2
         # Effective mass of the stage over the stars inside the core radius (equal masses)

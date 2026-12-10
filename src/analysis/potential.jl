@@ -454,6 +454,11 @@ first when both reach the same set or both dissolve. The potential is
 kept for every system and updated by the systems that left and entered the
 set, `O(n·n_changed)` per pass.
 
+A massless system is never a member. In a snapshot it is a ghost, the entry of
+a body that the engine integrates inside another object (a merged hierarchy, a
+chain) and keeps at rest 10⁶ N-body lengths away, where its energy is negative
+whenever the cluster moves slower than the escape speed at that distance.
+
 A snapshot can hold more than one such set: two self-bound objects, or a close
 pair that is not reduced to its centre of mass and escapes, which stays or
 leaves as a whole. The routine then returns the set of lower energy among
@@ -569,7 +574,11 @@ function _unbind(
     backend,
 )::BoundSet
     n = length(sys.mass)
-    member = trues(n)
+    # A massless system is no member of any set: in a snapshot it is a ghost, the entry of a
+    # body that the engine integrates inside another object, kept at rest far from the
+    # cluster, where the energy test would admit it whenever the cluster moves slowly.
+    massive = BitVector(m > 0 for m in sys.mass)
+    member = copy(massive)
     # Potential at every system, member or not, of the current members other than itself.
     Φ = copy(Φ_all)
     passes = 0
@@ -588,7 +597,7 @@ function _unbind(
         end
         # A member leaves unless its energy is negative: a NaN does not keep it.
         out = findall(s -> member[s] && !(E[s] < 0), 1:n)
-        into = findall(s -> !member[s] && E[s] < 0, 1:n)
+        into = findall(s -> !member[s] && massive[s] && E[s] < 0, 1:n)
         if isempty(out) && isempty(into)
             # A first pass in a start velocity that is not the frame of the set proves nothing.
             (passes > 1 || own_frame) || continue

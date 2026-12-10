@@ -124,13 +124,16 @@ function _imbh_hosts(path::AbstractString)::Vector{Int}
 end
 
 """
-Column of the body `name` in `snap`, 0 when absent. A massless entry under the name is a ghost
-(a body absorbed in a merger, or a chain member whose data a file of an engine before fork tag
-v2026.07.30 does not hold) and counts as absent.
+Column of the body `name` in `snap`, 0 when absent. Two kinds of entry count as absent, because
+they carry no position: a massless one (a body absorbed in a merger, or a chain member whose data
+a file of an engine before fork tag v2026.07.30 does not hold), and one that the engine wrote with
+its mass at the ghost coordinate, at rest (a member of a merged hierarchy of four or more bodies,
+whose masses the engine restores for the snapshot and whose coordinates it does not).
 """
 function _imbh_index(snap::Snapshot, name::Integer)::Int
     i = findfirst(==(name), snap.name)
-    return (i === nothing || snap.mass[i] == 0) ? 0 : i
+    i === nothing && return 0
+    return (snap.mass[i] == 0 || _is_parked(snap, i)) ? 0 : i
 end
 
 """Column of the KS partner of star `i` (`i ≤ 2 npairs`), 0 when `i` is no KS component."""
@@ -549,8 +552,10 @@ radius.
 
 Snapshots without the IMBH (removed as an escaper; present as a massless
 ghost: merged into another body, or a chain member whose data a file of an
-engine before fork tag v2026.07.30 does not hold; or left out by the reader as
-a chain member of such a file whose name could not be restored) are skipped and counted in
+engine before fork tag v2026.07.30 does not hold; left out by the reader as
+a chain member of such a file whose name could not be restored; or written
+with its mass at the engine's ghost coordinate, as the members of a merged
+hierarchy of four or more bodies are) are skipped and counted in
 one `@info`; the members of a chain and those of a merged hierarchy are in
 `conf.3` with their own mass, position and velocity. `ArgumentError` for an empty `snaps`, a `name` not in
 `imbh_names`, a `host` outside `0` to the number of clusters, or a negative

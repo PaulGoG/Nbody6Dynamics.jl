@@ -28,7 +28,13 @@
 # come before it and a pair the chain holds as one body (which has no slot), the
 # last in chain order; the earlier slots and the pair's components stay ghosts,
 # and the data of the others of that set are not written.
-# read_conf3 keeps every star; read_all_conf3 restores the name from neighbours.
+# The members of a merged hierarchy are ghosts as well, and output.F restores
+# them from the merger tables: with mass, position and velocity for a triple or a
+# quadruple of two pairs, with the mass alone for the hierarchies above them
+# (quartet [[B,S],S], quintet [[B,S],B]), whose ghosts stay at the ghost
+# coordinate, at rest, and whose masses do not add up to those of the members.
+# read_conf3 keeps every star as written; read_all_conf3 restores the name from
+# neighbours and reads a star with a mass at the ghost coordinate as a ghost.
 
 """
     read_conf3(path::AbstractString) -> Snapshot
@@ -98,7 +104,20 @@ that no name fits is left out of its snapshot, as is a ghost whose name was
 taken and that could not be given one: products go by name, and a body of
 unknown name (it can be an IMBH) would enter them as an ordinary star. Unnamed
 entries among the components of regularised pairs stay, so that the pair layout
-holds. One log line reports the counts. [`read_conf3`](@ref) does none of this.
+holds. One log line reports the counts.
+
+A star that the file carries with a mass at the engine's ghost coordinate (first
+coordinate 10⁶ N-body lengths), at rest, is a member of a merged hierarchy of
+four or more bodies: the engine restores the masses of such members for the
+snapshot and not their positions. It is read as the ghost it is in the engine's
+arrays, with the mass 0, in every snapshot of the series, whatever engine wrote
+it: with its mass it would stand 10⁶ lengths from the cluster in every sum over
+the stars, the bound set and its centre of mass among them. Its mass is then
+missing from the snapshot, where the file as written counts the mass of one
+member twice when the hierarchy has two such entries: the file does not hold
+the total of the members either way. One log line reports the count.
+
+[`read_conf3`](@ref) does none of this.
 """
 function read_all_conf3(
     dir::AbstractString,
@@ -134,7 +153,56 @@ function read_all_conf3(
             @warn msg
         end
     end
+    n_parked = 0
+    n_files = 0
+    for snap in snaps
+        k = _ghost_parked!(snap)
+        n_parked += k
+        n_files += k > 0
+    end
+    if n_parked > 0
+        @info "$(n_files) snapshots carry a star with a mass at the engine's ghost coordinate " *
+              "(a member of a merged hierarchy of four or more bodies, written without its " *
+              "position): $(n_parked) such entries read as massless ghosts"
+    end
     return snaps
+end
+
+"""
+First coordinate, in N-body lengths, at which the engine keeps a body that it
+integrates inside another object (a merged hierarchy, a chain): such an entry
+has no position of its own.
+"""
+const _GHOST_COORDINATE = 1.0f6
+
+"""
+    _is_parked(snap::Snapshot, i::Integer) -> Bool
+
+Whether star `i` of `snap` is written with a mass at the ghost coordinate, at
+rest. A star that moves through that coordinate is a star.
+"""
+@inline function _is_parked(snap::Snapshot, i::Integer)::Bool
+    return snap.mass[i] > 0 &&
+           snap.pos[1, i] == _GHOST_COORDINATE &&
+           snap.vel[1, i] == 0 &&
+           snap.vel[2, i] == 0 &&
+           snap.vel[3, i] == 0
+end
+
+"""
+    _ghost_parked!(snap::Snapshot) -> Int
+
+Set the mass of every star of `snap` that [`_is_parked`](@ref) to zero, in
+place, and return their number.
+"""
+function _ghost_parked!(snap::Snapshot)::Int
+    n = 0
+    for i in eachindex(snap.mass)
+        _is_parked(snap, i) || continue
+        snap.mass[i] = 0
+        n += 1
+    end
+    return n
 end
 
 """
