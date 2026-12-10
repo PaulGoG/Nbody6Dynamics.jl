@@ -4,6 +4,45 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Changed
+
+- The reference stars of the IMBH trajectory products. `imbh_trajectory` took every body of the snapshot but
+  the IMBH as "the stars": unbound bodies of a run with `escapers = "keep"`, and the other IMBHs of a run with
+  several. The reference is now the stars of the snapshot's bound set that are not IMBHs; in a run of several
+  clusters, before their coalescence, those of them that belong to the IMBH's host. Centre of mass and reference
+  velocity are taken over the frame stars: the reference stars within ten half-mass radii of their density
+  centre, without the KS partner of an IMBH. There is no return to "every other body": a snapshot without a
+  usable reference (a dissolved bound set, fewer than `bound_min_members` reference stars, no bound set above
+  `pair_sum_max_n`) has empty cells and says why.
+  On clusters of 8192 stars with an IMBH of 5 % and kept escapers the old reference put the centre of mass 50
+  to 170 pc from the cluster after 100 Myr (the rms distance of the IMBH from it was 90 pc where it is 0.28 pc),
+  made the half-mass radius 6 to 18 % too large and shifted the reference velocity by 0.5 to 2 km/s, which is
+  the size of the IMBH's own speed. The distance from the density centre changes in the third digit. With the
+  engine's removal of escapers the bodies on their way out count as well: on an isolated run of 8192 stars over
+  650 Myr the half-mass radius was 4 % too large in the median and 8 % at the end, and the rms distance of the
+  IMBH from the centre of mass read 21.7 pc where it is 0.064 pc; its rms speed changes by 1 %.
+- `IMBHState` and `imbh_trajectory.csv` carry the velocity of the body, the IMBH with its KS partner at their
+  centre of mass (`v_body_kms`, `body_mass_msun`), beside the IMBH's own, and the reference (`reference`,
+  `bound_status`, `n_reference`, `n_frame`, `in_hierarchy`). The IMBH's own velocity is mostly reflex motion
+  when it has a hard partner: 1.85 against 0.66 km/s rms for the body in the run with the hardest one.
+  `imbh_wandering` and `imbh_wandering.csv` have the velocity moment of the body and the number of rows behind
+  it as new columns, `v2_body_mean_km2s2` and `n_body` (rows in the slot of a merged hierarchy, where the IMBH
+  has companions and no KS partner, are left out of it); it is the one to compare with a Brownian prediction. Against the centre of mass of
+  frame stars and body together the speeds are smaller by `1 + M_body/M_frame`.
+- `imbh_trajectory` takes `bound_sets`, `imbh_names`, `cluster_ranges`, `host`, `coalescence_index`,
+  `compute_bound_sets`, `max_passes` and `min_members`; it computes the bound sets when none are passed. The
+  pipeline passes those of the snapshot integrals, the names and hosts of `merger_ic.toml` and the coalescence
+  index. It no longer throws for a snapshot that holds the IMBH alone or massless stars: those are rows
+  without a reference.
+
+### Fixed
+
+- `partner_name` of an IMBH in a slot of the pair listing with a negative name. Such a slot is a merged
+  hierarchy and holds its first inner component and the outer body, which are not a pair; the outer body was
+  given as the IMBH's KS partner. The row now has no partner and `in_hierarchy = true`.
+
 ## [0.14.2] — 2026-12-10
 
 ### Fixed
