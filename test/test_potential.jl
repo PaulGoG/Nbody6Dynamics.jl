@@ -435,6 +435,57 @@ end
     @test count(≤(N), b_p.stars) ≥ 0.98N
     @test count(>(N), b_p.stars) ≥ 0.98N
 
+    # Stars that the first pass removes come back. Two heavy bodies close to each other lie deepest in
+    # the potential and move fast: they shift the mean velocity of all bodies and, by more, that of the
+    # more bound half, and are unbound themselves. The first pass of either start removes model stars
+    # that are bound in the model's frame; the bound set is the whole model all the same.
+    m_d = vcat(mass, [0.01, 0.01])
+    x_d = hcat(pos, [0.0, 40.0, 0.0], [0.0, 40.0, 5e-4])
+    v_d = hcat(vel, v_own .+ [10.0, 0.0, 0.0], v_own .+ [10.0, 0.0, 0.0])
+    @test _bound_certificate(m_d, x_d, v_d, own) == (0, 0)
+    Φ_d = _plain_potential(m_d, x_d, 1:(N + 2))
+    half = sortperm(Φ_d)[1:cld(N + 2, 2)]
+    @test (N + 1) in half && (N + 2) in half
+    lost(v0) = [i for i in own if 0.5 * sum(abs2, v_d[:, i] .- v0) + Φ_d[i] ≥ 0]
+    lost_all = lost([sum(m_d .* v_d[k, :]) / sum(m_d) for k in 1:3])
+    lost_half = lost([sum(m_d[half] .* v_d[k, half]) / sum(m_d[half]) for k in 1:3])
+    @test length(lost_all) ≥ 10 && length(lost_half) ≥ 10
+    b_d = bound_set(m_d, x_d, v_d)
+    @test b_d.status === :converged
+    @test b_d.stars == own
+
+    # A first pass that changes nothing ends the iteration only when it tested in the frame of the
+    # set. A light star far out, bound in a start velocity 0.01 from the model's and unbound in the
+    # model's own: from that start the second pass removes it. From the mean velocity of all systems,
+    # which is the frame of the set, one pass is a proof.
+    δ = 0.01
+    m_t = vcat(mass, 1e-9)
+    x_t = hcat(pos, [0.0, 30.0, 0.0])
+    u = sqrt(-2 * _plain_potential(m_t, x_t, own)[N + 1]) + δ / 2
+    v_t = hcat(vel, v_own .+ [u, 0.0, 0.0])
+    Φ_t = _plain_potential(m_t, x_t, 1:(N + 1))
+    v_start = (v_own[1] + δ, v_own[2], v_own[3])
+    @test all(0.5 * sum(abs2, v_t[:, i] .- collect(v_start)) + Φ_t[i] < 0 for i in 1:(N + 1))
+    @test _bound_certificate(m_t, x_t, v_t, own) == (0, 0)
+    sys_t = reduce_pairs(m_t, x_t, v_t, NTuple{2,Int}[])
+    kw_t = (; min_members = 10, backend = Nbody6Dynamics.CPU())
+    r_t = Nbody6Dynamics._unbind(sys_t, Φ_t, v_start; own_frame = false, max_passes = 100, kw_t...)
+    @test r_t.status === :converged && r_t.passes == 3
+    @test r_t.stars == own
+    r_1 = Nbody6Dynamics._unbind(sys_t, Φ_t, v_start; own_frame = false, max_passes = 1, kw_t...)
+    @test r_1.status === :pass_limit
+    for E in range(0, 2π; length = 9)[1:8]
+        x, w_k = _kepler_relative(1.0, 1.0, 0.5, E)
+        b_1 = @test_logs min_level = Base.CoreLogging.Warn bound_set(
+            m_k,
+            hcat(-m_k[2] .* x, m_k[1] .* x),
+            hcat(-m_k[2] .* w_k, m_k[1] .* w_k);
+            min_members = 2,
+            max_passes = 1,
+        )
+        @test b_1.status === :converged && b_1.passes == 1 && b_1.stars == [1, 2]
+    end
+
     # A configuration on which passes that replace the whole set at once alternate for ever. The more
     # bound half of the model moves at +s along x and the other half at −s, and a distant unbound body
     # puts the mean velocity of all bodies at +s as well: both start velocities are s from the mean

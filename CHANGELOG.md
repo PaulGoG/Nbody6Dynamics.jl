@@ -27,16 +27,25 @@ entries say so.
   The routine now tests every system at every pass, removes the unbound members and admits the bound
   outsiders, the two at once only when that lowers the energy of the set in its own frame, and ends at a set
   that a further pass leaves unchanged. The first pass is made from two reference velocities, the mean velocity
-  of all systems and that of the more strongly bound half by potential, and the result of lower energy is
-  returned; the second does not follow distant bodies, the first is the frame of a bound pair of clusters and of
-  a system of a few bodies. `converged` now states that no member is unbound and no other system is bound.
-  Signature, keywords and the fields of `BoundSet` are as before; `bound_max_passes` holds for each start.
+  of all systems and that of the more strongly bound half by potential; of the two results a converged one is
+  preferred, then the one of lower energy, and the first when both reach the same set. The second velocity does
+  not follow distant bodies, the first is the frame of a bound pair of clusters and of a system of a few
+  bodies. `converged` now states that no member has a non-negative energy and no other system a negative one.
+  Signature, keywords and the fields of `BoundSet` are as before; `bound_max_passes` holds for each start, and
+  the pass count of a result (`bound_passes` of `snapshot_integrals.csv`, the largest of them in
+  `validity.toml`) is that of the start it came from.
   Every product that reads a bound set changes on an affected run: bound mass, `T`, `W` and angular momentum of
-  the bound set in `snapshot_integrals.csv`, the terms and rotation measures of `angular_momentum.csv`, the
-  remnant diagnostics, `equipartition.csv`, the bound binary population, the progenitor budget and the merger
-  tree, the virial and bound-set entries of `validity.toml`, and the figures drawn from them. For two
-  self-bound objects that pass each other with more kinetic energy than the lesser one's binding energy the
-  set is now the more bound object, where a stripped union of both was returned.
+  the bound set in `snapshot_integrals.csv`; the terms and rotation measures of `angular_momentum.csv`; the
+  remnant diagnostics; `equipartition.csv`; the hard/soft scale of the binary population; the progenitor budget
+  and the merger tree; the structure, virial ratio and density profiles of each initial cluster
+  (`cluster_structure`, `per_cluster_virial`, `cluster_profiles`), which read the bound set of a progenitor's
+  stars; the virial entries, the crossing and relaxation times and the stage windows of `validity.toml`; and
+  the figures drawn from all of these. For two self-bound objects that pass each other with more kinetic energy
+  than the lesser one's binding energy the set is now the more bound object, where a stripped union of both was
+  returned.
+  Unchanged, and now stated in the documentation: the criterion holds system by system and bounds the energy of
+  a set only by `T < 2|W|`, so a converged set can have `T + W > 0` (4 of 76 converged progenitor subsets in the
+  runs compared, none of the whole-snapshot sets).
 
 ## [0.14.1] — 2026-12-08
 
