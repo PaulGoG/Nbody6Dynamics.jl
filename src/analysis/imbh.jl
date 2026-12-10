@@ -547,9 +547,10 @@ than `min_members` reference stars) keeps the time, the index, the masses,
 the pair flags and the counts, with `NaN` in every offset, velocity and
 radius.
 
-Snapshots without the IMBH (removed as an escaper, or present as a massless
+Snapshots without the IMBH (removed as an escaper; present as a massless
 ghost: merged into another body, or a chain member whose data a file of an
-engine before fork tag v2026.07.30 does not hold) are skipped and counted in
+engine before fork tag v2026.07.30 does not hold; or left out by the reader as
+a chain member of such a file whose name could not be restored) are skipped and counted in
 one `@info`; the members of a chain and those of a merged hierarchy are in
 `conf.3` with their own mass, position and velocity. `ArgumentError` for an empty `snaps`, a `name` not in
 `imbh_names`, a `host` outside `0` to the number of clusters, or a negative

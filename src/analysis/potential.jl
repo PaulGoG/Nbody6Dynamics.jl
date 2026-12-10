@@ -314,8 +314,11 @@ end
     reduce_pairs(mass, pos, vel, pairs) -> SystemSet
 
 Reduce the stars `mass`, `pos`, `vel` (3 × n) to a [`SystemSet`](@ref) in which
-each `(i, j)` of `pairs` is one body at the pair's centre of mass. Throws
-`ArgumentError` for a star index out of range or a star in two pairs.
+each `(i, j)` of `pairs` is one body at the pair's centre of mass. A pair of two
+massless stars (the ghosts of a pair that an engine before fork tag v2026.07.30
+writes while a chain holds it as one body) is a massless body at the mean of the
+two positions and velocities. Throws `ArgumentError` for a star index out of
+range or a star in two pairs.
 """
 function reduce_pairs(
     mass::AbstractVector{<:Real},
@@ -345,9 +348,17 @@ function reduce_pairs(
         mi, mj = Float64(mass[i]), Float64(mass[j])
         M = mi + mj
         m[s] = M
-        for k in 1:3
-            x[k, s] = (mi * pos[k, i] + mj * pos[k, j]) / M
-            v[k, s] = (mi * vel[k, i] + mj * vel[k, j]) / M
+        if M > 0
+            for k in 1:3
+                x[k, s] = (mi * pos[k, i] + mj * pos[k, j]) / M
+                v[k, s] = (mi * vel[k, i] + mj * vel[k, j]) / M
+            end
+        else
+            # two massless stars have no centre of mass: the mean of the two
+            for k in 1:3
+                x[k, s] = 0.5 * (pos[k, i] + pos[k, j])
+                v[k, s] = 0.5 * (vel[k, i] + vel[k, j])
+            end
         end
         s1[s] = i
         s2[s] = j

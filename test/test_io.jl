@@ -441,13 +441,16 @@ end
     #    returned as it is
     without = Nbody6Dynamics._without_unnamed
     pn = collect(1:n)
-    pn[[2, 6]] .= 0
-    sp = read_conf3(write_snap(joinpath(TESTDIR, "chain_pairs"), 1, pn, masses; npairs = 2))
+    pn[[2, 4, 5, 8]] .= 0                              # 4 is the last pair component, 5 the first single
+    sp = read_conf3(
+        write_snap(joinpath(TESTDIR, "chain_pairs"), 1, pn, masses; body = 1:n, npairs = 2),
+    )
     wp = without(sp)
-    @test wp.name == Int32[1, 0, 3, 4, 5, 7, 8]
+    kept = [1, 2, 3, 4, 6, 7]
+    @test wp.name == Int32[1, 0, 3, 0, 6, 7]
     @test wp.npairs == 2 && pair_indices(wp) == [(1, 2), (3, 4)] && wp.pair_name == sp.pair_name
-    @test wp.mass == masses[[1, 2, 3, 4, 5, 7, 8]] && wp.pos == sp.pos[:, [1, 2, 3, 4, 5, 7, 8]]
-    @test length(wp.rho) == 7 && length(wp.phi) == 7
+    @test wp.mass == masses[kept] && wp.pos == sp.pos[:, kept] && wp.vel == sp.vel[:, kept]
+    @test wp.rho == sp.rho[kept] && wp.phi == sp.phi[kept]
     full = read_conf3(joinpath(d2, "conf.3_1"))
     @test without(full) === full
 

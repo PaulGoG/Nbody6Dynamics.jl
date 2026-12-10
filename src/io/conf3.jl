@@ -24,9 +24,10 @@
 # stands for the chain under NAME = 0; output.F restores the members from the
 # chain. From fork tag v2026.07.30 each member is written in its own slot under
 # its own name. Earlier engines write the reference slot under NAME = 0 with the
-# data of one member: of the member it stands for and the members whose own slots
-# come before it, the last in chain order; those earlier slots stay ghosts, and
-# the data of the others of that set are not written.
+# data of one member: of the member it stands for, the members whose own slots
+# come before it and a pair the chain holds as one body (which has no slot), the
+# last in chain order; the earlier slots and the pair's components stay ghosts,
+# and the data of the others of that set are not written.
 # read_conf3 keeps every star; read_all_conf3 restores the name from neighbours.
 
 """
@@ -236,9 +237,10 @@ mass changed between the snapshots). The unnamed star takes the winner's name.
 When the winner is a ghost name, that ghost takes the absent name if there is
 exactly one, and the name 0 otherwise. Any other case leaves k unchanged.
 
-A pair held by the chain as one body sits in the unnamed slot with the summed mass
-and matches nothing, unless its components coalesce before the later neighbour
-without mass loss: the slot then takes the name of the product.
+A pair held by the chain as one body, when it is the member written to the unnamed
+slot, is there with its summed mass and matches nothing, unless its components
+coalesce before the later neighbour without mass loss: the slot then takes the
+name of the product.
 
 Only the `name` vectors are mutated. Returns `(; files, restored, unresolved)`:
 the snapshots that held a star named 0 on entry, those of them repaired, and

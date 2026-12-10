@@ -143,6 +143,25 @@ end
         zeros(3, 4),
     )
     @test cluster_escape_speed(ghost, origin) ≈ 2.0 rtol = 1e-12
+    # A regularised pair of two ghosts (written by an engine before v2026.07.30 for a pair that a chain holds
+    # as one body) is a massless body at the mean of the two: the integrals of the snapshot are those of the
+    # other stars, without a NaN
+    gx = [0.3 0.3002 -1.0 1.0; 0.0 0.0 0.0 0.0; 0.0 0.0 0.0 0.0]
+    gv = [0.0 0.0 0.0 0.0; 2.0 -2.0 0.5 -0.5; 0.0 0.0 0.0 0.0]
+    with_ghosts =
+        _integrals_snapshot([0.0, 0.0, 1.0, 1.0], gx, gv; npairs = 1, pair_name = Int32[1001])
+    plain = _integrals_snapshot([1.0, 1.0], gx[:, 3:4], gv[:, 3:4])
+    ig, ip = snapshot_integrals(with_ghosts), snapshot_integrals(plain)
+    @test ig.kinetic == ip.kinetic && ig.potential == ip.potential
+    @test ig.pair_internal == 0.0
+    @test all(isfinite, (ig.kinetic, ig.potential, ig.pair_internal, ig.kinetic_stars, ig.mass))
+    red = Nbody6Dynamics.reduce_pairs(
+        [0.0, 0.0, 1.0],
+        [0.0 2.0 5.0; 0.0 0.0 0.0; 0.0 0.0 0.0],
+        [1.0 3.0 0.0; 0.0 0.0 0.0; 0.0 0.0 0.0],
+        [(1, 2)],
+    )
+    @test red.mass == [0.0, 1.0] && red.pos[1, 1] == 1.0 && red.vel[1, 1] == 2.0
     @test_throws ArgumentError cluster_escape_speed(snap, (NaN, 0.0, 0.0))
     @test_throws ArgumentError cluster_escape_speed(snap, (0.0, Inf, 0.0))
 

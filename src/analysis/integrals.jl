@@ -105,6 +105,7 @@ function snapshot_integrals(
         j = sys.star2[s]
         j == 0 && continue
         i = sys.star1[s]
+        m[i] + m[j] > 0 || continue          # a pair of two ghosts has no internal energy
         μ = m[i] * m[j] / (m[i] + m[j])
         r = sqrt((x[1, i] - x[1, j])^2 + (x[2, i] - x[2, j])^2 + (x[3, i] - x[3, j])^2)
         w2 = (v[1, i] - v[1, j])^2 + (v[2, i] - v[2, j])^2 + (v[3, i] - v[3, j])^2
