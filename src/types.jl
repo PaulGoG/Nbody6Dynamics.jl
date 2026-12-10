@@ -715,8 +715,8 @@ regularised pairs are not part of the snapshot; the components of the
 pair k's centre-of-mass entry: negative for a hierarchical merger, whose
 stars 2k − 1 and 2k are an inner component and the outer body rather than a
 pair; empty when unknown. `pair_mass[k]` is the mass of that entry as the file
-holds it (the mass of everything the pair stands for; 0 for a pair that the
-engine keeps as a ghost); empty when unknown. `rho` and `phi` are empty when
+holds it (for a pair that the engine integrates, the mass of everything the
+pair stands for); empty when unknown. `rho` and `phi` are empty when
 the file does not carry them.
 
 Throws `DimensionMismatch` when the arrays disagree in length and

@@ -129,15 +129,21 @@ as absent, because they do not carry the body's position: a massless one (a
 body absorbed in a merger, a chain member whose data a file of an engine before
 fork tag v2026.07.30 does not hold, a member of a merged hierarchy of four or
 more bodies in a series of `read_all_conf3`); one written with a mass at the
-ghost coordinate (the same member in a snapshot read alone, `_is_parked`); and
-the second star of the slot of a hierarchy of a hierarchy (`_is_deep_slot`),
-whose name carries the data of the body that joined the hierarchy last.
+ghost coordinate, or a star with a mass in a pair whose entry carries none (the
+same members in a snapshot read alone); and the second star of the slot of a
+hierarchy of a hierarchy (`_is_deep_slot`), whose name carries the data of the
+body that joined the hierarchy last.
 """
 function _imbh_index(snap::Snapshot, name::Integer)::Int
     i = findfirst(==(name), snap.name)
     i === nothing && return 0
     (snap.mass[i] == 0 || _is_parked(snap, i)) && return 0
-    (i ≤ 2 * snap.npairs && iseven(i) && _is_deep_slot(snap, i ÷ 2)) && return 0
+    if i ≤ 2 * snap.npairs
+        p = cld(i, 2)
+        (iseven(i) && _is_deep_slot(snap, p)) && return 0
+        # a star of a pair whose entry carries no mass: a ghost with a stale place
+        (length(snap.pair_mass) == snap.npairs && snap.pair_mass[p] == 0) && return 0
+    end
     return i
 end
 

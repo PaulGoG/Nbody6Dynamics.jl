@@ -455,6 +455,20 @@ using StableRNGs: StableRNG
         )
         @test nd._bpop_second_inner(tight, 1, 4, falses(N + 6)) == 0
         @test nd._bpop_second_inner(claim, 1, 4, falses(N + 6)) == 5
+        # the slot of a hierarchy of a hierarchy claims none, wherever the singles are
+        deep_claim = nd.Snapshot(
+            claim.header,
+            claim.name,
+            claim.mass,
+            claim.pos,
+            claim.vel,
+            Float32[],
+            Float32[],
+            2,
+            Int32[-(N + 11) - 2 * (N + 20), -(N + 13)],
+        )
+        @test nd._bpop_second_inner(deep_claim, 1, 4, falses(N + 6)) == 0
+        @test nd._bpop_second_inner(deep_claim, 2, 4, falses(N + 6)) == 5
         @test nd._imbh_in_hierarchy(tight, 5)                   # now the nearest single of the second slot
         @test !nd._imbh_in_hierarchy(tight, 6)
         # Companions and pairs read a hierarchy slot as no KS pair
@@ -483,6 +497,24 @@ using StableRNGs: StableRNG
         @test nd._imbh_index(both_in_slot(-bh), N + 6) == 2
         @test only(nd.imbh_trajectory([deep], bh; imbh_names = [bh, N + 6])).in_hierarchy
         @test isempty(nd.imbh_trajectory([deep], N + 6; imbh_names = [bh, N + 6]))
+        # A star with a mass in a pair whose entry carries none is a ghost at a stale place (a snapshot read
+        # alone; the series reads it as massless): no row. With a mass on the entry the same star has its row
+        ghost_pair(entry_mass) = nd.Snapshot(
+            deep.header,
+            deep.name,
+            deep.mass,
+            deep.pos,
+            deep.vel,
+            Float32[],
+            Float32[],
+            1,
+            Int32[N + 9],
+            Float32[entry_mass],
+        )
+        @test nd._imbh_index(ghost_pair(0.0), bh) == 0 &&
+              nd._imbh_index(ghost_pair(0.0), N + 6) == 0
+        @test nd._imbh_index(ghost_pair(0.02), bh) == 1 &&
+              nd._imbh_index(ghost_pair(0.02), N + 6) == 2
 
         # Several clusters and no host: every bound star, labelled as the system before the
         # coalescence index and as the remnant from it on

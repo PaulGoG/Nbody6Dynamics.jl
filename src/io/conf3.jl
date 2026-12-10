@@ -252,10 +252,12 @@ arrays, in place:
 2. a star written with a mass at the ghost coordinate
    ([`_is_parked`](@ref)) is a ghost: its mass is set to zero (`parked`);
 3. in a snapshot where 1 or 2 applied, the first star of every slot that
-   [`_is_deep_slot`](@ref) stands for the whole inner system of its hierarchy,
-   at that system's centre of mass: its mass is set to the mass of the slot's
-   centre-of-mass entry less the slot's second star (`slots`, counted where
-   that changes the mass).
+   [`_is_deep_slot`](@ref) and whose second star has a mass stands for the
+   whole inner system of its hierarchy, at that system's centre of mass: its
+   mass is set to the mass of the slot's centre-of-mass entry less the slot's
+   second star (`slots`, counted where that changes the mass). A slot with a
+   massless second star is a hierarchy absorbed by another one, a ghost with
+   its name kept, and is left alone.
 
 The sum of the masses is then that of the bodies, and the centre of mass of
 every hierarchy is in place. Rules 1 and 3 need the masses of the pair entries
@@ -284,7 +286,9 @@ function _ghost_hierarchy_members!(snap::Snapshot)
     end
     if known && parked + ghost_pair_stars > 0
         for p in 1:(snap.npairs)
-            _is_deep_slot(snap, p) || continue
+            # a slot whose second star is massless is a hierarchy that another one absorbed: a
+            # ghost that keeps its name, whose entry output.F gives a mass
+            (_is_deep_slot(snap, p) && snap.mass[2p] > 0) || continue
             m = snap.pair_mass[p] - snap.mass[2p]
             (m > 0 && m != snap.mass[2p - 1]) || continue
             snap.mass[2p - 1] = m

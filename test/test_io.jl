@@ -584,6 +584,24 @@ end
     @test snaps[2].mass == Float32[0.11 + 0.15, 0.12, 0, 0, 0, 0, 0.17, 0.18]
     @test snaps[3].mass == Float32[0.11 + 0.15, 0.12, 0, 0, 0, 0, 0.17, 0.18]
     @test snaps[1].pair_mass == Float32[entry, 0] && snaps[1].pair_name == Int32[-17, 7]
+    # A hierarchy absorbed by another one keeps its deep name while the engine holds it as a ghost: both its
+    # stars are massless, and output.F writes a mass on its entry. Its first star stays a ghost
+    absorbed = Snapshot(
+        raw1.header,
+        Int32[1, 2, 3, 4, 5, 6, 7, 8],
+        Float32[0.11 + 0.15, 0.12, 0, 0, 0.15, 0.16, 0.17, 0.18],
+        raw1.pos,
+        raw1.vel,
+        raw1.rho,
+        raw1.phi,
+        2,
+        Int32[-17, -19],
+        Float32[entry, 0.1],
+    )
+    @test Nbody6Dynamics._is_deep_slot(absorbed, 2)
+    @test Nbody6Dynamics._ghost_hierarchy_members!(absorbed) ==
+          (; parked = 2, ghost_pair_stars = 0, slots = 1)
+    @test absorbed.mass == Float32[entry - 0.12f0, 0.12, 0, 0, 0, 0, 0.17, 0.18]
     # the routine on a snapshot without the pair entries' masses: the ghost-coordinate rule alone
     bare = Snapshot(
         raw1.header,

@@ -231,8 +231,9 @@
         @test o(:all).n_singles == n_sys - n_b
         @test o(:main_sequence).n_singles + o(:black_hole).n_singles == n_sys - n_b - 1
         # A component of a merged hierarchy (negative pair name, as the engine writes it to conf.3) is flagged
+        # (the engine names a merged hierarchy minus the name of the slot's first star)
         pn = Int32.(collect(1:n_b) .+ 100_000)
-        pn[1] = -pn[1]
+        pn[1] = -s_ks.name[1]
         # The slot's stars are the first inner component and the outer body; the second inner component is
         # a single inside the slot (here the last star, a quarter of the slot's separation from the first)
         pos_h = copy(s_ks.pos)
@@ -270,6 +271,23 @@
         lone = only(filter(r -> r.bin == 0 && r.class == :all, hier_rows(hier_snap(s_ks.pos))))
         @test lone.n_binaries == n_b - 1 && lone.n_hierarchies == 0
         @test lone.n_singles == h(:all).n_singles + 2   # the two stars of the unformed binary
+        # The slot of a hierarchy of a hierarchy (another negative name) has its further members as ghosts
+        # without a position: it forms no binary, even with a single inside the slot
+        pn_deep = copy(pn)
+        pn_deep[1] = pn[1] - Int32(2 * 100_000)
+        s_deep = Snapshot(
+            s_ks.header,
+            s_ks.name,
+            s_ks.mass,
+            pos_h,
+            s_ks.vel,
+            Float32[],
+            Float32[],
+            n_b,
+            pn_deep,
+        )
+        deep_row = only(filter(r -> r.bin == 0 && r.class == :all, hier_rows(s_deep)))
+        @test deep_row.n_binaries == n_b - 1 && deep_row.n_hierarchies == 0
     end
 
     @testset "Arguments and writer" begin

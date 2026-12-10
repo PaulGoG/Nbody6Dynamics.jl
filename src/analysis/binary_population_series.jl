@@ -632,12 +632,16 @@ end
 
 # Column of the second inner component of the merged hierarchy in slot `p` of the pair
 # listing: the massive, unclaimed single nearest to the slot's first star, when it lies no
-# farther from that star than the slot's second star does; 0 otherwise. The inner pair of a
-# hierarchy is closer than its outer body. The condition fails where the file does not hold
-# the second inner component among the singles: in a quadruple of two pairs (the engine
-# writes it into the slot's second column) and in a hierarchy of a hierarchy (its ghosts have
-# no position), where the nearest single is an unrelated star.
+# farther from that star than the slot's second star does; 0 otherwise, and 0 for the slot of
+# a hierarchy of a hierarchy, whose ghosts have no position. The distance condition is a
+# criterion by geometry, for the quadruple of two pairs, whose second inner component the
+# engine writes into the slot's second column, so that the nearest single is an unrelated
+# star: the inner pair of a hierarchy is closer than its outer body, but a triple caught with
+# its outer body nearer to the first star than the second inner component (the inner pair is
+# written at the phase of the merger) is refused as well, and a quadruple with an unrelated
+# star inside the slot is not.
 function _bpop_second_inner(snap::Snapshot, p::Int, n_ks::Int, claimed::BitVector)::Int
+    _is_deep_slot(snap, p) && return 0
     a = 2p - 1
     j = _bpop_nearest_single(snap, a, n_ks, claimed)
     j == 0 && return 0
