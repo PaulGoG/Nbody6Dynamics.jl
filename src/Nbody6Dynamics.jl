@@ -902,10 +902,30 @@ function postprocess(
                 get(results, :stellar_evo, StellarEvolutionSnapshot[]),
                 get(results, :binary_evo, BinaryEvolutionSnapshot[]),
             )
+            # Reference stars of the IMBH products: the bound set of every snapshot
+            bh_bound_sets =
+                haskey(results, :integrals) ? BoundSet[s.bound for s in results[:integrals]] :
+                _within_pair_sum_limit(snaps_bh, pp, "Reference stars of the IMBH diagnostics") ?
+                BoundSet[bound_set(s; bound...) for s in snaps_bh] : nothing
+            bh_ranges = merger_cluster_ranges(sim_dir)
+            bh_hosts = _imbh_hosts(joinpath(sim_dir, "merger_ic.toml"))
+            bh_coalescence =
+                haskey(results, :coalescence) ? something(results[:coalescence].index, 0) : 0
             bh_bodies = NamedTuple[]
-            for imbh_name in imbh_names
+            for (k_bh, imbh_name) in enumerate(imbh_names)
                 @info "IMBH diagnostics of body $imbh_name..."
-                traj = imbh_trajectory(snaps_bh, imbh_name; _centre_keywords(pp)...)
+                # Above the pair-sum limit no bound set is computed: rows without a reference
+                bh_reference = (;
+                    bound_sets = bh_bound_sets,
+                    compute_bound_sets = false,
+                    imbh_names,
+                    cluster_ranges = isempty(bh_ranges) ? nothing : bh_ranges,
+                    host = bh_hosts[k_bh] ≤ length(bh_ranges) ? bh_hosts[k_bh] : 0,
+                    coalescence_index = bh_coalescence,
+                    bound...,
+                )
+                traj =
+                    imbh_trajectory(snaps_bh, imbh_name; bh_reference..., _centre_keywords(pp)...)
                 comp = imbh_companions(
                     snaps_bh,
                     imbh_name;
@@ -920,7 +940,13 @@ function postprocess(
                     gw_events = bh_gw,
                     tstar_myr = bh_tstar,
                 )
-                m_eff = _imbh_core_effective_mass(snaps_bh, imbh_name, traj)
+                m_eff = _imbh_core_effective_mass(
+                    snaps_bh,
+                    imbh_name,
+                    traj;
+                    bh_reference...,
+                    _centre_keywords(pp)...,
+                )
                 wandering =
                     vcat(imbh_wandering(traj), imbh_wandering(traj; frame = :centre_of_mass))
                 bh_summary = imbh_companion_summary(comp)

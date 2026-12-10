@@ -148,6 +148,214 @@ using StableRNGs: StableRNG
         @test isapprox(nd._imbh_core_effective_mass(snaps, bh, traj), 0.99 / N * M_tot; rtol = 1e-5)
     end
 
+    @testset "Reference stars of the trajectory" begin
+        # Values as the snapshot stores them (single precision), sums in double precision
+        p32, v32, m32 =
+            Float64.(Float32.(pos_s)), Float64.(Float32.(vel_s)), Float64.(Float32.(m_s))
+        x_cloud = [sum(m32 .* p32[k, :]) / sum(m32) for k in 1:3]
+        v_cloud = [sum(m32 .* v32[k, :]) / sum(m32) for k in 1:3]
+        xb = Float64.(Float32.([0.3, 0.0, 0.0]))
+        vb = Float64.(Float32.([0.0, 0.2, 0.0]))
+        s0 = only(nd.imbh_trajectory([snaps[1]], bh))
+        @test s0.reference === :cluster && s0.bound_status === :converged
+        @test s0.n_reference == N && s0.n_frame == N && !s0.in_hierarchy
+        @test collect(s0.v_body_kms) == collect(s0.v_kms)
+        @test isapprox(s0.body_mass_msun, 0.01 * M_tot; rtol = 1e-6)
+
+        # Distant unbound bodies with a fifth of the cloud's mass and a large momentum: every other
+        # body of the snapshot has its centre of mass 50 pc away and a mean velocity of 0.5; the
+        # reference is the cloud
+        rng_r = StableRNG(31)
+        n_far = 300
+        far = mksnap(
+            0.0,
+            1:(N + 1 + n_far),
+            vcat(mass_all, fill(0.2 / n_far, n_far)),
+            hcat(pos_all, [300.0, 0.0, 0.0] .+ 5.0 .* randn(rng_r, 3, n_far)),
+            hcat(vel_all, [0.0, 3.0, 0.0] .+ 0.5 .* randn(rng_r, 3, n_far)),
+        )
+        s_far = only(nd.imbh_trajectory([far], bh))
+        @test s_far.n_reference == N && s_far.n_frame == N
+        @test isapprox(collect(s_far.x_cm_pc), xb .- x_cloud; atol = 1e-9)
+        @test isapprox(collect(s_far.v_kms), (vb .- v_cloud) .* vs; rtol = 1e-9)
+        @test s_far.r_pc == s0.r_pc && s_far.r_half_pc == s0.r_half_pc
+        @test s_far.r_core_pc == s0.r_core_pc
+
+        # A second IMBH is no reference star of the first: both rows share centre and radii, which
+        # are those of the cloud alone, and differ by the separation of the two bodies
+        xb2 = Float64.(Float32.([-0.4, 0.2, 0.0]))
+        two = mksnap(
+            0.0,
+            1:(N + 2),
+            vcat(mass_all, 0.01),
+            hcat(pos_all, [-0.4, 0.2, 0.0]),
+            hcat(vel_all, [0.1, 0.0, 0.0]),
+        )
+        both = [N + 1, N + 2]
+        s_a = only(nd.imbh_trajectory([two], N + 1; imbh_names = both))
+        s_b = only(nd.imbh_trajectory([two], N + 2; imbh_names = both))
+        c_cloud = nd.shrinking_sphere_centre(p32, m32).centre
+        @test s_a.n_reference == N && s_b.n_reference == N
+        @test isapprox(collect(s_a.x_pc), xb .- c_cloud; atol = 1e-12)
+        @test isapprox(collect(s_a.x_pc) .- collect(s_b.x_pc), xb .- xb2; atol = 1e-12)
+        @test s_a.r_half_pc == s_b.r_half_pc
+        @test isapprox(
+            s_a.r_half_pc,
+            nd._lagrangian_radii(p32, m32, c_cloud, (0.5,))[1];
+            rtol = 1e-12,
+        )
+        @test isapprox(
+            s_a.r_core_pc,
+            nd.core_radius(p32, nd.local_density(p32, m32)).r_core;
+            rtol = 1e-10,
+        )
+        # The body asked for has to be among the names given
+        @test_throws ArgumentError nd.imbh_trajectory([two], N + 2; imbh_names = [N + 1])
+
+        # Two clouds, one IMBH each: before the coalescence index the reference of an IMBH is its
+        # host, from it on every bound star
+        pos_2 = 0.5 .* randn(rng_r, 3, N) .+ [40.0, 0.0, 0.0]
+        vel_2 = 0.1 .* randn(rng_r, 3, N)
+        pair_snap = mksnap(
+            0.0,
+            1:(2N + 2),
+            vcat(m_s, m_s, 0.01, 0.01),
+            hcat(pos_s, pos_2, [0.3, 0.0, 0.0], [39.8, 0.0, 0.0]),
+            hcat(vel_s, vel_2, zeros(3, 2)),
+        )
+        ranges = [collect(1:N), collect((N + 1):(2N))]
+        kw = (; imbh_names = [2N + 1, 2N + 2], cluster_ranges = ranges)
+        t_a = nd.imbh_trajectory(
+            [pair_snap, pair_snap],
+            2N + 1;
+            kw...,
+            host = 1,
+            coalescence_index = 2,
+        )
+        @test t_a[1].reference === :host && t_a[1].n_reference == N
+        @test isapprox(collect(t_a[1].x_pc), xb .- c_cloud; atol = 1e-12)
+        @test t_a[2].reference === :remnant && t_a[2].n_reference == 2N
+        t_b = nd.imbh_trajectory([pair_snap, pair_snap], 2N + 2; kw..., host = 2)
+        @test all(s -> s.reference === :host && s.n_reference == N, t_b)
+        p32_2 = Float64.(Float32.(pos_2))
+        @test isapprox(
+            collect(t_b[1].x_pc),
+            Float64.(Float32.([39.8, 0.0, 0.0])) .- nd.shrinking_sphere_centre(p32_2, m32).centre;
+            atol = 1e-12,
+        )
+        @test_throws ArgumentError nd.imbh_trajectory([pair_snap], 2N + 1; kw..., host = 3)
+        @test_throws ArgumentError nd.imbh_trajectory(
+            [pair_snap],
+            2N + 1;
+            kw...,
+            coalescence_index = -1,
+        )
+        @test_throws DimensionMismatch nd.imbh_trajectory(
+            [pair_snap, pair_snap],
+            2N + 1;
+            kw...,
+            bound_sets = [nd.bound_set(pair_snap)],
+        )
+
+        # The IMBH as a KS component with a companion of a tenth of its mass at a relative speed of 3:
+        # the body is the pair at its centre of mass, the partner is no frame star, and the IMBH's own
+        # velocity carries the reflex motion
+        function pair_listing(pair_name)
+            m_i, m_c = 0.01, 0.001
+            v_cm = [0.0, 0.2, 0.0]
+            w = [0.0, 0.0, 3.0]
+            params = zeros(Float32, 20)
+            params[3] = 1.0f0
+            params[4] = Float32(M_tot)
+            params[11] = 1.0f0
+            params[12] = Float32(v_unit)
+            mass = vcat(m_i, m_c, m_s)
+            return nd.Snapshot(
+                nd.SnapshotHeader(Int32(length(mass)), Int32(1), Int32(1), Int32(20), params),
+                Int32.(vcat(bh, N + 5, 1:N)),
+                Float32.(mass),
+                Float32.(hcat([0.3, 0.0, 0.0], [0.3005, 0.0, 0.0], pos_s)),
+                Float32.(
+                    hcat(v_cm .+ m_c / (m_i + m_c) .* w, v_cm .- m_i / (m_i + m_c) .* w, vel_s),
+                ),
+                Float32[],
+                Float32[],
+                1,
+                Int32[pair_name],
+            )
+        end
+        ks2 = pair_listing(N + 9)
+        m_i32, m_c32 = Float64(ks2.mass[1]), Float64(ks2.mass[2])
+        v_i32, v_c32 = Float64.(ks2.vel[:, 1]), Float64.(ks2.vel[:, 2])
+        v_pair = (m_i32 .* v_i32 .+ m_c32 .* v_c32) ./ (m_i32 + m_c32)
+        s_k = only(nd.imbh_trajectory([ks2], bh))
+        @test s_k.in_pair && s_k.partner_name == N + 5 && !s_k.in_hierarchy
+        @test s_k.n_reference == N + 1 && s_k.n_frame == N
+        @test isapprox(collect(s_k.v_body_kms), (v_pair .- v_cloud) .* vs; rtol = 1e-9)
+        @test isapprox(collect(s_k.v_kms), (v_i32 .- v_cloud) .* vs; rtol = 1e-9)
+        @test isapprox(
+            s_k.body_mass_msun,
+            (m_i32 + m_c32) * vs^0 * Float64(Float32(M_tot));
+            rtol = 1e-9,
+        )
+        @test abs(s_k.v_kms[3]) > 10 * abs(s_k.v_body_kms[3])
+        w_k = only(nd.imbh_wandering([s_k]))
+        @test isapprox(w_k.v2_body_mean_km2s2, sum(abs2, s_k.v_body_kms); rtol = 1e-12)
+        @test isapprox(w_k.v2_mean_km2s2, sum(abs2, s_k.v_kms); rtol = 1e-12)
+        @test w_k.n_body == 1
+        # The same two columns as the slot of a merged hierarchy are no pair: no partner, the
+        # companion stays a frame star, the body is the IMBH
+        s_h = only(nd.imbh_trajectory([pair_listing(-7)], bh))
+        @test s_h.in_pair && s_h.in_hierarchy && s_h.partner_name == 0
+        @test s_h.n_frame == N + 1
+        @test collect(s_h.v_body_kms) == collect(s_h.v_kms)
+        @test isapprox(s_h.body_mass_msun, m_i32 * Float64(Float32(M_tot)); rtol = 1e-9)
+        # Its row counts in the IMBH's moment and not in the body's
+        w_h = only(nd.imbh_wandering([s_h, s_k]))
+        @test w_h.n == 2 && w_h.n_body == 1
+        @test isapprox(w_h.v2_body_mean_km2s2, sum(abs2, s_k.v_body_kms); rtol = 1e-12)
+        @test isnan(only(nd.imbh_wandering([s_h])).v2_body_mean_km2s2)
+
+        # No usable reference: a dissolved bound set, and no bound set at all. The rows keep the
+        # body and say why; the moments of the wandering leave them out
+        hot = mksnap(0.0, 1:(N + 1), mass_all, pos_all, hcat(100 .* vel_s, [0.0, 0.2, 0.0]))
+        s_hot = only(nd.imbh_trajectory([hot], bh))
+        @test s_hot.bound_status === :dissolved && s_hot.n_frame == 0
+        @test isnan(s_hot.r_pc) && isnan(s_hot.r_half_pc) && all(isnan, s_hot.v_kms)
+        @test all(isnan, s_hot.x_cm_pc) && all(isnan, s_hot.v_body_kms)
+        @test isapprox(s_hot.body_mass_msun, 0.01 * M_tot; rtol = 1e-6)
+        s_none = only(nd.imbh_trajectory([snaps[1]], bh; compute_bound_sets = false))
+        @test s_none.reference === :none && s_none.bound_status === :none && isnan(s_none.r_pc)
+        @test only(nd.imbh_wandering([s_hot, s0])).n == 1
+        @test isempty(nd.imbh_wandering([s_hot, s_none]))
+        @test isnan(nd._imbh_core_effective_mass([hot], bh, [s_hot]))
+        # Bound sets handed in are used as they are
+        @test only(nd.imbh_trajectory([far], bh; bound_sets = [nd.bound_set(far)])).x_cm_pc ==
+              s_far.x_cm_pc
+
+        # Hosts of the IMBHs from the record of the initial conditions
+        mktempdir() do dir
+            record = joinpath(dir, "merger_ic.toml")
+            write(
+                record,
+                "[imbh]\nnames = [7, 9, 11]\n[[imbh.bodies]]\nname = 9\ncluster = 2\n" *
+                "[[imbh.bodies]]\nname = 7\ncluster = 1\n[[imbh.bodies]]\nname = 11\n",
+            )
+            @test nd._imbh_hosts(record) == [1, 2, 0]
+            write(record, "[imbh]\nname = 7\ncluster = 3\n")
+            @test nd._imbh_hosts(record) == [3]
+            @test isempty(nd._imbh_hosts(joinpath(dir, "absent.toml")))
+            path = nd.write_imbh_trajectory(joinpath(dir, "trajectory.csv"), [s_k]; name = bh)
+            lines = readlines(path)
+            @test endswith(
+                lines[2],
+                "vx_body_kms,vy_body_kms,vz_body_kms,body_mass_msun,in_hierarchy,n_reference," *
+                "n_frame,reference,bound_status",
+            )
+            @test endswith(lines[3], "false,$(N + 1),$N,cluster,converged")
+        end
+    end
+
     @testset "Wandering and Brownian predictions" begin
         rng5 = StableRNG(5)
         n_w = 2000
@@ -487,6 +695,11 @@ using StableRNGs: StableRNG
         @test body.summary.fraction_bound == 1.0 && body.summary.fraction_black_hole ≈ 1 / 3
         @test body.summary.fraction_typed == 1.0 && body.summary.max_type_lag_myr == 1.0
         @test body.summary.t_first_black_hole_myr == 3.0
+        # The stage computes the bound sets itself here (no snapshot integrals): the reference of
+        # every row is the cloud and the companion star
+        @test length(body.trajectory) == 3
+        @test all(s -> s.reference === :cluster && s.bound_status === :converged, body.trajectory)
+        @test all(s -> s.n_reference == N + 1, body.trajectory)
     end
 
     @testset "Companion perturbation criterion" begin

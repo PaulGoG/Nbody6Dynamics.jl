@@ -30,8 +30,10 @@ const _IMBHWanderingRow = NamedTuple{
         :v2_mean_km2s2,
         :r_rms_pc,
         :kurtosis,
+        :v2_body_mean_km2s2,
+        :n_body,
     ),
-    Tuple{Symbol,Float64,Float64,Int,Float64,Float64,Float64,Float64,Float64},
+    Tuple{Symbol,Float64,Float64,Int,Float64,Float64,Float64,Float64,Float64,Float64,Int},
 }
 
 """Row type of [`imbh_events`](@ref)."""
@@ -80,6 +82,45 @@ function _imbh_name(path::AbstractString)::Int
     return isempty(names) ? 0 : names[1]
 end
 
+"""
+    _imbh_hosts(path) -> Vector{Int}
+
+Host cluster index (1-based) of each IMBH of `_imbh_names(path)`, in that
+order: the `cluster` of the entry of `imbh.bodies` with that `name`, else the
+scalar `imbh.cluster` when the name equals `imbh.name`, else 0; an entry that
+is not a positive integer gives 0. Empty when `_imbh_names(path)` is, and so
+for an absent or invalid file.
+"""
+function _imbh_hosts(path::AbstractString)::Vector{Int}
+    names = _imbh_names(path)
+    isempty(names) && return Int[]
+    meta = try
+        TOML.parsefile(path)
+    catch e
+        e isa Base.TOML.ParserError || rethrow()
+        return Int[]
+    end
+    table = get(meta, "imbh", nothing)
+    table isa AbstractDict || return Int[]
+    bodies = get(table, "bodies", nothing)
+    scalar_name = get(table, "name", nothing)
+    hosts = zeros(Int, length(names))
+    for (k, n) in enumerate(names)
+        entry =
+            bodies isa AbstractVector ?
+            findfirst(b -> b isa AbstractDict && get(b, "name", nothing) == n, bodies) : nothing
+        host = if entry !== nothing
+            get(bodies[entry], "cluster", nothing)
+        elseif scalar_name isa Integer && scalar_name == n
+            get(table, "cluster", nothing)
+        else
+            nothing
+        end
+        hosts[k] = host isa Integer && host > 0 ? Int(host) : 0
+    end
+    return hosts
+end
+
 """Column of the body `name` in `snap`, 0 when absent."""
 _imbh_index(snap::Snapshot, name::Integer)::Int = something(findfirst(==(name), snap.name), 0)
 
@@ -89,6 +130,27 @@ function _imbh_partner_index(snap::Snapshot, i::Int)::Int
     return isodd(i) ? i + 1 : i - 1
 end
 
+"""
+Whether column `i` of `snap` lies in a slot of the pair listing with a
+negative name, a merged hierarchy whose two columns are the first inner
+component and the outer body, not a pair; false when the pair names are
+unknown.
+"""
+function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
+    i ≤ 2 * snap.npairs || return false
+    isempty(snap.pair_name) && return false
+    return snap.pair_name[cld(i, 2)] < 0
+end
+
+"""
+Column of the KS partner of star `i`, 0 when `i` is no KS component or sits
+in the slot of a merged hierarchy.
+"""
+function _imbh_ks_partner(snap::Snapshot, i::Int)::Int
+    p = _imbh_partner_index(snap, i)
+    return p > 0 && !_imbh_in_hierarchy(snap, i) ? p : 0
+end
+
 # ---------------------------------------------------------------------------
 # Trajectory
 # ---------------------------------------------------------------------------
@@ -96,8 +158,10 @@ end
 """
     IMBHState
 
-State of the IMBH at one snapshot, from [`imbh_trajectory`](@ref). The
-stars are every body of the snapshot but the IMBH.
+State of the IMBH at one snapshot, from [`imbh_trajectory`](@ref), against
+the reference stars of the snapshot: the stars of its bound set that are not
+IMBHs (in a run with several clusters, before their coalescence, those of
+them that belong to the IMBH's host cluster).
 
 | field | meaning | unit |
 |---|---|---|
@@ -106,14 +170,27 @@ stars are every body of the snapshot but the IMBH.
 | `mass_msun` | IMBH mass | M☉ |
 | `r_pc` | distance to the stellar density centre (shrinking sphere) | pc |
 | `x_pc` | offset from the stellar density centre | pc |
-| `v_kms` | velocity relative to the stellar centre-of-mass velocity | km s⁻¹ |
-| `r_cm_pc` | distance to the stellar centre of mass | pc |
-| `x_cm_pc` | offset from the stellar centre of mass | pc |
-| `r_core_pc` | Casertano–Hut core radius of the stars ([`core_radius`](@ref)) from their sixth-neighbour mass densities among themselves, the IMBH excluded; `NaN` with ≤ 6 stars | pc |
-| `r_half_pc` | half-mass radius of the stars about the density centre | pc |
-| `r_core_out_pc` | the same core radius with the stars inside the IMBH's influence radius (stellar mass 2 M• about it) left out of the sums: the Bahcall–Wolf cusp there carries the largest densities and otherwise sets `r_core_pc` (Trenti et al. 2007, DOI 10.1111/j.1365-2966.2006.11189.x, place the influence radius near 0.2 r_c); `NaN` with ≤ 6 stars | pc |
+| `v_kms` | velocity of the IMBH relative to the mean velocity of the frame stars | km s⁻¹ |
+| `r_cm_pc` | distance to the centre of mass of the frame stars | pc |
+| `x_cm_pc` | offset from the centre of mass of the frame stars | pc |
+| `r_core_pc` | Casertano–Hut core radius of the reference stars ([`core_radius`](@ref)) from their sixth-neighbour mass densities among themselves, the IMBH excluded; `NaN` with ≤ 6 stars | pc |
+| `r_half_pc` | half-mass radius of the reference stars about the density centre | pc |
+| `r_core_out_pc` | the same core radius with the reference stars inside the IMBH's influence radius (stellar mass 2 M• about it) left out of the sums: the Bahcall–Wolf cusp there carries the largest densities and otherwise sets `r_core_pc` (Trenti et al. 2007, DOI 10.1111/j.1365-2966.2006.11189.x, place the influence radius near 0.2 r_c); `NaN` with ≤ 6 stars | pc |
 | `in_pair` | the IMBH is a KS component (`index ≤ 2 npairs`) | — |
-| `partner_name` | name of its KS partner, 0 otherwise | — |
+| `partner_name` | name of its KS partner, 0 otherwise and in a slot of a merged hierarchy | — |
+| `v_body_kms` | velocity of the body, the centre of mass of the IMBH and its KS partner (the IMBH alone without one), relative to the mean velocity of the frame stars | km s⁻¹ |
+| `body_mass_msun` | mass of the body | M☉ |
+| `in_hierarchy` | the IMBH is in a slot of the pair listing with a negative name (a merged hierarchy: the slot holds the first inner component and the outer body, which are not a pair) | — |
+| `n_reference` | number of reference stars | — |
+| `n_frame` | number of frame stars: the reference stars within ten half-mass radii of their density centre that are not the KS partner of an IMBH | — |
+| `reference` | `:cluster` (run of one cluster), `:host` (before the coalescence of several), `:remnant` (after it), `:none` (no bound set) | — |
+| `bound_status` | status of the bound set of the snapshot, `:none` without one | — |
+
+Without a usable reference (the bound set is dissolved or absent, or fewer
+than `min_members` reference stars) every quantity that needs it is `NaN`.
+
+Against the centre of mass of the frame stars and the body together the
+velocities are smaller by the factor `1 + M_body/M_frame`.
 """
 Base.@kwdef struct IMBHState
     time_nb::Float64
@@ -130,72 +207,244 @@ Base.@kwdef struct IMBHState
     in_pair::Bool
     partner_name::Int
     r_core_out_pc::Float64 = NaN
+    v_body_kms::NTuple{3,Float64} = (NaN, NaN, NaN)
+    body_mass_msun::Float64 = NaN
+    in_hierarchy::Bool = false
+    n_reference::Int = 0
+    n_frame::Int = 0
+    reference::Symbol = :none
+    bound_status::Symbol = :none
 end
 
-"""[`IMBHState`](@ref) of the body in column `i` of `snap`."""
-function _imbh_snapshot_state(snap::Snapshot, i::Int; centre_kwargs...)::IMBHState
+"""Reference stars within this many half-mass radii of their density centre set the frame."""
+const _IMBH_FRAME_RADII = 10.0
+
+"""
+    _imbh_reference(snap, bound, imbh_names; host_members = nothing, kind = :cluster,
+                    min_members = _BOUND_MIN_MEMBERS, centre_kwargs...) -> NamedTuple
+
+Reference stars of `snap` for the IMBH diagnostics: the columns of the bound
+set `bound` whose names are not in `imbh_names`, restricted to the members of
+the name list `host_members` when it is given. Returns `(; kind, status,
+usable, stars, frame, centre, r_half, x_cm, v_ref)`, lengths and velocities
+in N-body units: `centre` the shrinking-sphere centre of the reference stars
+(with `centre_kwargs`) and `r_half` their half-mass radius about it; `frame`
+the reference stars closer to `centre` than `_IMBH_FRAME_RADII r_half` that
+are not the KS partner of an IMBH, `x_cm` and `v_ref` their mass-weighted
+mean position and velocity. The frame leaves out the outskirts and the KS
+partner, which moves with the IMBH.
+
+The reference is usable when the bound set is not dissolved and the
+reference stars number at least `min_members` with a positive mass;
+otherwise `frame` is empty and the vectors and `r_half` are `NaN`, `stars`
+as found. With `bound === nothing`, `kind` and `status` are `:none` and
+nothing is usable. `x_cm` and `v_ref` are `NaN` as well for an empty or
+massless frame.
+"""
+function _imbh_reference(
+    snap::Snapshot,
+    bound::Union{Nothing,BoundSet},
+    imbh_names::AbstractVector{<:Integer};
+    host_members::Union{Nothing,AbstractVector{Int}} = nothing,
+    kind::Symbol = :cluster,
+    min_members::Integer = _BOUND_MIN_MEMBERS,
+    centre_kwargs...,
+)
+    if bound === nothing
+        return (;
+            kind = :none,
+            status = :none,
+            usable = false,
+            stars = Int[],
+            frame = Int[],
+            centre = fill(NaN, 3),
+            r_half = NaN,
+            x_cm = fill(NaN, 3),
+            v_ref = fill(NaN, 3),
+        )
+    end
+    in_host = falses(length(snap.name))
+    host_members === nothing || (in_host[_member_indices(snap, host_members)] .= true)
+    keep(j) = !(Int(snap.name[j]) in imbh_names) && (host_members === nothing || in_host[j])
+    stars = Int[j for j in bound.stars if keep(j)]
+    M = sum(j -> Float64(snap.mass[j]), stars; init = 0.0)
+    usable = bound.status !== :dissolved && length(stars) ≥ min_members && M > 0
+    if !usable
+        return (;
+            kind,
+            status = bound.status,
+            usable,
+            stars,
+            frame = Int[],
+            centre = fill(NaN, 3),
+            r_half = NaN,
+            x_cm = fill(NaN, 3),
+            v_ref = fill(NaN, 3),
+        )
+    end
+    pos = Float64.(snap.pos[:, stars])
+    mass = Float64.(snap.mass[stars])
+    centre = shrinking_sphere_centre(pos, mass; centre_kwargs...).centre
+    r_half = _lagrangian_radii(pos, mass, centre, (0.5,))[1]
+    # KS partners of the IMBHs move with them and would carry their reflex motion
+    partner = falses(length(snap.name))
+    for (i, n) in enumerate(snap.name)
+        Int(n) in imbh_names || continue
+        p = _imbh_ks_partner(snap, i)
+        p > 0 && (partner[p] = true)
+    end
+    r_max = _IMBH_FRAME_RADII * r_half
+    frame = Int[]
+    for (k, j) in enumerate(stars)
+        partner[j] && continue
+        d = sqrt((pos[1, k] - centre[1])^2 + (pos[2, k] - centre[2])^2 + (pos[3, k] - centre[3])^2)
+        d < r_max && push!(frame, j)
+    end
+    x_cm = zeros(3)
+    v_ref = zeros(3)
+    M_frame = 0.0
+    for j in frame
+        m = Float64(snap.mass[j])
+        M_frame += m
+        for c in 1:3
+            x_cm[c] += m * Float64(snap.pos[c, j])
+            v_ref[c] += m * Float64(snap.vel[c, j])
+        end
+    end
+    if M_frame > 0
+        x_cm ./= M_frame
+        v_ref ./= M_frame
+    else
+        fill!(x_cm, NaN)
+        fill!(v_ref, NaN)
+    end
+    return (; kind, status = bound.status, usable, stars, frame, centre, r_half, x_cm, v_ref)
+end
+
+"""
+    _imbh_reference_at(k, snaps, name; bound_sets, compute_bound_sets, imbh_names,
+                       cluster_ranges, host, coalescence_index, max_passes, min_members,
+                       centre_kwargs...) -> NamedTuple
+
+`_imbh_reference` of snapshot `k` of `snaps` for the IMBH `name`,
+with the keywords and the host rule of [`imbh_trajectory`](@ref): the bound
+set `bound_sets[k]`, computed with `max_passes` and `min_members` when
+`bound_sets === nothing` (no reference at all when `compute_bound_sets` is
+false as well); in a run of several clusters the stars of the host cluster
+before the snapshot `coalescence_index`, kind `:host`, and all of them
+afterwards, kind `:remnant`; kind `:cluster` with fewer than two clusters.
+"""
+function _imbh_reference_at(
+    k::Int,
+    snaps::AbstractVector{Snapshot},
+    name::Integer;
+    bound_sets::Union{Nothing,AbstractVector{BoundSet}} = nothing,
+    compute_bound_sets::Bool = true,
+    imbh_names::AbstractVector{<:Integer} = Int[name],
+    cluster_ranges::Union{Nothing,AbstractVector{<:AbstractVector{Int}}} = nothing,
+    host::Integer = 0,
+    coalescence_index::Integer = 0,
+    max_passes::Integer = _BOUND_MAX_PASSES,
+    min_members::Integer = _BOUND_MIN_MEMBERS,
+    centre_kwargs...,
+)
+    snap = snaps[k]
+    if bound_sets === nothing && !compute_bound_sets
+        return _imbh_reference(snap, nothing, imbh_names)
+    end
+    bound = bound_sets === nothing ? bound_set(snap; max_passes, min_members) : bound_sets[k]
+    n_clusters = cluster_ranges === nothing ? 0 : length(cluster_ranges)
+    host_phase = n_clusters ≥ 2 && host > 0 && (coalescence_index == 0 || k < coalescence_index)
+    host_members = nothing
+    if host_phase && cluster_ranges !== nothing
+        host_members = cluster_ranges[host]
+    end
+    kind = host_phase ? :host : n_clusters ≥ 2 ? :remnant : :cluster
+    return _imbh_reference(
+        snap,
+        bound,
+        imbh_names;
+        host_members,
+        kind,
+        min_members,
+        centre_kwargs...,
+    )
+end
+
+"""
+[`IMBHState`](@ref) of the body in column `i` of `snap` against the
+reference `ref` of `_imbh_reference`.
+"""
+function _imbh_snapshot_state(snap::Snapshot, i::Int, ref)::IMBHState
     h = snap.header
     L = rbar(h)
     V = vstar(h)
     Mu = zmbar(h)
-    N = nparticles(snap)
-    stars = [j for j in 1:N if j != i]
-    isempty(stars) && throw(
-        ArgumentError("imbh_trajectory: the snapshot at t = $(time_nb(h)) holds the IMBH alone"),
-    )
-    pos = Float64.(snap.pos[:, stars])
-    vel = Float64.(snap.vel[:, stars])
-    mass = Float64.(snap.mass[stars])
-    M = sum(mass)
-    M > 0 || throw(
-        ArgumentError(
-            "imbh_trajectory: the stars of the snapshot at t = $(time_nb(h)) are massless",
-        ),
-    )
-    c = shrinking_sphere_centre(pos, mass; centre_kwargs...).centre
-    x_cm = zeros(3)
-    v_cm = zeros(3)
-    for j in eachindex(mass), k in 1:3
-        x_cm[k] += mass[j] * pos[k, j]
-        v_cm[k] += mass[j] * vel[k, j]
-    end
-    x_cm ./= M
-    v_cm ./= M
+    m_i = Float64(snap.mass[i])
     xb = Float64.(snap.pos[:, i])
     vb = Float64.(snap.vel[:, i])
-    x = ntuple(k -> (xb[k] - c[k]) * L, 3)
-    v = ntuple(k -> (vb[k] - v_cm[k]) * V, 3)
-    x_about_cm = ntuple(k -> (xb[k] - x_cm[k]) * L, 3)
-    r_cm = sqrt(x_about_cm[1]^2 + x_about_cm[2]^2 + x_about_cm[3]^2)
-    r_half = _lagrangian_radii(pos, mass, c, (0.5,))[1] * L
-    # Densities of the stars among themselves: the engine's column counts the IMBH
-    # among the neighbours and lets the cusp around it dominate the weights
+    # Body: the IMBH with its KS partner, whose relative orbit adds reflex motion
+    p = _imbh_ks_partner(snap, i)
+    m_p = p > 0 ? Float64(snap.mass[p]) : 0.0
+    m_body = m_i + m_p
+    v_body = p > 0 ? (m_i .* vb .+ m_p .* Float64.(snap.vel[:, p])) ./ m_body : vb
+    nan3 = (NaN, NaN, NaN)
+    x = nan3
+    v = nan3
+    x_about_cm = nan3
+    v_body_rel = nan3
+    r = NaN
+    r_cm = NaN
+    r_half = NaN
     r_core = NaN
     r_core_out = NaN
-    if length(stars) > _DENSITY_NEIGHBOURS
-        ρ = local_density(pos, mass; k = _DENSITY_NEIGHBOURS)
-        if sum(ρ) > 0
-            cr = core_radius(pos, ρ)
-            r_core = cr.r_core * L
-            r_core_out = _core_radius_outside(pos, mass, ρ, xb, Float64(snap.mass[i])) * L
+    if ref.usable
+        c = ref.centre
+        x = ntuple(k -> (xb[k] - c[k]) * L, 3)
+        r = sqrt(x[1]^2 + x[2]^2 + x[3]^2)
+        r_half = ref.r_half * L
+        # NaN throughout for an empty frame, whose x_cm and v_ref are NaN
+        x_about_cm = ntuple(k -> (xb[k] - ref.x_cm[k]) * L, 3)
+        r_cm = sqrt(x_about_cm[1]^2 + x_about_cm[2]^2 + x_about_cm[3]^2)
+        v = ntuple(k -> (vb[k] - ref.v_ref[k]) * V, 3)
+        v_body_rel = ntuple(k -> (v_body[k] - ref.v_ref[k]) * V, 3)
+        # Densities of the reference stars among themselves: the engine's column counts
+        # the IMBH among the neighbours and lets the cusp around it dominate the weights
+        stars = ref.stars
+        if length(stars) > _DENSITY_NEIGHBOURS
+            pos = Float64.(snap.pos[:, stars])
+            mass = Float64.(snap.mass[stars])
+            ρ = local_density(pos, mass; k = _DENSITY_NEIGHBOURS)
+            if sum(ρ) > 0
+                cr = core_radius(pos, ρ)
+                r_core = cr.r_core * L
+                r_core_out = _core_radius_outside(pos, mass, ρ, xb, m_i) * L
+            end
         end
     end
     j = _imbh_partner_index(snap, i)
-    return IMBHState(
-        time_nb(h),
-        time_myr(h),
-        i,
-        Float64(snap.mass[i]) * Mu,
-        sqrt(x[1]^2 + x[2]^2 + x[3]^2),
-        x,
-        v,
-        r_cm,
-        x_about_cm,
-        r_core,
-        r_half,
-        j > 0,
-        j > 0 ? Int(snap.name[j]) : 0,
-        r_core_out,
+    return IMBHState(;
+        time_nb = time_nb(h),
+        time_myr = time_myr(h),
+        index = i,
+        mass_msun = m_i * Mu,
+        r_pc = r,
+        x_pc = x,
+        v_kms = v,
+        r_cm_pc = r_cm,
+        x_cm_pc = x_about_cm,
+        r_core_pc = r_core,
+        r_half_pc = r_half,
+        in_pair = j > 0,
+        partner_name = p > 0 ? Int(snap.name[p]) : 0,
+        r_core_out_pc = r_core_out,
+        v_body_kms = v_body_rel,
+        body_mass_msun = m_body * Mu,
+        in_hierarchy = _imbh_in_hierarchy(snap, i),
+        n_reference = length(ref.stars),
+        n_frame = length(ref.frame),
+        reference = ref.kind,
+        bound_status = ref.status,
     )
 end
 
@@ -221,24 +470,56 @@ function _core_radius_outside(pos, mass, ρ, xb, m_bh)
 end
 
 """
-    imbh_trajectory(snaps::AbstractVector{Snapshot}, name::Integer; centre_kwargs...)
-        -> Vector{IMBHState}
+    imbh_trajectory(snaps::AbstractVector{Snapshot}, name::Integer; bound_sets = nothing,
+                    compute_bound_sets = true, imbh_names = [name], cluster_ranges = nothing,
+                    host = 0, coalescence_index = 0, max_passes = 100, min_members = 10,
+                    centre_kwargs...) -> Vector{IMBHState}
 
 State of the IMBH of body name `name` at every snapshot that holds it, one
-[`IMBHState`](@ref) each, about the stars (every other body). The density
-centre is [`shrinking_sphere_centre`](@ref) of the stars with
-`centre_kwargs` (the centre keys of [`PostprocessConfig`](@ref)), the
-reference velocity the mass-weighted mean velocity of the stars; the
-half-mass radius of the stars is measured about the density centre and
-their core radius by [`core_radius`](@ref) from the sixth-neighbour
-densities of the stars alone, computed from their positions whatever the
-snapshot's density column holds (`NaN` with ≤ 6 stars). A KS component (`index ≤ 2 npairs`) has its
-partner at `index + 1` for odd and `index − 1` for even `index`.
+[`IMBHState`](@ref) each, against the reference stars of the snapshot: the
+stars of its bound set ([`bound_set`](@ref)) that are not IMBHs, and in a
+run of several clusters, before their coalescence, only those of the IMBH's
+host cluster. The density centre is [`shrinking_sphere_centre`](@ref) of the
+reference stars with `centre_kwargs`; the frame stars are the reference
+stars within ten half-mass radii of that centre, the KS partners of the
+IMBHs left out, and their mass-weighted mean position and velocity are the
+centre of mass and the reference velocity. The half-mass radius of the
+reference stars is measured about the density centre and their core radius
+by [`core_radius`](@ref) from the sixth-neighbour densities of the reference
+stars alone, computed from their positions whatever the snapshot's density
+column holds (`NaN` with ≤ 6 stars). A KS component (`index ≤ 2 npairs`) has
+its partner at `index + 1` for odd and `index − 1` for even `index`.
+
+# Keywords
+- `bound_sets`: one [`BoundSet`](@ref) per snapshot, of the whole snapshot;
+  computed here when not given.
+- `compute_bound_sets`: with `bound_sets === nothing` and `false`, no bound
+  set is computed and no snapshot has a reference (`bound_status = :none`),
+  for runs above the limit of the pair sums.
+- `imbh_names`: the names of all IMBHs of the run, none of which is a
+  reference star; must hold `name`.
+- `cluster_ranges`, `host`, `coalescence_index`: name lists of the initial
+  clusters, index of the IMBH's host among them and index of the first
+  snapshot of the coalesced system, 0 when the clusters never coalesce in
+  the snapshots.
+- `max_passes`, `min_members`: of the bound sets computed here;
+  `min_members` is also the smallest number of reference stars that is
+  usable.
+- `centre_kwargs`: the centre keys of [`PostprocessConfig`](@ref), passed to
+  [`shrinking_sphere_centre`](@ref).
+
+A row without a usable reference (dissolved or absent bound set, or fewer
+than `min_members` reference stars) keeps the time, the index, the masses,
+the pair flags and the counts, with `NaN` in every offset, velocity and
+radius.
 
 Snapshots without the IMBH (removed as an escaper, or merged into another
 body) are skipped and counted in one `@info`; the members of a chain or of
 a merged hierarchy are in `conf.3` with their own mass, position and
-velocity. `ArgumentError` for an empty `snaps`.
+velocity. `ArgumentError` for an empty `snaps`, a `name` not in
+`imbh_names`, a `host` outside `0` to the number of clusters, or a negative
+`coalescence_index`; `DimensionMismatch` for `bound_sets` of another length
+than `snaps`.
 
 # Example
 ```julia
@@ -249,18 +530,61 @@ r_rms = sqrt(sum(s -> s.r_pc^2, traj) / length(traj))
 function imbh_trajectory(
     snaps::AbstractVector{Snapshot},
     name::Integer;
+    bound_sets::Union{Nothing,AbstractVector{BoundSet}} = nothing,
+    compute_bound_sets::Bool = true,
+    imbh_names::AbstractVector{<:Integer} = Int[name],
+    cluster_ranges::Union{Nothing,AbstractVector{<:AbstractVector{Int}}} = nothing,
+    host::Integer = 0,
+    coalescence_index::Integer = 0,
+    max_passes::Integer = _BOUND_MAX_PASSES,
+    min_members::Integer = _BOUND_MIN_MEMBERS,
     centre_kwargs...,
 )::Vector{IMBHState}
     isempty(snaps) && throw(ArgumentError("imbh_trajectory: no snapshots"))
+    bound_sets === nothing ||
+        length(bound_sets) == length(snaps) ||
+        throw(
+            DimensionMismatch(
+                "imbh_trajectory: $(length(bound_sets)) bound sets for " *
+                "$(length(snaps)) snapshots",
+            ),
+        )
+    name in imbh_names || throw(
+        ArgumentError(
+            "imbh_trajectory: body $name is not among imbh_names = $(collect(imbh_names))",
+        ),
+    )
+    n_clusters = cluster_ranges === nothing ? 0 : length(cluster_ranges)
+    0 ≤ host ≤ n_clusters || throw(
+        ArgumentError("imbh_trajectory: host = $host outside 0:$n_clusters, the cluster indices"),
+    )
+    coalescence_index ≥ 0 || throw(
+        ArgumentError("imbh_trajectory: coalescence_index must be ≥ 0; got $coalescence_index"),
+    )
     out = IMBHState[]
     n_skipped = 0
-    for snap in snaps
+    for k in eachindex(snaps)
+        snap = snaps[k]
         i = _imbh_index(snap, name)
         if i == 0
             n_skipped += 1
             continue
         end
-        push!(out, _imbh_snapshot_state(snap, i; centre_kwargs...))
+        ref = _imbh_reference_at(
+            k,
+            snaps,
+            name;
+            bound_sets,
+            compute_bound_sets,
+            imbh_names,
+            cluster_ranges,
+            host,
+            coalescence_index,
+            max_passes,
+            min_members,
+            centre_kwargs...,
+        )
+        push!(out, _imbh_snapshot_state(snap, i, ref))
     end
     n_skipped > 0 &&
         @info "IMBH trajectory: $n_skipped of $(length(snaps)) snapshots do not hold body $name"
@@ -283,6 +607,9 @@ function _imbh_window_row(
     s4 = 0.0
     r2 = 0.0
     v2 = 0.0
+    n_v = 0
+    v2_body = 0.0
+    n_v_body = 0
     for s in states
         x_s = frame === :centre_of_mass ? s.x_cm_pc : s.x_pc
         for k in 1:3
@@ -291,7 +618,16 @@ function _imbh_window_row(
             s4 += x2^2
         end
         r2 += x_s[1]^2 + x_s[2]^2 + x_s[3]^2
-        v2 += s.v_kms[1]^2 + s.v_kms[2]^2 + s.v_kms[3]^2
+        if all(isfinite, s.v_kms)
+            v2 += s.v_kms[1]^2 + s.v_kms[2]^2 + s.v_kms[3]^2
+            n_v += 1
+        end
+        # In the slot of a merged hierarchy the body is the IMBH alone and moves about its
+        # inner companions: no measure of the body's motion
+        if !s.in_hierarchy && all(isfinite, s.v_body_kms)
+            v2_body += s.v_body_kms[1]^2 + s.v_body_kms[2]^2 + s.v_body_kms[3]^2
+            n_v_body += 1
+        end
     end
     x2_mean = s2 / (3n)
     x4_mean = s4 / (3n)
@@ -303,9 +639,11 @@ function _imbh_window_row(
         n = n,
         x2_mean_pc2 = x2_mean,
         r2_mean_pc2 = r2_mean,
-        v2_mean_km2s2 = v2 / n,
+        v2_mean_km2s2 = n_v > 0 ? v2 / n_v : NaN,
         r_rms_pc = sqrt(r2_mean),
         kurtosis = x4_mean / x2_mean^2,
+        v2_body_mean_km2s2 = n_v_body > 0 ? v2_body / n_v_body : NaN,
+        n_body = n_v_body,
     )
 end
 
@@ -320,18 +658,26 @@ Chatterjee, Hernquist & Loeb 2002), one row per time window: the whole span for 
 consecutive windows `[t₀ + k w, t₀ + (k + 1) w)` of length `w = window_myr`
 from the first time `t₀`, empty windows left out; the last window takes the
 remainder up to the last time and is kept when it holds at least three
-states. States with a non-finite time are ignored. Rows
-`(frame, t_start_myr, t_end_myr, n, x2_mean_pc2, r2_mean_pc2, v2_mean_km2s2,
-r_rms_pc, kurtosis)`:
+states. States with a non-finite time are ignored, and so are states without
+a usable reference, whose offsets in the frame asked for are not finite.
+Rows `(frame, t_start_myr, t_end_myr, n, x2_mean_pc2, r2_mean_pc2,
+v2_mean_km2s2, r_rms_pc, kurtosis, v2_body_mean_km2s2, n_body)`:
 
 - `x2_mean_pc2`: ⟨x²⟩ per coordinate, the squared components pooled over the
   three axes [pc²], the quantity of [`brownian_rms_plummer`](@ref) and
   [`brownian_rms_core`](@ref) squared;
 - `r2_mean_pc2 = ⟨r²⟩` [pc²] (≈ 3⟨x²⟩ for isotropic wandering) and
   `r_rms_pc = √⟨r²⟩`;
-- `v2_mean_km2s2 = ⟨|v|²⟩` relative to the stellar centre-of-mass velocity
-  [km² s⁻²];
-- `kurtosis = ⟨x⁴⟩/⟨x²⟩²` pooled over the components, 3 for a Gaussian.
+- `v2_mean_km2s2 = ⟨|v|²⟩` relative to the mean velocity of the frame stars
+  [km² s⁻²], over the states of the window with a finite velocity (`NaN`
+  without one);
+- `kurtosis = ⟨x⁴⟩/⟨x²⟩²` pooled over the components, 3 for a Gaussian;
+- `v2_body_mean_km2s2`: ⟨|v|²⟩ of the body, the IMBH with its KS partner: the
+  quantity to set against a Brownian prediction when the IMBH has a hard
+  companion, whose reflex motion dominates the IMBH's own velocity
+  [km² s⁻²], over the `n_body` states with a finite body velocity that are not
+  in the slot of a merged hierarchy, where the IMBH has companions and no KS
+  partner (`NaN` without such a state).
 
 The moments are taken about zero (the chosen centre), not about the sample
 mean. Returns an empty vector for an empty trajectory. When the wandering
@@ -357,7 +703,11 @@ function imbh_wandering(
         ),
     )
     rows = _IMBHWanderingRow[]
-    states = sort!([s for s in traj if isfinite(s.time_myr)]; by = s -> s.time_myr)
+    offsets(s) = frame === :centre_of_mass ? s.x_cm_pc : s.x_pc
+    states = sort!(
+        [s for s in traj if isfinite(s.time_myr) && all(isfinite, offsets(s))];
+        by = s -> s.time_myr,
+    )
     isempty(states) && return rows
     t0 = states[1].time_myr
     t1 = states[end].time_myr
@@ -473,22 +823,28 @@ function brownian_rms_core(
 end
 
 """
-    _imbh_core_effective_mass(snaps, name, traj) -> Float64
+    _imbh_core_effective_mass(snaps, name, traj; kwargs...) -> Float64
 
-[`effective_mass`](@ref) [M☉] of the stars inside `r_core_pc` of the
-density centre at the first state of `traj`, in the snapshot of that state;
-all stars when `r_core_pc` is `NaN` or fewer than 20 stars lie inside. `NaN`
-for an empty trajectory.
+[`effective_mass`](@ref) [M☉] of the reference stars inside `r_core_pc` of
+the density centre at the first state of `traj`, in the snapshot of that
+state; all reference stars when `r_core_pc` is `NaN` or fewer than 20 of
+them lie inside. The reference stars are those of [`imbh_trajectory`](@ref)
+with the reference keywords `kwargs` of that function, which must be those
+`traj` was computed with. `NaN` for an empty trajectory and when the
+reference of that snapshot is not usable.
 """
 function _imbh_core_effective_mass(
     snaps::AbstractVector{Snapshot},
     name::Integer,
-    traj::AbstractVector{IMBHState},
+    traj::AbstractVector{IMBHState};
+    kwargs...,
 )::Float64
     isempty(traj) && return NaN
     s1 = traj[1]
     k = findfirst(s -> _imbh_index(s, name) > 0, snaps)
     k === nothing && return NaN
+    ref = _imbh_reference_at(k, snaps, name; kwargs...)
+    ref.usable || return NaN
     snap = snaps[k]
     i = _imbh_index(snap, name)
     h = snap.header
@@ -497,8 +853,7 @@ function _imbh_core_effective_mass(
     centre = ntuple(c -> Float64(snap.pos[c, i]) * L - s1.x_pc[c], 3)
     all_m = Float64[]
     core_m = Float64[]
-    for j in 1:nparticles(snap)
-        j == i && continue
+    for j in ref.stars
         m = Float64(snap.mass[j]) * Mu
         push!(all_m, m)
         if isfinite(s1.r_core_pc)
@@ -1523,6 +1878,15 @@ const _IMBH_TRAJECTORY_HEADER = [
     "in_pair",
     "partner_name",
     "r_core_out_pc",
+    "vx_body_kms",
+    "vy_body_kms",
+    "vz_body_kms",
+    "body_mass_msun",
+    "in_hierarchy",
+    "n_reference",
+    "n_frame",
+    "reference",
+    "bound_status",
 ]
 
 """Cells of one [`IMBHState`](@ref), the vectors split into components."""
@@ -1541,6 +1905,13 @@ _imbh_state_cells(s::IMBHState) = (
     s.in_pair,
     s.partner_name,
     s.r_core_out_pc,
+    s.v_body_kms...,
+    s.body_mass_msun,
+    s.in_hierarchy,
+    s.n_reference,
+    s.n_frame,
+    s.reference,
+    s.bound_status,
 )
 
 """
@@ -1553,7 +1924,8 @@ Write the trajectories of one or several IMBHs as CSV. `series` holds
 A `#` line lists the IMBH names (`imbh_name=n₁;n₂;…`) and the total number
 of states, then one row per state with the IMBH name first (`imbh_name`)
 and the fields in declaration order, the vectors split into components
-(`x_pc`, `y_pc`, `z_pc`, `vx_kms`, `vy_kms`, `vz_kms`); non-finite values
+(`x_pc`, `y_pc`, `z_pc`, `vx_kms`, `vy_kms`, `vz_kms`, `vx_body_kms`,
+`vy_body_kms`, `vz_body_kms`); non-finite values
 as empty cells. An existing file is backed up, never overwritten. Returns
 the path.
 
