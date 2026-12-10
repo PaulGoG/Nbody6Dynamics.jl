@@ -486,6 +486,45 @@ end
         @test b_1.status === :converged && b_1.passes == 1 && b_1.stars == [1, 2]
     end
 
+    # The start from the more bound half does not end on its first pass: a light star bound in that
+    # start's velocity and unbound in the mean velocity of all, with one pass allowed. The start from
+    # all removes it and stops at the limit; the other start, which changed nothing, proved nothing.
+    Φ_m = _plain_potential(mass, pos, own)
+    core = sortperm(Φ_m)[1:(N ÷ 2)]
+    v_core = [sum(mass[core] .* vel[k, core]) / sum(mass[core]) for k in 1:3]
+    gap = sqrt(sum(abs2, v_core .- v_own))
+    @test gap > 1e-3
+    u_w = sqrt(-2 * _plain_potential(m_t, x_t, own)[N + 1]) + gap / 2
+    v_w = hcat(vel, v_own .+ u_w .* (v_core .- v_own) ./ gap)
+    Φ_w = _plain_potential(m_t, x_t, 1:(N + 1))
+    half_w = sortperm(Φ_w)[1:cld(N + 1, 2)]
+    v_half = [sum(m_t[half_w] .* v_w[k, half_w]) / sum(m_t[half_w]) for k in 1:3]
+    @test all(0.5 * sum(abs2, v_w[:, i] .- v_half) + Φ_w[i] < 0 for i in 1:(N + 1))
+    @test _bound_certificate(m_t, x_t, v_w, own) == (0, 0)
+    b_w = @test_logs (:warn, r"not converged") bound_set(m_t, x_t, v_w; max_passes = 1)
+    @test b_w.status === :pass_limit && b_w.stars == own
+
+    # The choice between the results of the two starts.
+    result(status, systems, T, W) =
+        BoundSet(systems, systems, 2, status, (0.0, 0.0, 0.0), T, W, Int[])
+    better = Nbody6Dynamics._bound_better
+    first_start = result(:converged, [1, 2, 3], 1.0, -3.0)
+    @test !better(result(:converged, [1, 2, 3], 1.0, prevfloat(-3.0)), first_start)   # the same set
+    @test better(result(:converged, [1, 2, 4], 1.0, -3.5), first_start)               # another, lower
+    @test !better(result(:converged, [1, 2, 4], 1.0, -2.5), first_start)              # another, higher
+    @test !better(result(:pass_limit, [1, 2, 4], 1.0, -9.0), first_start)
+    @test better(first_start, result(:pass_limit, [1, 2, 3], 1.0, -3.0))
+    @test better(result(:pass_limit, [1], 0.0, 0.0), result(:dissolved, [1, 2], 0.0, -1.0))
+    @test !better(result(:dissolved, [1], 0.0, -5.0), result(:dissolved, [1, 2], 0.0, -1.0))
+    # A set that the one allowed pass leaves below the threshold is dissolved, not unconverged.
+    hot_1 = @test_logs min_level = Base.CoreLogging.Warn bound_set(
+        mass[1:50],
+        pos[:, 1:50],
+        100 .* vel[:, 1:50];
+        max_passes = 1,
+    )
+    @test hot_1.status === :dissolved
+
     # A configuration on which passes that replace the whole set at once alternate for ever. The more
     # bound half of the model moves at +s along x and the other half at −s, and a distant unbound body
     # puts the mean velocity of all bodies at +s as well: both start velocities are s from the mean

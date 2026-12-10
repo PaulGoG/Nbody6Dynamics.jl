@@ -437,8 +437,9 @@ tried. The mean velocity of all systems is the frame of a bound pair of
 clusters and of a small system. The mean velocity of the more strongly bound
 half of the systems, by potential, is not moved by unbound bodies that carry
 momentum, such as kept escapers or the ejecta of a merger. Of the two results
-a converged one is preferred, then the one of lower energy; when both reach the
-same set the result is that of the first start. The potential is
+a converged one is preferred to one at the pass limit and that to a dissolved
+one; of two with the same status the one of lower energy is taken, and the
+first when both reach the same set or both dissolve. The potential is
 kept for every system and updated by the systems that left and entered the
 set, `O(n·n_changed)` per pass.
 
@@ -616,6 +617,8 @@ function _unbind(
         end
     end
     set = findall(member)
+    # The last allowed pass may have left fewer systems than a set needs.
+    status === :pass_limit && length(set) < min_members && (status = :dissolved)
     vref = isempty(set) ? (NaN, NaN, NaN) : _mean_velocity(sys, set)
     T = 0.0
     W = 0.0

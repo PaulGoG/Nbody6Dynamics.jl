@@ -989,7 +989,8 @@ end
 Mass fraction of the stars bound to the whole system in its own frame
 (iterative energetic unbinding with regularised pairs at their centres of
 mass, [`bound_set`](@ref)): a snapshot-based escaper measure independent of
-the engine's escape sphere. One O(N²) pair sum plus O(N·N_removed) per pass.
+the engine's escape sphere. One O(N²) pair sum plus O(N·N_changed) per pass
+of each of the two starts.
 """
 function bound_fraction(
     snap::Snapshot;

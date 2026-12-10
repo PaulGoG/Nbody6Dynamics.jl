@@ -28,12 +28,14 @@ entries say so.
   outsiders, the two at once only when that lowers the energy of the set in its own frame, and ends at a set
   that a further pass leaves unchanged. The first pass is made from two reference velocities, the mean velocity
   of all systems and that of the more strongly bound half by potential; of the two results a converged one is
-  preferred, then the one of lower energy, and the first when both reach the same set. The second velocity does
+  preferred to one at the pass limit and that to a dissolved one, then the one of lower energy, and the first
+  when both reach the same set or both dissolve. The second velocity does
   not follow distant bodies, the first is the frame of a bound pair of clusters and of a system of a few
   bodies. `converged` now states that no member has a non-negative energy and no other system a negative one.
   Signature, keywords and the fields of `BoundSet` are as before; `bound_max_passes` holds for each start, and
   the pass count of a result (`bound_passes` of `snapshot_integrals.csv`, the largest of them in
-  `validity.toml`) is that of the start it came from.
+  `validity.toml`) is that of the start it came from. A set that the last allowed pass leaves below
+  `bound_min_members` is reported as `dissolved`; it was reported as `pass_limit`.
   Every product that reads a bound set changes on an affected run: bound mass, `T`, `W` and angular momentum of
   the bound set in `snapshot_integrals.csv`; the terms and rotation measures of `angular_momentum.csv`; the
   remnant diagnostics; `equipartition.csv`; the hard/soft scale of the binary population; the progenitor budget
