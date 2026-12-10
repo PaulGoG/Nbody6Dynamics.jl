@@ -520,7 +520,7 @@ end
     edge.vel[:, 3] .= Float32[0.6, 0.6, 0.5]
     @test [Nbody6Dynamics._is_parked(edge, i) for i in 1:3] == [false, false, true]
     # a series without such a star: no line about it
-    d9c = joinpath(TESTDIR, "chain_none")
+    d9c = joinpath(TESTDIR, "chain_clean")
     foreach(k -> plain(d9c, k), 1:2)
     @test_logs min_level = Base.CoreLogging.Info read_series(d9c)
 
@@ -636,6 +636,7 @@ end
     kept = [1, 2, 3, 4, 6, 7]
     @test wp.name == Int32[1, 0, 3, 0, 6, 7]
     @test wp.npairs == 2 && pair_indices(wp) == [(1, 2), (3, 4)] && wp.pair_name == sp.pair_name
+    @test wp.pair_mass == sp.pair_mass == Float32[0, 0]
     @test wp.mass == masses[kept] && wp.pos == sp.pos[:, kept] && wp.vel == sp.vel[:, kept]
     @test wp.rho == sp.rho[kept] && wp.phi == sp.phi[kept]
     full = read_conf3(joinpath(d2, "conf.3_1"))
