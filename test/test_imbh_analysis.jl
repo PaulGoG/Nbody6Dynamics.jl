@@ -181,6 +181,22 @@ using StableRNGs: StableRNG
         @test s_far.r_pc == s0.r_pc && s_far.r_half_pc == s0.r_half_pc
         @test s_far.r_core_pc == s0.r_core_pc
 
+        # Bound stars far out are reference stars and no frame stars: thirty light stars at rest
+        # at 15 pc, twenty half-mass radii from the centre, leave centre of mass and reference
+        # velocity those of the cloud
+        halo = 15.0 .* [cos.(2π .* (1:30) ./ 30)'; sin.(2π .* (1:30) ./ 30)'; zeros(30)']
+        with_halo = mksnap(
+            0.0,
+            1:(N + 31),
+            vcat(mass_all, fill(1e-6, 30)),
+            hcat(pos_all, halo),
+            hcat(vel_all, zeros(3, 30)),
+        )
+        s_halo = only(nd.imbh_trajectory([with_halo], bh))
+        @test s_halo.n_reference == N + 30 && s_halo.n_frame == N
+        @test isapprox(collect(s_halo.x_cm_pc), xb .- x_cloud; atol = 1e-9)
+        @test isapprox(collect(s_halo.v_kms), (vb .- v_cloud) .* vs; rtol = 1e-9)
+
         # A second IMBH is no reference star of the first: both rows share centre and radii, which
         # are those of the cloud alone, and differ by the separation of the two bodies
         xb2 = Float64.(Float32.([-0.4, 0.2, 0.0]))
@@ -315,6 +331,73 @@ using StableRNGs: StableRNG
         @test w_h.n == 2 && w_h.n_body == 1
         @test isapprox(w_h.v2_body_mean_km2s2, sum(abs2, s_k.v_body_kms); rtol = 1e-12)
         @test isnan(only(nd.imbh_wandering([s_h])).v2_body_mean_km2s2)
+
+        # The partner of another IMBH is no frame star of this one's row either, and the second
+        # inner component of a hierarchy slot, which a snapshot lists among the singles, is marked
+        ks_other = pair_listing(N + 9)
+        two_names = [bh, N + 6]
+        with_second = nd.Snapshot(
+            nd.SnapshotHeader(
+                Int32(length(ks_other.mass) + 1),
+                Int32(1),
+                Int32(1),
+                Int32(20),
+                ks_other.header.params,
+            ),
+            vcat(ks_other.name, Int32(N + 6)),
+            vcat(ks_other.mass, 0.01f0),
+            hcat(ks_other.pos, Float32[-0.4, 0.2, 0.0]),
+            hcat(ks_other.vel, Float32[0.1, 0.0, 0.0]),
+            Float32[],
+            Float32[],
+            1,
+            ks_other.pair_name,
+        )
+        s_second = only(nd.imbh_trajectory([with_second], N + 6; imbh_names = two_names))
+        @test !s_second.in_pair && s_second.partner_name == 0
+        @test s_second.n_reference == N + 1 && s_second.n_frame == N
+        @test isapprox(collect(s_second.v_kms), ([0.1, 0.0, 0.0] .- v_cloud) .* vs; rtol = 1e-6)
+        # A hierarchy slot whose first column is a star next to the IMBH: the IMBH, a single in
+        # the listing, is the second inner component
+        inner = nd.Snapshot(
+            ks_other.header,
+            Int32.(vcat(N + 5, N + 7, bh, 1:(N - 1))),
+            Float32.(vcat(0.001, 0.001, 0.01, m_s[1:(N - 1)])),
+            Float32.(
+                hcat([0.3005, 0.0, 0.0], [0.31, 0.0, 0.0], [0.3, 0.0, 0.0], pos_s[:, 1:(N - 1)]),
+            ),
+            Float32.(hcat([0.0, 0.2, 3.0], [0.0, 0.2, 0.0], [0.0, 0.2, 0.0], vel_s[:, 1:(N - 1)])),
+            Float32[],
+            Float32[],
+            1,
+            Int32[-7],
+        )
+        s_inner = only(nd.imbh_trajectory([inner], bh))
+        @test !s_inner.in_pair && s_inner.in_hierarchy && s_inner.partner_name == 0
+        @test only(nd.imbh_wandering([s_inner])).n_body == 0
+
+        # Several clusters and no host: every bound star, labelled as the system before the
+        # coalescence index and as the remnant from it on
+        t_sys = nd.imbh_trajectory([pair_snap, pair_snap], 2N + 2; kw..., coalescence_index = 2)
+        @test t_sys[1].reference === :system && t_sys[2].reference === :remnant
+        @test all(s -> s.n_reference == 2N, t_sys)
+
+        # The effective mass of the stage is that of the reference stars: unbound heavy bodies
+        # inside the core do not enter it
+        heavy = mksnap(
+            0.0,
+            1:(N + 6),
+            vcat(mass_all, fill(0.01, 5)),
+            hcat(pos_all, 0.05 .* randn(rng_r, 3, 5)),
+            hcat(vel_all, [0.0 0.0 0.0 0.0 0.0; 0.0 0.0 0.0 0.0 0.0; 40.0 -40.0 40.0 -40.0 40.0]),
+        )
+        traj_heavy = nd.imbh_trajectory([heavy], bh)
+        @test only(traj_heavy).n_reference == N
+        @test isapprox(
+            nd._imbh_core_effective_mass([heavy], bh, traj_heavy),
+            0.99 / N * M_tot;
+            rtol = 1e-5,
+        )
 
         # No usable reference: a dissolved bound set, and no bound set at all. The rows keep the
         # body and say why; the moments of the wandering leave them out

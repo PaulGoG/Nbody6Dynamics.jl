@@ -19,29 +19,39 @@ entries say so.
   On clusters of 8192 stars with an IMBH of 5 % and kept escapers the old reference put the centre of mass 50
   to 170 pc from the cluster after 100 Myr (the rms distance of the IMBH from it was 90 pc where it is 0.28 pc),
   made the half-mass radius 6 to 18 % too large and shifted the reference velocity by 0.5 to 2 km/s, which is
-  the size of the IMBH's own speed. The distance from the density centre changes in the third digit. With the
-  engine's removal of escapers the bodies on their way out count as well: on an isolated run of 8192 stars over
-  650 Myr the half-mass radius was 4 % too large in the median and 8 % at the end, and the rms distance of the
-  IMBH from the centre of mass read 21.7 pc where it is 0.064 pc; its rms speed changes by 1 %.
+  the size of the IMBH's own speed. The distance from the density centre changes in the third digit. On a run of
+  650 Myr with a tenth of the mass unbound at the end, the centre of mass of the other bodies lay 7.7 pc from the
+  cluster's in the median and 246 pc at most, the rms distance of the IMBH from it read 21.7 pc where it is
+  0.064 pc, and the half-mass radius was 4 % too large in the median and 8 % at the end; the rms speed of the
+  IMBH changes by 1 % there. Every IMBH run made so far keeps its escapers (the generator warns when an IMBH is
+  seeded without it), so every earlier `imbh_trajectory.csv` has these biases in the centre-of-mass columns,
+  the half-mass radius and the velocity; no run with an IMBH and the engine's removal of escapers was measured.
 - `IMBHState` and `imbh_trajectory.csv` carry the velocity of the body, the IMBH with its KS partner at their
   centre of mass (`v_body_kms`, `body_mass_msun`), beside the IMBH's own, and the reference (`reference`,
   `bound_status`, `n_reference`, `n_frame`, `in_hierarchy`). The IMBH's own velocity is mostly reflex motion
   when it has a hard partner: 1.85 against 0.66 km/s rms for the body in the run with the hardest one.
   `imbh_wandering` and `imbh_wandering.csv` have the velocity moment of the body and the number of rows behind
-  it as new columns, `v2_body_mean_km2s2` and `n_body` (rows in the slot of a merged hierarchy, where the IMBH
-  has companions and no KS partner, are left out of it); it is the one to compare with a Brownian prediction. Against the centre of mass of
-  frame stars and body together the speeds are smaller by `1 + M_body/M_frame`.
+  it as new columns, `v2_body_mean_km2s2` and `n_body`; it is the one to compare with a Brownian prediction.
+  Rows of an IMBH in a merged hierarchy, where it has companions and no KS partner, are left out of it. The
+  members of an active chain are single stars in a snapshot and cannot be marked: in such rows the body is the
+  IMBH alone. Against the centre of mass of frame stars and body together the body's speed is smaller by
+  `1 + M_body/M_frame`. `imbh_wandering` leaves out the rows without a usable reference, which changes `n` and
+  lets the windows start at the first usable row, and takes each velocity moment over the rows with a finite
+  velocity.
 - `imbh_trajectory` takes `bound_sets`, `imbh_names`, `cluster_ranges`, `host`, `coalescence_index`,
   `compute_bound_sets`, `max_passes` and `min_members`; it computes the bound sets when none are passed. The
   pipeline passes those of the snapshot integrals, the names and hosts of `merger_ic.toml` and the coalescence
   index. It no longer throws for a snapshot that holds the IMBH alone or massless stars: those are rows
-  without a reference.
+  without a reference. In a run of several clusters whose record names no host for an IMBH the reference
+  before the coalescence is the bound stars of all clusters (`reference = system`, with a warning).
 
 ### Fixed
 
 - `partner_name` of an IMBH in a slot of the pair listing with a negative name. Such a slot is a merged
   hierarchy and holds its first inner component and the outer body, which are not a pair; the outer body was
-  given as the IMBH's KS partner. The row now has no partner and `in_hierarchy = true`.
+  given as the IMBH's KS partner. The row now has no partner and `in_hierarchy = true`, as has the row of an
+  IMBH that is the hierarchy's second inner component, which a snapshot lists among the single stars.
+  `in_pair` of `imbh_companions.csv` and of `imbh_pairs.csv` follows the same rule.
 
 ## [0.14.2] — 2026-12-10
 

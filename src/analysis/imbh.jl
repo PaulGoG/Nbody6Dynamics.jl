@@ -4,8 +4,10 @@
 # two-body elements of every pair of seeded IMBHs
 # =============================================================================
 #
-# The IMBH is found by its name at every snapshot; the stars are every other
-# body. Physical units throughout: lengths × RBAR [pc], velocities × VSTAR
+# The IMBH is found by its name at every snapshot. The trajectory is measured
+# against the reference stars, the stars of the snapshot's bound set that are
+# not IMBHs; the companion and pair searches look at every other body.
+# Physical units throughout: lengths × RBAR [pc], velocities × VSTAR
 # [km s⁻¹], masses × ZMBAR [M☉] (the total-mass scale of the header), times
 # × TSCALE [Myr]; G = _G_PC_KMS2_MSUN [pc km² s⁻² M☉⁻¹].
 
@@ -131,15 +133,27 @@ function _imbh_partner_index(snap::Snapshot, i::Int)::Int
 end
 
 """
-Whether column `i` of `snap` lies in a slot of the pair listing with a
-negative name, a merged hierarchy whose two columns are the first inner
-component and the outer body, not a pair; false when the pair names are
-unknown.
+Whether column `i` of `snap` belongs to a merged hierarchy. A slot of the pair
+listing with a negative name holds the first inner component and the outer
+body, which are not a pair; the second inner component is written among the
+single stars and is taken, as in the binary census
+(`_bpop_nearest_single`), to be the massive single nearest to the slot's first
+column. False when the pair names are unknown. The members of an active chain
+are single stars in a snapshot and cannot be told from it.
 """
 function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
-    i ≤ 2 * snap.npairs || return false
     isempty(snap.pair_name) && return false
-    return snap.pair_name[cld(i, 2)] < 0
+    n_ks = 2 * snap.npairs
+    i ≤ n_ks && return snap.pair_name[cld(i, 2)] < 0
+    claimed = falses(length(snap.mass))
+    for p in 1:(snap.npairs)
+        snap.pair_name[p] < 0 || continue
+        j = _bpop_nearest_single(snap, 2p - 1, n_ks, claimed)
+        j == 0 && continue
+        j == i && return true
+        claimed[j] = true
+    end
+    return false
 end
 
 """
@@ -180,17 +194,22 @@ them that belong to the IMBH's host cluster).
 | `partner_name` | name of its KS partner, 0 otherwise and in a slot of a merged hierarchy | — |
 | `v_body_kms` | velocity of the body, the centre of mass of the IMBH and its KS partner (the IMBH alone without one), relative to the mean velocity of the frame stars | km s⁻¹ |
 | `body_mass_msun` | mass of the body | M☉ |
-| `in_hierarchy` | the IMBH is in a slot of the pair listing with a negative name (a merged hierarchy: the slot holds the first inner component and the outer body, which are not a pair) | — |
+| `in_hierarchy` | the IMBH belongs to a merged hierarchy: it is in a slot of the pair listing with a negative name (the slot holds the first inner component and the outer body, which are not a pair), or it is the second inner component, which a snapshot lists among the single stars (the massive single nearest to the slot's first column) | — |
 | `n_reference` | number of reference stars | — |
 | `n_frame` | number of frame stars: the reference stars within ten half-mass radii of their density centre that are not the KS partner of an IMBH | — |
-| `reference` | `:cluster` (run of one cluster), `:host` (before the coalescence of several), `:remnant` (after it), `:none` (no bound set) | — |
+| `reference` | `:cluster` (run of one cluster), `:host` (the IMBH's host, before the coalescence of several clusters), `:remnant` (all clusters, from their coalescence on), `:system` (all clusters before their coalescence, when the host is not known), `:none` (no bound set) | — |
 | `bound_status` | status of the bound set of the snapshot, `:none` without one | — |
 
 Without a usable reference (the bound set is dissolved or absent, or fewer
 than `min_members` reference stars) every quantity that needs it is `NaN`.
 
 Against the centre of mass of the frame stars and the body together the
-velocities are smaller by the factor `1 + M_body/M_frame`.
+velocity of the body is smaller by the factor `1 + M_body/M_frame`; the
+velocity of the IMBH is that of the body plus its motion about the partner,
+which does not scale. In the slot of a merged hierarchy, and as a member of an
+active chain (which a snapshot does not mark), the IMBH has companions and no
+KS partner: the body is then the IMBH alone and its velocity carries the
+motion about them.
 """
 Base.@kwdef struct IMBHState
     time_nb::Float64
@@ -332,7 +351,8 @@ set `bound_sets[k]`, computed with `max_passes` and `min_members` when
 `bound_sets === nothing` (no reference at all when `compute_bound_sets` is
 false as well); in a run of several clusters the stars of the host cluster
 before the snapshot `coalescence_index`, kind `:host`, and all of them
-afterwards, kind `:remnant`; kind `:cluster` with fewer than two clusters.
+afterwards, kind `:remnant`; before it without a host (`host = 0`) all of them
+as well, kind `:system`; kind `:cluster` with fewer than two clusters.
 """
 function _imbh_reference_at(
     k::Int,
@@ -359,7 +379,8 @@ function _imbh_reference_at(
     if host_phase && cluster_ranges !== nothing
         host_members = cluster_ranges[host]
     end
-    kind = host_phase ? :host : n_clusters ≥ 2 ? :remnant : :cluster
+    coalesced = coalescence_index > 0 && k ≥ coalescence_index
+    kind = host_phase ? :host : n_clusters < 2 ? :cluster : coalesced ? :remnant : :system
     return _imbh_reference(
         snap,
         bound,
@@ -501,7 +522,11 @@ its partner at `index + 1` for odd and `index − 1` for even `index`.
 - `cluster_ranges`, `host`, `coalescence_index`: name lists of the initial
   clusters, index of the IMBH's host among them and index of the first
   snapshot of the coalesced system, 0 when the clusters never coalesce in
-  the snapshots.
+  the snapshots. Without a host (`host = 0`) the reference of a run of
+  several clusters is the bound stars of all of them at every snapshot
+  (`reference = :system` before the coalescence). The index is that of the
+  whole system: with three or more clusters the host stays the reference
+  after it has merged with one of the others, until all have.
 - `max_passes`, `min_members`: of the bound sets computed here;
   `min_members` is also the smallest number of reference stars that is
   usable.
@@ -1116,7 +1141,7 @@ function imbh_companions(
         d2 = [sum(c -> (Float64(snap.pos[c, j]) - xb[c])^2, 1:3) for j in others]
         n_k = min(Int(k), length(others))
         candidates = n_k > 0 ? others[partialsortperm(d2, 1:n_k)] : Int[]
-        partner = _imbh_partner_index(snap, i)
+        partner = _imbh_ks_partner(snap, i)
         partner > 0 && !(partner in candidates) && push!(candidates, partner)
         best = 0
         ε_best = 0.0
@@ -1401,7 +1426,7 @@ function _imbh_pair_row(
     d = sqrt(r[1]^2 + r[2]^2 + r[3]^2)
     μ = G * (M1 + M2)
     ε = d > 0 ? 0.5 * (v[1]^2 + v[2]^2 + v[3]^2) - μ / d : NaN
-    in_pair = _imbh_partner_index(snap, i) == j
+    in_pair = _imbh_ks_partner(snap, i) == j
     r_inf, σ_inf, ρ_inf = _imbh_influence(snap, i, j, skip)
     ε < 0 ||
         return IMBHPair(t, n1, n2, d, ε, false, NaN, NaN, NaN, NaN, in_pair, r_inf, σ_inf, ρ_inf)

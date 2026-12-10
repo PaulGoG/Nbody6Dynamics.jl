@@ -914,6 +914,11 @@ function postprocess(
             bh_bodies = NamedTuple[]
             for (k_bh, imbh_name) in enumerate(imbh_names)
                 @info "IMBH diagnostics of body $imbh_name..."
+                length(bh_ranges) ≥ 2 &&
+                    !(1 ≤ bh_hosts[k_bh] ≤ length(bh_ranges)) &&
+                    @warn "IMBH $imbh_name: merger_ic.toml names no host cluster among the " *
+                          "$(length(bh_ranges)) clusters; before their coalescence its reference " *
+                          "is the bound stars of all of them"
                 # Above the pair-sum limit no bound set is computed: rows without a reference
                 bh_reference = (;
                     bound_sets = bh_bound_sets,
