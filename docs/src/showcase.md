@@ -46,7 +46,7 @@ coalescence of the system at 14 Myr.
 The cases were run on 2026-11-02 on a laptop (Intel Core Ultra 7 155H, four
 OpenMP threads per run and eight for the flagship, the cases one after another;
 package commit `916fb0a`, the flagship configuration from the commit after it,
-engine pin `v2026.07.23`). The shipped pipeline files now pin `v2026.07.29`, so
+engine pin `v2026.07.23`). The shipped pipeline files now pin `v2026.07.30`, so
 a rerun differs in detail from the table below. Engine wall time is the
 integration alone; the pipeline adds the initial conditions, the readers, the
 diagnostics and about fifty figures and five animations per run, a few minutes
