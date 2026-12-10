@@ -20,9 +20,9 @@ entries say so.
   to 170 pc from the cluster after 100 Myr (the rms distance of the IMBH from it was 90 pc where it is 0.28 pc),
   made the half-mass radius 6 to 18 % too large and shifted the reference velocity by 0.5 to 2 km/s, which is
   the size of the IMBH's own speed. The distance from the density centre changes in the third digit. On a run of
-  650 Myr with a tenth of the mass unbound at the end, the centre of mass of the other bodies lay 7.7 pc from the
+  650 Myr with a tenth of the mass beyond ten half-mass radii at the end, the centre of mass of the other bodies lay 7.7 pc from the
   cluster's in the median and 246 pc at most, the rms distance of the IMBH from it read 21.7 pc where it is
-  0.064 pc, and the half-mass radius was 4 % too large in the median and 8 % at the end; the rms speed of the
+  0.064 pc, and the half-mass radius was 4 % too large in the median and 9 % at the end; the rms speed of the
   IMBH changes by 1 % there. Every IMBH run made so far keeps its escapers (the generator warns when an IMBH is
   seeded without it), so every earlier `imbh_trajectory.csv` has these biases in the centre-of-mass columns,
   the half-mass radius and the velocity; no run with an IMBH and the engine's removal of escapers was measured.
@@ -32,9 +32,9 @@ entries say so.
   when it has a hard partner: 1.85 against 0.66 km/s rms for the body in the run with the hardest one.
   `imbh_wandering` and `imbh_wandering.csv` have the velocity moment of the body and the number of rows behind
   it as new columns, `v2_body_mean_km2s2` and `n_body`; it is the one to compare with a Brownian prediction.
-  Rows of an IMBH in a merged hierarchy, where it has companions and no KS partner, are left out of it. The
-  members of an active chain are single stars in a snapshot and cannot be marked: in such rows the body is the
-  IMBH alone. Against the centre of mass of frame stars and body together the body's speed is smaller by
+  Rows of an IMBH in a merged hierarchy, where it has companions and no KS partner, are left out of it. A
+  snapshot does not mark the members of an active chain: in such rows the body is the IMBH alone and its
+  velocity carries the motion about its companions. Against the centre of mass of frame stars and body together the body's speed is smaller by
   `1 + M_body/M_frame`. `imbh_wandering` leaves out the rows without a usable reference, which changes `n` and
   lets the windows start at the first usable row, and takes each velocity moment over the rows with a finite
   velocity.
@@ -52,6 +52,14 @@ entries say so.
   given as the IMBH's KS partner. The row now has no partner and `in_hierarchy = true`, as has the row of an
   IMBH that is the hierarchy's second inner component, which a snapshot lists among the single stars.
   `in_pair` of `imbh_companions.csv` and of `imbh_pairs.csv` follows the same rule.
+
+### Known issues
+
+- While a chain regularisation is active the engine writes one of its members into `conf.3` under the name 0,
+  and the reader drops that entry as if it were a centre-of-mass body. Such a snapshot lacks one body in every
+  product, and when the body is an IMBH its trajectory has no row there: 3 of 652 snapshots of two runs of
+  650 Myr, once with the IMBH. The behaviour is older than this release and will be corrected in the engine's
+  output and in the reader.
 
 ## [0.14.2] — 2026-12-10
 

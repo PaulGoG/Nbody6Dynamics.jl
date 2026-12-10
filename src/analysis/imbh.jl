@@ -138,8 +138,8 @@ listing with a negative name holds the first inner component and the outer
 body, which are not a pair; the second inner component is written among the
 single stars and is taken, as in the binary census
 (`_bpop_nearest_single`), to be the massive single nearest to the slot's first
-column. False when the pair names are unknown. The members of an active chain
-are single stars in a snapshot and cannot be told from it.
+column. False when the pair names are unknown. A snapshot marks none of the
+members of an active chain.
 """
 function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
     isempty(snap.pair_name) && return false
@@ -190,7 +190,7 @@ them that belong to the IMBH's host cluster).
 | `r_core_pc` | Casertano–Hut core radius of the reference stars ([`core_radius`](@ref)) from their sixth-neighbour mass densities among themselves, the IMBH excluded; `NaN` with ≤ 6 stars | pc |
 | `r_half_pc` | half-mass radius of the reference stars about the density centre | pc |
 | `r_core_out_pc` | the same core radius with the reference stars inside the IMBH's influence radius (stellar mass 2 M• about it) left out of the sums: the Bahcall–Wolf cusp there carries the largest densities and otherwise sets `r_core_pc` (Trenti et al. 2007, DOI 10.1111/j.1365-2966.2006.11189.x, place the influence radius near 0.2 r_c); `NaN` with ≤ 6 stars | pc |
-| `in_pair` | the IMBH is a KS component (`index ≤ 2 npairs`) | — |
+| `in_pair` | the IMBH is in a slot of the pair listing (`index ≤ 2 npairs`), that of a merged hierarchy included (see `in_hierarchy`) | — |
 | `partner_name` | name of its KS partner, 0 otherwise and in a slot of a merged hierarchy | — |
 | `v_body_kms` | velocity of the body, the centre of mass of the IMBH and its KS partner (the IMBH alone without one), relative to the mean velocity of the frame stars | km s⁻¹ |
 | `body_mass_msun` | mass of the body | M☉ |
@@ -206,10 +206,12 @@ than `min_members` reference stars) every quantity that needs it is `NaN`.
 Against the centre of mass of the frame stars and the body together the
 velocity of the body is smaller by the factor `1 + M_body/M_frame`; the
 velocity of the IMBH is that of the body plus its motion about the partner,
-which does not scale. In the slot of a merged hierarchy, and as a member of an
-active chain (which a snapshot does not mark), the IMBH has companions and no
-KS partner: the body is then the IMBH alone and its velocity carries the
-motion about them.
+which does not scale. In a merged hierarchy the IMBH has companions and no KS
+partner: the body is then the IMBH alone and its velocity carries the motion
+about them. The same holds while the IMBH is a member of an active chain,
+which a snapshot does not mark. The chain member that the engine writes under
+the name 0 is dropped by the reader: an IMBH in that place has no row for that
+snapshot.
 """
 Base.@kwdef struct IMBHState
     time_nb::Float64
@@ -538,10 +540,11 @@ than `min_members` reference stars) keeps the time, the index, the masses,
 the pair flags and the counts, with `NaN` in every offset, velocity and
 radius.
 
-Snapshots without the IMBH (removed as an escaper, or merged into another
-body) are skipped and counted in one `@info`; the members of a chain or of
-a merged hierarchy are in `conf.3` with their own mass, position and
-velocity. `ArgumentError` for an empty `snaps`, a `name` not in
+Snapshots without the IMBH (removed as an escaper, merged into another body,
+or written under the name 0 as a member of an active chain, an entry the
+reader drops) are skipped and counted in one `@info`; the other members of a
+chain and those of a merged hierarchy are in `conf.3` with their own mass,
+position and velocity. `ArgumentError` for an empty `snaps`, a `name` not in
 `imbh_names`, a `host` outside `0` to the number of clusters, or a negative
 `coalescence_index`; `DimensionMismatch` for `bound_sets` of another length
 than `snaps`.
@@ -647,8 +650,8 @@ function _imbh_window_row(
             v2 += s.v_kms[1]^2 + s.v_kms[2]^2 + s.v_kms[3]^2
             n_v += 1
         end
-        # In the slot of a merged hierarchy the body is the IMBH alone and moves about its
-        # inner companions: no measure of the body's motion
+        # In a merged hierarchy the body is the IMBH alone and moves about its companions:
+        # no measure of the body's motion
         if !s.in_hierarchy && all(isfinite, s.v_body_kms)
             v2_body += s.v_body_kms[1]^2 + s.v_body_kms[2]^2 + s.v_body_kms[3]^2
             n_v_body += 1
@@ -701,7 +704,7 @@ v2_mean_km2s2, r_rms_pc, kurtosis, v2_body_mean_km2s2, n_body)`:
   quantity to set against a Brownian prediction when the IMBH has a hard
   companion, whose reflex motion dominates the IMBH's own velocity
   [km² s⁻²], over the `n_body` states with a finite body velocity that are not
-  in the slot of a merged hierarchy, where the IMBH has companions and no KS
+  in a merged hierarchy (`in_hierarchy`), where the IMBH has companions and no KS
   partner (`NaN` without such a state).
 
 The moments are taken about zero (the chosen centre), not about the sample
@@ -1066,8 +1069,8 @@ end
 
 Most bound companion of the IMBH of body name `name` at every snapshot that
 holds it, one [`IMBHCompanion`](@ref) each. The candidates are the `k`
-nearest stars to the IMBH and, when the IMBH is a KS component, its KS
-partner; for each the two-body specific energy
+nearest stars to the IMBH and, when the IMBH is a KS component of a slot with
+a positive name, its KS partner; for each the two-body specific energy
 `ε = ½ |v_j − v•|² − G (M• + m_j)/|x_j − x•|` is formed in physical units,
 and the most bound candidate `j` is the one of most negative `ε < 0`, with
 the elements `a = −G (M• + m)/(2ε)` and
@@ -1321,7 +1324,7 @@ Two-body state of a pair of seeded IMBHs at one snapshot, from
 | `eccentricity` | `e = √(1 − \\|r × v\\|²/(G (M₁ + M₂) a))` | — |
 | `period_myr` | Kepler period `2π √(a³/(G (M₁ + M₂)))` | Myr |
 | `t_gw_myr` | Peters coalescence time [`gw_inspiral_time`](@ref) | Myr |
-| `in_pair` | the two are the components of one KS pair | — |
+| `in_pair` | the two are the components of one KS pair, a slot of the pair listing with a positive name | — |
 | `r_infl_pc` | influence radius: the radius about the pair's centre of mass enclosing a stellar mass `2 (M₁ + M₂)` | pc |
 | `sigma_infl_kms` | one-dimensional velocity dispersion of the stars at `r_infl_pc` (the shell of `_imbh_influence`) about their mean velocity | km s⁻¹ |
 | `rho_infl_msun_pc3` | stellar density at `r_infl_pc` | M☉ pc⁻³ |

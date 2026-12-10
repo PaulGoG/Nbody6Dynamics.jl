@@ -375,6 +375,49 @@ using StableRNGs: StableRNG
         s_inner = only(nd.imbh_trajectory([inner], bh))
         @test !s_inner.in_pair && s_inner.in_hierarchy && s_inner.partner_name == 0
         @test only(nd.imbh_wandering([s_inner])).n_body == 0
+        # Two hierarchy slots whose first columns have the same nearest single: the first slot
+        # takes it, the second takes the next nearest, here the IMBH
+        claim = nd.Snapshot(
+            nd.SnapshotHeader(Int32(N + 6), Int32(1), Int32(1), Int32(20), ks_other.header.params),
+            Int32.(vcat(N + 11, N + 12, N + 13, N + 14, N + 15, bh, 1:N)),
+            Float32.(vcat(fill(0.001, 5), 0.01, m_s)),
+            Float32.(
+                hcat(
+                    [0.3000, 0.0, 0.0],
+                    [0.32, 0.0, 0.0],
+                    [0.3004, 0.0, 0.0],
+                    [0.33, 0.0, 0.0],
+                    [0.3002, 0.0, 0.0],
+                    [0.3008, 0.0, 0.0],
+                    pos_s,
+                ),
+            ),
+            Float32.(hcat(zeros(3, 6), vel_s)),
+            Float32[],
+            Float32[],
+            2,
+            Int32[-7, -8],
+        )
+        @test nd._imbh_in_hierarchy(claim, 5)                   # the single nearest to both first columns
+        @test nd._imbh_in_hierarchy(claim, 6)
+        @test !nd._imbh_in_hierarchy(claim, 7)
+        # Companions and pairs read a hierarchy slot as no KS pair
+        c_h = only(nd.imbh_companions([pair_listing(-7)], bh))
+        @test c_h.companion_name == N + 5 && !c_h.in_pair
+        @test only(nd.imbh_companions([ks2], bh)).in_pair
+        both_in_slot(pair_name) = nd.Snapshot(
+            nd.SnapshotHeader(Int32(N + 2), Int32(1), Int32(1), Int32(20), ks_other.header.params),
+            Int32.(vcat(bh, N + 6, 1:N)),
+            Float32.(vcat(0.01, 0.01, m_s)),
+            Float32.(hcat([0.3, 0.0, 0.0], [0.3005, 0.0, 0.0], pos_s)),
+            Float32.(hcat([0.0, 0.2, 1.0], [0.0, 0.2, -1.0], vel_s)),
+            Float32[],
+            Float32[],
+            1,
+            Int32[pair_name],
+        )
+        @test only(nd.imbh_pairs([both_in_slot(N + 9)], [bh, N + 6])).in_pair
+        @test !only(nd.imbh_pairs([both_in_slot(-7)], [bh, N + 6])).in_pair
 
         # Several clusters and no host: every bound star, labelled as the system before the
         # coalescence index and as the remnant from it on
