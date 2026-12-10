@@ -186,13 +186,14 @@ end
     @test length(snap.rho) == n_stars && length(snap.phi) == n_stars
     @test sum(Float64, snap.mass) ≈ sum(Float64, mass)
 
-    # An active chain's centre-of-mass body (NAME = 0) among the singles is dropped too.
+    # A star under the name 0 (the chain member an engine before v2026.07.30 writes without its name) is a
+    # star of the snapshot.
     names[6] = 0
     chain = read_conf3(write_bulk(joinpath(TESTDIR, "conf3_chain"), Float32(n_pairs)))
-    @test nparticles(chain) == n_stars - 1
-    @test chain.name == Int32[1, 2, 3, 4, 5, 7]
-    @test chain.mass == mass[[1, 2, 3, 4, 5, 7]]
-    @test chain.pos == pos[:, [1, 2, 3, 4, 5, 7]]
+    @test nparticles(chain) == n_stars
+    @test chain.name == Int32[1, 2, 3, 4, 5, 0, 7]
+    @test chain.mass == mass
+    @test chain.pos == pos
     @test pair_indices(chain) == [(1, 2), (3, 4)]
     names[6] = 6
 
@@ -229,6 +230,198 @@ end
         2,
         Int32[5],
     )
+end
+
+# =====================================================================
+
+@testset "conf.3 reader — a chain member under the name 0" begin
+    # Files of an engine before fork tag v2026.07.30 written while a chain is active: the slot of the chain's
+    # reference body carries one member under NAME = 0; a member whose own slot lies before it in the arrays is
+    # written into that slot instead, and its own slot stays a ghost (mass 0, first coordinate 10⁶).
+    restore! = Nbody6Dynamics._restore_chain_names!
+    n = 8
+    masses = Float32[0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17, 0.18]
+    # One file: stars in the given order of names with the given masses; the position of a star encodes the
+    # body whose data the slot holds (`body`), so that a test can tell whose data ended where
+    function write_snap(dir, k, names, mass; body = names, npairs = 0)
+        mkpath(dir)
+        ns = length(names)
+        ntot = ns + npairs
+        pos = zeros(Float32, 3, ntot)
+        vel = zeros(Float32, 3, ntot)
+        for i in 1:ns
+            pos[:, i] .= mass[i] == 0 ? Float32[1.0f6, 0, 0] : Float32[body[i], 0.5f0 * k, -body[i]]
+            vel[:, i] .= mass[i] == 0 ? 0.0f0 : Float32(0.01 * body[i])
+        end
+        all_names = vcat(Int32.(names), Int32.(1000 .+ (1:npairs)))
+        all_mass = vcat(Float32.(mass), zeros(Float32, npairs))
+        path = joinpath(dir, "conf.3_$(k)")
+        open(path, "w") do io
+            _write_fortran_record(io, Int32[ntot, 1, 1, 20])
+            params = zeros(Float32, 20)
+            params[1] = Float32(k)
+            params[2] = Float32(npairs)
+            _write_fortran_record(
+                io,
+                vcat(
+                    params,
+                    all_mass,
+                    fill(1.0f0, ntot),
+                    zeros(Float32, ntot),
+                    vec(pos),
+                    vec(vel),
+                    fill(-0.5f0, ntot),
+                    reinterpret(Float32, all_names),
+                ),
+            )
+        end
+        return path
+    end
+    plain(dir, k) = write_snap(dir, k, 1:n, masses)
+    read_series(dir) = read_all_conf3(dir; threaded = false)
+    body_at(s, i) = Int(s.pos[1, i])
+
+    # 1. One file: the unnamed star is a star of the snapshot, with its data
+    d1 = joinpath(TESTDIR, "chain_single")
+    names = collect(1:n)
+    names[6] = 0
+    s = read_conf3(write_snap(d1, 1, names, masses; body = 1:n))
+    @test nparticles(s) == n
+    @test s.name == Int32[1, 2, 3, 4, 5, 0, 7, 8]
+    @test s.mass == masses
+    @test body_at(s, 6) == 6
+    # with pairs: the first 2 npairs stars stay the components, the unnamed star keeps its column
+    s = read_conf3(write_snap(d1, 2, names, masses; body = 1:n, npairs = 2))
+    @test nparticles(s) == n && s.npairs == 2 && s.pair_name == Int32[1001, 1002]
+    @test s.name[6] == 0 && pair_indices(s) == [(1, 2), (3, 4)]
+
+    # 2. The plain case: one name absent, restored from the neighbouring snapshots
+    d2 = joinpath(TESTDIR, "chain_plain")
+    plain(d2, 1)
+    write_snap(d2, 2, names, masses)
+    plain(d2, 3)
+    msg = r"1 snapshots carry a chain member without its name.*in 1, left under the name 0 in 0"
+    snaps = @test_logs (:info, msg) match_mode = :any read_series(d2)
+    @test snaps[2].name == Int32.(1:n)
+    @test snaps[2].mass == masses
+    @test read_all_conf3(d2; threaded = true)[2].name == Int32.(1:n)
+    # the counts of the routine itself, on the snapshots as read one by one
+    raw = [read_conf3(joinpath(d2, "conf.3_$(k)")) for k in 1:3]
+    @test raw[2].name[6] == 0
+    @test restore!(raw) == (; files = 1, restored = 1, unresolved = 0)
+    @test raw[2].name == Int32.(1:n)
+    @test restore!(raw) == (; files = 0, restored = 0, unresolved = 0)
+
+    # 3. A member whose slot lies before the reference body: star 3 is a ghost under its name, its data are in
+    #    the unnamed slot (column 6); the member of column 6 is lost. The slot gets the name 3, the ghost the
+    #    absent name 6.
+    d3 = joinpath(TESTDIR, "chain_ghost")
+    plain(d3, 1)
+    m = copy(masses)
+    m[3] = 0
+    m[6] = masses[3]
+    write_snap(d3, 2, names, m; body = [1, 2, 3, 4, 5, 3, 7, 8])
+    plain(d3, 3)
+    snaps = read_series(d3)
+    @test snaps[2].name == Int32[1, 2, 6, 4, 5, 3, 7, 8]
+    @test snaps[2].mass[6] == masses[3] && body_at(snaps[2], 6) == 3
+    @test snaps[2].mass[3] == 0 && snaps[2].pos[1, 3] == 1.0f6
+
+    # 4. Equal masses: with a ghost beside the unnamed star two names fit, and the name stays 0 (a warning);
+    #    without a ghost the one absent name is taken
+    d4 = joinpath(TESTDIR, "chain_equal_ghost")
+    eq = fill(0.125f0, n)
+    write_snap(d4, 1, 1:n, eq)
+    me = copy(eq)
+    me[3] = 0
+    write_snap(d4, 2, names, me; body = [1, 2, 3, 4, 5, 3, 7, 8])
+    write_snap(d4, 3, 1:n, eq)
+    msg = r"1 snapshots carry a chain member without its name.*in 0, left under the name 0 in 1"
+    snaps = @test_logs (:warn, msg) match_mode = :any read_series(d4)
+    @test snaps[2].name == Int32[1, 2, 3, 4, 5, 0, 7, 8]
+    d4b = joinpath(TESTDIR, "chain_equal_plain")
+    write_snap(d4b, 1, 1:n, eq)
+    write_snap(d4b, 2, names, eq)
+    write_snap(d4b, 3, 1:n, eq)
+    @test read_series(d4b)[2].name == Int32.(1:n)
+
+    # 5. The mass of the member changed between the snapshots (stellar evolution): the one absent name is taken
+    d5 = joinpath(TESTDIR, "chain_mass_changed")
+    plain(d5, 1)
+    m = copy(masses)
+    m[6] = 0.1555f0
+    write_snap(d5, 2, names, m)
+    m[6] = 0.1500f0
+    write_snap(d5, 3, 1:n, m)
+    @test read_series(d5)[2].name == Int32.(1:n)
+    # not so beside a ghost: the unnamed star may be the ghost's body or the absent one
+    d5b = joinpath(TESTDIR, "chain_mass_changed_ghost")
+    plain(d5b, 1)
+    m = copy(masses)
+    m[3] = 0
+    m[6] = 0.1555f0
+    write_snap(d5b, 2, names, m)
+    plain(d5b, 3)
+    raw = [read_conf3(joinpath(d5b, "conf.3_$(k)")) for k in 1:3]
+    @test restore!(raw) == (; files = 1, restored = 0, unresolved = 1)
+    @test raw[2].name == Int32.(names)
+
+    # 6. Neighbours: the first and the last snapshot of a series have one; consecutive files with a chain use
+    #    the files without one on either side; a series without any such file stays as it is
+    d6 = joinpath(TESTDIR, "chain_edges")
+    write_snap(d6, 1, names, masses)
+    write_snap(d6, 2, names, masses)
+    plain(d6, 3)
+    other = collect(1:n)
+    other[2] = 0
+    write_snap(d6, 4, other, masses)
+    snaps = read_series(d6)
+    @test all(s -> s.name == Int32.(1:n), snaps)
+    d6b = joinpath(TESTDIR, "chain_all")
+    write_snap(d6b, 1, names, masses)
+    write_snap(d6b, 2, other, masses)
+    raw = [read_conf3(joinpath(d6b, "conf.3_$(k)")) for k in 1:2]
+    @test restore!(raw) == (; files = 2, restored = 0, unresolved = 2)
+    @test raw[1].name[6] == 0 && raw[2].name[2] == 0
+
+    # 7. A body that left between the snapshots (an escaper taken out by the engine) is absent as well: the mass
+    #    singles out the chain member; with a ghost that wins and two absent names, the ghost's name is unknown
+    d7 = joinpath(TESTDIR, "chain_escaper")
+    plain(d7, 1)
+    keep = [1, 2, 3, 4, 5, 6, 7]                       # star 8 has left
+    kn = copy(keep)
+    kn[6] = 0
+    write_snap(d7, 2, kn, masses[keep])
+    write_snap(d7, 3, keep, masses[keep])
+    snaps = read_series(d7)
+    @test snaps[2].name == Int32.(keep)
+    d7b = joinpath(TESTDIR, "chain_escaper_ghost")
+    plain(d7b, 1)
+    m = masses[keep]
+    m[3] = 0
+    m[6] = masses[3]
+    write_snap(d7b, 2, kn, m; body = [1, 2, 3, 4, 5, 3, 7])
+    plain(d7b, 3)
+    snaps = read_series(d7b)
+    @test snaps[2].name == Int32[1, 2, 0, 4, 5, 3, 7]
+    @test snaps[2].mass[3] == 0
+
+    # 8. Two unnamed stars in one file: left as they are
+    d8 = joinpath(TESTDIR, "chain_two")
+    plain(d8, 1)
+    two = collect(1:n)
+    two[[2, 6]] .= 0
+    write_snap(d8, 2, two, masses)
+    plain(d8, 3)
+    raw = [read_conf3(joinpath(d8, "conf.3_$(k)")) for k in 1:3]
+    @test restore!(raw) == (; files = 1, restored = 0, unresolved = 1)
+    @test raw[2].name == Int32.(two)
+
+    # 9. A series of a corrected engine: nothing to restore, nothing logged
+    d9 = joinpath(TESTDIR, "chain_none")
+    foreach(k -> plain(d9, k), 1:3)
+    snaps = @test_logs min_level = Base.CoreLogging.Info read_series(d9)
+    @test all(s -> s.name == Int32.(1:n), snaps)
 end
 
 # =====================================================================

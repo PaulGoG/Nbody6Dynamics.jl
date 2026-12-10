@@ -18,9 +18,15 @@
 #
 # NTOT = N + NPAIRS: entries 1:N are the stars, the components of regularised
 # pair k being entries 2k − 1 and 2k; entry N + k is the centre of mass of
-# pair k. NPAIRS is AS(2). While a chain regularisation is active, its
-# centre-of-mass body (NAME = 0) stays among the stars beside its members.
-# The reader keeps the stars only.
+# pair k. NPAIRS is AS(2).
+# During a chain regularisation the members are ghosts in the engine's arrays
+# (mass 0, first coordinate 10⁶, name kept) except the reference body, which
+# stands for the chain under NAME = 0; output.F restores the members from the
+# chain. From fork tag v2026.07.30 each member is written in its own slot under
+# its own name. Earlier engines write the reference slot under NAME = 0 with the
+# data of one member: the one it stands for or, when another member's slot comes
+# first, that one, whose own slot stays a ghost; the losers' data are not written.
+# The reader keeps every star; read_all_conf3 restores the name from neighbours.
 
 """
     read_conf3(path::AbstractString) -> Snapshot
@@ -29,10 +35,12 @@ Read a single conf.3 snapshot from a Fortran unformatted binary file.
 Supports both the bulk-array format (one record for all data) and the
 legacy per-particle record format. The centre-of-mass entries of regularised
 pairs, which follow the stars in the file, are dropped (their count and names
-are kept as `npairs` and `pair_name` of the returned [`Snapshot`](@ref)), and so
-is the centre-of-mass body of an active chain regularisation (NAME = 0), whose
-members the file carries individually. Throws `ArgumentError` when the header
-pair count is inconsistent with the number of entries.
+are kept as `npairs` and `pair_name` of the returned [`Snapshot`](@ref)); every
+star is kept. A file written by an engine before fork tag v2026.07.30 while a
+chain regularisation is active carries one chain member under the name 0; the
+star is kept under that name, and `read_all_conf3` restores its name from the
+neighbouring snapshots. Throws `ArgumentError` when the header pair count is
+inconsistent with the number of entries.
 """
 function read_conf3(path::AbstractString)::Snapshot
     open(path, "r") do io
@@ -75,6 +83,13 @@ started with more than one thread) the files are read in chunks on
 `Threads.@spawn` tasks and assembled in file order, which matters once a
 run holds hundreds of snapshots of 10⁵ particles; the result is identical
 to the serial read. Corrupt files are skipped with a warning each.
+
+A snapshot of an engine before fork tag v2026.07.30 that carries a chain member
+under the name 0 gets the name from the nearest earlier and later snapshots
+without such a star: the name that is absent from this snapshot, or that of a
+massless ghost of it, whose mass in a neighbouring snapshot equals the mass of
+the unnamed star. The name stays 0 when this does not single out one name; one
+log line reports the counts.
 """
 function read_all_conf3(
     dir::AbstractString,
@@ -86,7 +101,7 @@ function read_all_conf3(
     isempty(files) &&
         (@warn "No snapshot files matching '$pattern' found in $dir"; return Snapshot[])
 
-    return _read_ordered(
+    snaps = _read_ordered(
         Snapshot,
         read_conf3,
         dir,
@@ -95,6 +110,19 @@ function read_all_conf3(
         what = "snapshot",
         threaded = threaded,
     )
+    counts = _restore_chain_names!(snaps)
+    if counts.files > 0
+        msg =
+            "$(counts.files) snapshots carry a chain member without its name (engine before " *
+            "v2026.07.30): name restored from the neighbouring snapshots in $(counts.restored), " *
+            "left under the name 0 in $(counts.unresolved)"
+        if counts.unresolved == 0
+            @info msg
+        else
+            @warn msg
+        end
+    end
+    return snaps
 end
 
 """
@@ -150,6 +178,122 @@ function _read_ordered(
     end
     n_skipped > 0 && @warn "$n_skipped / $n $what files were corrupt and skipped"
     return out
+end
+
+"""
+    _restore_chain_names!(snaps::AbstractVector{Snapshot}) -> NamedTuple
+
+Give the chain member that an engine before fork tag v2026.07.30 writes under the
+name 0 its name back, from the neighbouring snapshots of the series `snaps` (in
+the given order). The neighbours of snapshot k are the nearest snapshot before
+and the nearest after k that held no star named 0 on entry; a snapshot repaired
+here never serves as a neighbour. For a neighbour, the massive names are those of
+its stars of positive mass, with their masses.
+
+Snapshot k is repaired when it holds exactly one star named 0, of mass m, and at
+least one neighbour exists. The candidates are the absent names (massive names of
+a neighbour that no star of k carries) and the ghost names (names of massless
+stars of k that are massive names of a neighbour); a candidate matches when its
+mass in either neighbour equals m exactly. The winner is the single matching
+candidate; failing a match, the only candidate when it is an absent name (its
+mass changed between the snapshots). The unnamed star takes the winner's name.
+When the winner is a ghost name, that ghost takes the absent name if there is
+exactly one, and the name 0 otherwise. Any other case leaves k unchanged.
+
+Only the `name` vectors are mutated. Returns `(; files, restored, unresolved)`:
+the snapshots that held a star named 0 on entry, those of them repaired, and
+the difference.
+"""
+function _restore_chain_names!(snaps::AbstractVector{Snapshot})
+    n = length(snaps)
+    i0 = firstindex(snaps) - 1
+    has_zero = falses(n)
+    for j in 1:n
+        has_zero[j] = any(iszero, snaps[i0 + j].name)
+    end
+    files = count(has_zero)
+    files == 0 && return (; files = 0, restored = 0, unresolved = 0)
+
+    function massive(j)
+        s = snaps[i0 + j]
+        d = Dict{Int32,Float32}()
+        for i in eachindex(s.name, s.mass)
+            s.mass[i] > 0 && (d[s.name[i]] = s.mass[i])
+        end
+        return d
+    end
+
+    none = Dict{Int32,Float32}()
+    p = 0                 # nearest clean snapshot before k (0: none)
+    q = 0                 # nearest clean snapshot after k (n + 1: none)
+    dp_idx, dp = -1, none
+    dq_idx, dq = -1, none
+    restored = 0
+    for k in 1:n
+        if !has_zero[k]
+            p = k
+            continue
+        end
+        if q ≤ k
+            j_next = findnext(!, has_zero, k + 1)
+            q = j_next === nothing ? n + 1 : j_next
+        end
+        s = snaps[i0 + k]
+        names, masses = s.name, s.mass
+        count(iszero, names) == 1 || continue
+        (p == 0 && q > n) && continue
+
+        if p != dp_idx
+            dp = p == dq_idx ? dq : (p == 0 ? none : massive(p))
+            dp_idx = p
+        end
+        if q != dq_idx
+            dq = q > n ? none : massive(q)
+            dq_idx = q
+        end
+
+        z = findfirst(iszero, names)::Int
+        m_z = masses[z]
+        present = Set{Int32}(names)
+        absent = Int32[]
+        for c in keys(dp)
+            c in present || push!(absent, c)
+        end
+        for c in keys(dq)
+            (c in present || haskey(dp, c)) || push!(absent, c)
+        end
+        ghosts = Tuple{Int32,Int}[]
+        for i in eachindex(names, masses)
+            c = names[i]
+            masses[i] == 0 && (haskey(dp, c) || haskey(dq, c)) && push!(ghosts, (c, i))
+        end
+
+        # NaN32 never compares equal, so a name missing from a neighbour cannot match there.
+        n_match = 0
+        winner = Int32(0)
+        ghost = 0
+        for c in absent
+            if get(dp, c, NaN32) == m_z || get(dq, c, NaN32) == m_z
+                n_match += 1
+                winner, ghost = c, 0
+            end
+        end
+        for (c, i) in ghosts
+            if get(dp, c, NaN32) == m_z || get(dq, c, NaN32) == m_z
+                n_match += 1
+                winner, ghost = c, i
+            end
+        end
+        if n_match != 1
+            (n_match == 0 && length(absent) == 1 && isempty(ghosts)) || continue
+            winner, ghost = absent[1], 0
+        end
+
+        names[z] = winner
+        ghost != 0 && (names[ghost] = length(absent) == 1 ? absent[1] : Int32(0))
+        restored += 1
+    end
+    return (; files = files, restored = restored, unresolved = files - restored)
 end
 
 # ---------------------------------------------------------------------------
@@ -272,11 +416,12 @@ end
 """
     _star_snapshot(header, name, mass, pos, vel, rho, phi) -> Snapshot
 
-Keep the stars of the engine's NTOT entries. Dropped are the centre-of-mass
-entries of regularised pairs behind the stars (`output.F` writes `J = 1, NTOT`
-with NTOT = N + NPAIRS, NPAIRS in AS(2)), whose names are kept as `pair_name`,
-and the centre-of-mass body of an active chain regularisation (NAME = 0,
-`reduce.f`), whose members `output.F` restores from `CHDATA` beside it.
+Keep the stars of the engine's NTOT entries, every one of them. Dropped are only
+the centre-of-mass entries of regularised pairs behind the stars (`output.F`
+writes `J = 1, NTOT` with NTOT = N + NPAIRS, NPAIRS in AS(2)), whose names are
+kept as `pair_name`. The chain member that an engine before fork tag v2026.07.30
+writes under NAME = 0 while a chain regularisation is active is a star and is
+kept under that name.
 """
 function _star_snapshot(header::SnapshotHeader, name, mass, pos, vel, rho, phi)::Snapshot
     ntot = length(name)
@@ -288,11 +433,8 @@ function _star_snapshot(header::SnapshotHeader, name, mass, pos, vel, rho, phi):
     2npairs ≤ n ||
         throw(ArgumentError("conf.3 header NPAIRS = $npairs is inconsistent with NTOT = $ntot"))
     pair_name = name[(n + 1):ntot]
-    chain = [i for i in (2npairs + 1):n if name[i] == 0]
-    npairs == 0 &&
-        isempty(chain) &&
-        return Snapshot(header, name, mass, pos, vel, rho, phi, 0, pair_name)
-    keep = isempty(chain) ? (1:n) : setdiff(1:n, chain)
+    npairs == 0 && return Snapshot(header, name, mass, pos, vel, rho, phi, 0, pair_name)
+    keep = 1:n
     pick(a) = isempty(a) ? a : a[keep]
     return Snapshot(
         header,

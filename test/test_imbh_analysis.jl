@@ -144,6 +144,19 @@ using StableRNGs: StableRNG
         @test s_ks.in_pair
         @test s_ks.partner_name == 1
         @test_throws ArgumentError nd.imbh_trajectory(nd.Snapshot[], bh)
+        # A massless entry under the IMBH's name is a ghost (absorbed in a merger, or a chain member whose
+        # data an old file does not hold): the body counts as absent and the snapshot gives no row
+        ghost = mksnap(
+            2.0,
+            1:(N + 1),
+            vcat(m_s, 0.0),
+            hcat(pos_s, [1.0e6, 0.0, 0.0]),
+            hcat(vel_s, zeros(3)),
+        )
+        @test nd._imbh_index(ghost, bh) == 0
+        @test nd._imbh_index(snaps[1], bh) == N + 1
+        @test nd._imbh_index(snaps[1], N + 7) == 0
+        @test length(nd.imbh_trajectory([snaps[1], ghost, snaps[2]], bh)) == 2
         # Effective mass of the stage over the stars inside the core radius (equal masses)
         @test isapprox(nd._imbh_core_effective_mass(snaps, bh, traj), 0.99 / N * M_tot; rtol = 1e-5)
     end

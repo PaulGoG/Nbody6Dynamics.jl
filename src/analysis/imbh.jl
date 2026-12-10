@@ -123,8 +123,15 @@ function _imbh_hosts(path::AbstractString)::Vector{Int}
     return hosts
 end
 
-"""Column of the body `name` in `snap`, 0 when absent."""
-_imbh_index(snap::Snapshot, name::Integer)::Int = something(findfirst(==(name), snap.name), 0)
+"""
+Column of the body `name` in `snap`, 0 when absent. A massless entry under the name is a ghost
+(a body absorbed in a merger, or a chain member whose data a file of an engine before fork tag
+v2026.07.30 does not hold) and counts as absent.
+"""
+function _imbh_index(snap::Snapshot, name::Integer)::Int
+    i = findfirst(==(name), snap.name)
+    return (i === nothing || snap.mass[i] == 0) ? 0 : i
+end
 
 """Column of the KS partner of star `i` (`i ≤ 2 npairs`), 0 when `i` is no KS component."""
 function _imbh_partner_index(snap::Snapshot, i::Int)::Int
