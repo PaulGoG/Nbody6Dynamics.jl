@@ -29,12 +29,21 @@
 # last in chain order; the earlier slots and the pair's components stay ghosts,
 # and the data of the others of that set are not written.
 # The members of a merged hierarchy are ghosts as well, and output.F restores
-# them from the merger tables: with mass, position and velocity for a triple or a
-# quadruple of two pairs, with the mass alone for the hierarchies above them
-# (quartet [[B,S],S], quintet [[B,S],B]), whose ghosts stay at the ghost
-# coordinate, at rest, and whose masses do not add up to those of the members.
-# read_conf3 keeps every star as written; read_all_conf3 restores the name from
-# neighbours and reads a star with a mass at the ghost coordinate as a ghost.
+# them from the merger tables, completely for a triple only. In a quadruple of
+# two pairs KSREG has exchanged the ghost of the second inner component with the
+# outer pair's c.m. entry: that component is written in the slot's second column
+# with its mass, at the position and velocity of the outer pair's c.m. and under
+# that pair's c.m. name, and its own name stands on the outer pair's entry. For
+# a hierarchy of a hierarchy (MERGE2: quartet [[B,S],S] and above; the c.m. name
+# is lowered by 2 N₀ per level) output.F sets masses only: in the arrays the
+# slot's first star stands for the whole inner system at its centre of mass, the
+# second star keeps its name and carries mass and position of the body that
+# joined last, and the other members are ghosts; in the file the first star
+# carries a part of the inner system, the ghosts a mass at the ghost coordinate,
+# and the stars of a ghost pair a mass at the place and with the velocity the
+# pair had when absorbed, beside an entry without mass.
+# read_conf3 keeps every entry as written; read_all_conf3 restores the name from
+# neighbours and brings the members of such hierarchies to the form of the arrays.
 
 """
     read_conf3(path::AbstractString) -> Snapshot
@@ -48,10 +57,11 @@ star is kept. A file written by an engine before fork tag v2026.07.30 while a
 chain regularisation is active carries one chain member under the name 0; the
 star is kept under that name, which is no name: products that go by name need
 `read_all_conf3`, which restores it from the neighbouring snapshots or leaves
-the star out. A member of a merged hierarchy of four or more bodies is kept as
-the engine writes it as well, with a mass at the ghost coordinate (first
-coordinate 10⁶ N-body lengths) and at rest; `read_all_conf3` reads it as a
-massless ghost. Throws `ArgumentError` when the header pair count is
+the star out. The members of a merged hierarchy of four or more bodies are kept
+as the engine writes them as well (a mass at the ghost coordinate, a mass on
+the stars of a ghost pair, a part of the inner system on the slot's first
+star); `read_all_conf3` brings them to the form of the engine's arrays with the
+masses of the pair entries, which the snapshot keeps as `pair_mass`. Throws `ArgumentError` when the header pair count is
 inconsistent with the number of entries.
 """
 function read_conf3(path::AbstractString)::Snapshot
@@ -109,16 +119,20 @@ unknown name (it can be an IMBH) would enter them as an ordinary star. Unnamed
 entries among the components of regularised pairs stay, so that the pair layout
 holds. One log line reports the counts.
 
-A star that the file carries with a mass at the engine's ghost coordinate (first
-coordinate 10⁶ N-body lengths), at rest, is a member of a merged hierarchy of
-four or more bodies: the engine restores the masses of such members for the
-snapshot and not their positions. It is read as the ghost it is in the engine's
-arrays, with the mass 0, in every snapshot of the series, whatever engine wrote
-it: with its mass it would stand 10⁶ lengths from the cluster in every sum over
-the stars, the bound set and its centre of mass among them. Its mass is then
-missing from the snapshot, where the file as written counts the mass of one
-member twice when the hierarchy has two such entries: the file does not hold
-the total of the members either way. One log line reports the count.
+The members of a merged hierarchy of four or more bodies, which the engine
+writes without their own data, are brought to the form they have in the
+engine's arrays. A star with a mass at the ghost coordinate (first coordinate
+within 10³ of 10⁶ N-body lengths, slower than one velocity unit) and a star of
+a pair whose centre-of-mass entry carries no mass are read as massless ghosts:
+with a mass they would stand 10⁶ lengths from the cluster, or at a stale place
+with a stale velocity, in every sum over the stars. In a snapshot with such
+entries the first star of the slot of a hierarchy of a hierarchy is given the
+mass of its inner system, the mass of the slot's entry less the slot's second
+star. The sum of the masses is then that of the bodies, and the centre of mass
+of every hierarchy is in place. The single members are not in the file: the
+slot's first star stands for its inner system, and the name on the slot's
+second star carries the data of the body that joined last. One log line
+reports the counts.
 
 [`read_conf3`](@ref) does none of this.
 """

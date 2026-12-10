@@ -124,11 +124,14 @@ function _imbh_hosts(path::AbstractString)::Vector{Int}
 end
 
 """
-Column of the body `name` in `snap`, 0 when absent. Two kinds of entry count as absent, because
-they carry no position: a massless one (a body absorbed in a merger, or a chain member whose data
-a file of an engine before fork tag v2026.07.30 does not hold), and one that the engine wrote with
-its mass at the ghost coordinate, at rest (a member of a merged hierarchy of four or more bodies,
-whose masses the engine restores for the snapshot and whose coordinates it does not).
+Column of the body `name` in `snap`, 0 when absent. Three kinds of entry count
+as absent, because they do not carry the body's position: a massless one (a
+body absorbed in a merger, a chain member whose data a file of an engine before
+fork tag v2026.07.30 does not hold, a member of a merged hierarchy of four or
+more bodies in a series of `read_all_conf3`); one written with a mass at the
+ghost coordinate (the same member in a snapshot read alone, `_is_parked`); and
+the second star of the slot of a hierarchy of a hierarchy (`_is_deep_slot`),
+whose name carries the data of the body that joined the hierarchy last.
 """
 function _imbh_index(snap::Snapshot, name::Integer)::Int
     i = findfirst(==(name), snap.name)
@@ -552,16 +555,16 @@ than `min_members` reference stars) keeps the time, the index, the masses,
 the pair flags and the counts, with `NaN` in every offset, velocity and
 radius.
 
-Snapshots without the IMBH (removed as an escaper; present as a massless
-ghost: merged into another body, or a chain member whose data a file of an
-engine before fork tag v2026.07.30 does not hold; left out by the reader as
-a chain member of such a file whose name could not be restored; or written
-with its mass at the engine's ghost coordinate, as the members of a merged
-hierarchy of four or more bodies are) are skipped and counted in
-one `@info`. The members of a chain, of a merged triple and of a merged
-quadruple of two pairs are in `conf.3` with their own mass, position and
-velocity; those of a larger merged hierarchy are not, and an IMBH inside one
-has no row. `ArgumentError` for an empty `snaps`, a `name` not in
+Snapshots without the IMBH are skipped and counted in one `@info`: the IMBH
+removed as an escaper; present as a massless ghost (merged into another body,
+a chain member whose data a file of an engine before fork tag v2026.07.30 does
+not hold, a member of a merged hierarchy of four or more bodies); left out by
+the reader as a chain member of such a file whose name could not be restored;
+or named on the second star of the slot of a hierarchy of a hierarchy, which
+carries the data of another member. The members of a chain and those of a
+merged triple are in `conf.3` with their own mass, position and velocity. An
+IMBH that is the first star of the slot of a hierarchy of a hierarchy has its
+row at the centre of mass of its inner system, with that system's mass. `ArgumentError` for an empty `snaps`, a `name` not in
 `imbh_names`, a `host` outside `0` to the number of clusters, or a negative
 `coalescence_index`; `DimensionMismatch` for `bound_sets` of another length
 than `snaps`.

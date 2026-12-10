@@ -315,14 +315,17 @@ end
     sys0 = reduce_pairs(m_all, x_all, v_all, NTuple{2,Int}[])
     Φ0s = pair_potential(sys0.pos, sys0.mass)
     i_deep = argmin(Φ0s)
+    # two of them, so that the half of the systems by potential would hold one massive system less
     sys1 = reduce_pairs(
-        vcat(m_all, 0.0),
-        hcat(x_all, x_all[:, i_deep]),
-        hcat(v_all, [NaN, NaN, NaN]),
+        vcat(m_all, 0.0, 0.0),
+        hcat(x_all, x_all[:, i_deep], x_all[:, i_deep]),
+        hcat(v_all, [NaN, NaN, NaN], [NaN, NaN, NaN]),
         NTuple{2,Int}[],
     )
-    Φ1s = vcat(Φ0s, 2 * Φ0s[i_deep])
+    Φ1s = vcat(Φ0s, 2 * Φ0s[i_deep], 2 * Φ0s[i_deep])
     @test Nbody6Dynamics._start_velocities(sys1, Φ1s) == Nbody6Dynamics._start_velocities(sys0, Φ0s)
+    @test Nbody6Dynamics._mean_velocity(sys1, collect(1:length(sys1.mass))) ==
+          Nbody6Dynamics._mean_velocity(sys0, collect(1:length(sys0.mass)))
     b_n = bound_set(sys1; potential = Φ1s)
     @test b_n.stars == b.stars && b_n.status === b.status
     @test b_n.kinetic ≈ b.kinetic && b_n.potential ≈ b.potential

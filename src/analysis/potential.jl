@@ -454,10 +454,11 @@ first when both reach the same set or both dissolve. The potential is
 kept for every system and updated by the systems that left and entered the
 set, `O(n·n_changed)` per pass.
 
-A massless system is never a member. In a snapshot it is a ghost, the entry of
-a body that the engine integrates inside another object (a merged hierarchy, a
-chain) and keeps at rest 10⁶ N-body lengths away, where its energy is negative
-whenever the cluster moves slower than the escape speed at that distance.
+A massless system is never a member and enters neither start velocity. In a
+snapshot it is a ghost, the entry of a body that the engine integrates inside
+another object (a merged hierarchy, a chain) and keeps at rest 10⁶ N-body
+lengths away, where its energy is negative whenever the cluster moves slower
+than the escape speed at that distance. `min_members` counts massive systems.
 
 A snapshot can hold more than one such set: two self-bound objects, or a close
 pair that is not reduced to its centre of mass and escapes, which stays or

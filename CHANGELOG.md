@@ -8,34 +8,57 @@ entries say so.
 
 ### Fixed
 
-- A member of a merged hierarchy of four or more bodies stood 10⁶ N-body lengths from the cluster in the
-  products. The engine restores the ghosts of a merged hierarchy for `conf.3` from its merger tables: those of a
-  triple and of a quadruple of two pairs with mass, position and velocity, those of the hierarchies above them
-  (a quartet of a triple and a star, a quintet of a triple and a pair) with the mass alone. Such an entry is
-  written at the engine's ghost coordinate, at rest, with a mass. `read_all_conf3` now reads it as the massless
-  ghost it is in the engine's arrays and gives the count in one log line; `read_conf3` keeps the file as
-  written. In six runs of 650 Myr (8193 to 9012 bodies, 326 or 327 snapshots) such an entry is in 1 to 3
-  snapshots without primordial binaries and in 30 to 72 with a binary fraction of 0.1. With its mass the entry
-  entered the bound set whenever the cluster moved slower than the escape speed at that distance, in 85 of
-  the 174 snapshots concerned, and moved the centre of mass of the set by 230 to 260 N-body lengths, by
-  1.4 × 10⁴ when the entry was an IMBH. An IMBH inside such a hierarchy had trajectory rows at 10⁶ pc: 2 and 3
-  rows in two runs, whose wandering radius came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc instead of 0.061 and
-  0.071 pc. The position of such a member is not in the file. The IMBH has no row at those snapshots, and the
-  mass of the series is short of one member there (one star in 9000), where the file as written holds the
-  members' mass with one such entry and counts one member twice with two.
+- Members of merged hierarchies of four or more bodies were read as the engine writes them, which is not as
+  they are. For a hierarchy of a hierarchy (a quartet of a triple and a star, and above) the engine restores
+  masses and no positions for `conf.3`, and not the masses of the members: the slot's first star carries a part
+  of its inner system, further members are written with a mass at the engine's ghost coordinate (10⁶ N-body
+  lengths, at rest), and a pair among them as two stars with a mass at the place and with the velocity the pair
+  had when it was absorbed. `read_all_conf3` now brings such a snapshot to the form the hierarchy has in the
+  engine's arrays: those entries are read as massless ghosts, and the slot's first star gets the mass of its
+  inner system from the slot's centre-of-mass entry. The sum of the masses is then that of the bodies and the
+  centre of mass of every hierarchy is in place; one log line gives the counts. `read_conf3` keeps the file as
+  written. Measured on six runs of 650 Myr (8193 to 9012 equal-mass bodies, 326 or 327 snapshots), with 0.15.1
+  and with this release:
+  - such entries in 1 to 3 snapshots without primordial binaries and in 30 to 72 with a binary fraction of 0.1;
+  - the mass of such a snapshot was that of the bodies in 78 of 176, over by one to four stars in 93 and by the
+    mass of the IMBH in 5; it is now that of the bodies in all of them, to single precision;
+  - an entry at the ghost coordinate entered the bound set whenever the cluster moved slower than the escape
+    speed at that distance, in 85 of 174 snapshots, and moved the centre of mass of the set by its mass fraction
+    times 10⁶ lengths: 230 to 260 N-body lengths for two stars, 1.4 × 10⁴ for an IMBH;
+  - an IMBH inside such a hierarchy had trajectory rows at 10⁶ pc, 2 and 3 rows in two runs, whose wandering
+    radius about the density centre came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc in place of 0.061 and 0.071 pc;
+  - a star of an absorbed pair stood in one snapshot with 243 N-body velocity units.
+- The IMBH products follow from the same reading. An IMBH that is a ghost of such a hierarchy has no row. One
+  that is the first star of the slot has its row at the centre of mass of its inner system, with that system's
+  mass and `in_hierarchy` set. The name on the slot's second star carries the data of another member, so an
+  IMBH under that name has no row. A snapshot read alone with `read_conf3` is treated the same way.
 - `bound_set` admitted massless systems. A massless entry of a snapshot is a ghost, kept at rest at the ghost
   coordinate, where its energy in the frame of the set is negative whenever the cluster moves slowly. It added
   no mass to any sum, but the star list of the set held it (128 entries in the bound sets of the six runs), and
-  with it the star count and every unweighted statistic over the stars of the set. A massless system is no
-  member now.
-- The IMBH products on a snapshot read alone with `read_conf3` treat an IMBH written with a mass at the ghost
-  coordinate, at rest, as absent, as they do a massless one.
+  with it the star count and every unweighted statistic over those stars. A massless system is no member now
+  and enters neither start velocity of the unbinding; `min_members` therefore counts massive systems, and a
+  set that reached it only with massless ones is dissolved.
+- The second inner component of a merged hierarchy, which the binary census at the KS level and the
+  `in_hierarchy` flag of the IMBH products take to be the massive single nearest to the slot's first star, is
+  taken only when it lies no farther from that star than the slot's second star. In a quadruple of two pairs
+  and in a hierarchy of a hierarchy the file holds no such single and an unrelated star was taken: in five of
+  the runs above the nearest single lies outside the slot in 0 to 3 % of the slots of a first-level hierarchy
+  and in 96 to 100 % of the deeper ones. Such a slot now forms no binary, and both its stars are singles.
+
+### Added
+
+- `Snapshot` has the field `pair_mass`, the masses of the centre-of-mass entries of the regularised pairs as
+  the file holds them (empty when unknown; the nine-argument constructor is unchanged).
 
 ### Known issues
 
-- Every engine tag, `v2026.07.30` included, writes the members of a merged hierarchy of four or more bodies
-  without their positions. A body inside such a hierarchy is absent from the products at that snapshot, and
-  the mass of the snapshot is short of one member, until the engine's output is corrected.
+- The engine, at every tag including the pinned `v2026.07.30`, does not write the members of merged hierarchies
+  above a triple with their own data, and the reader cannot restore what the file does not hold. In a
+  quadruple of two pairs the second inner component stands in the slot's second column with its mass, at the
+  position of the outer pair's centre of mass and under that pair's centre-of-mass name. In a hierarchy of a
+  hierarchy the single members have no position, the slot's first star stands for its inner system, and the
+  name on the slot's second star carries the data of the body that joined last. A body inside such a hierarchy
+  is absent from the products that go by name at that snapshot, or present with the data named above.
 
 ## [0.15.1] — 2026-12-10
 
