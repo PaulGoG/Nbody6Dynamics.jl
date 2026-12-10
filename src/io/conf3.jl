@@ -24,9 +24,10 @@
 # stands for the chain under NAME = 0; output.F restores the members from the
 # chain. From fork tag v2026.07.30 each member is written in its own slot under
 # its own name. Earlier engines write the reference slot under NAME = 0 with the
-# data of one member: the one it stands for or, when another member's slot comes
-# first, that one, whose own slot stays a ghost; the losers' data are not written.
-# The reader keeps every star; read_all_conf3 restores the name from neighbours.
+# data of one member: of the member it stands for and the members whose own slots
+# come before it, the last in chain order; those earlier slots stay ghosts, and
+# the data of the others of that set are not written.
+# read_conf3 keeps every star; read_all_conf3 restores the name from neighbours.
 
 """
     read_conf3(path::AbstractString) -> Snapshot
@@ -38,8 +39,9 @@ pairs, which follow the stars in the file, are dropped (their count and names
 are kept as `npairs` and `pair_name` of the returned [`Snapshot`](@ref)); every
 star is kept. A file written by an engine before fork tag v2026.07.30 while a
 chain regularisation is active carries one chain member under the name 0; the
-star is kept under that name, and `read_all_conf3` restores its name from the
-neighbouring snapshots. Throws `ArgumentError` when the header pair count is
+star is kept under that name, which is no name: products that go by name need
+`read_all_conf3`, which restores it from the neighbouring snapshots or leaves
+the star out. Throws `ArgumentError` when the header pair count is
 inconsistent with the number of entries.
 """
 function read_conf3(path::AbstractString)::Snapshot
@@ -88,8 +90,14 @@ A snapshot of an engine before fork tag v2026.07.30 that carries a chain member
 under the name 0 gets the name from the nearest earlier and later snapshots
 without such a star: the name that is absent from this snapshot, or that of a
 massless ghost of it, whose mass in a neighbouring snapshot equals the mass of
-the unnamed star. The name stays 0 when this does not single out one name; one
-log line reports the counts.
+the unnamed star; a ghost whose name is taken gets the absent name when there is
+exactly one. Without a match, a single absent name is taken when the snapshot
+has no such ghost (the mass of the body changed between the snapshots). A star
+that no name fits is left out of its snapshot, as is a ghost whose name was
+taken and that could not be given one: products go by name, and a body of
+unknown name (it can be an IMBH) would enter them as an ordinary star. Unnamed
+entries among the components of regularised pairs stay, so that the pair layout
+holds. One log line reports the counts. [`read_conf3`](@ref) does none of this.
 """
 function read_all_conf3(
     dir::AbstractString,
@@ -112,10 +120,13 @@ function read_all_conf3(
     )
     counts = _restore_chain_names!(snaps)
     if counts.files > 0
+        for k in eachindex(snaps)
+            snaps[k] = _without_unnamed(snaps[k])
+        end
         msg =
             "$(counts.files) snapshots carry a chain member without its name (engine before " *
             "v2026.07.30): name restored from the neighbouring snapshots in $(counts.restored), " *
-            "left under the name 0 in $(counts.unresolved)"
+            "the unnamed star left out in $(counts.unresolved)"
         if counts.unresolved == 0
             @info msg
         else
@@ -123,6 +134,31 @@ function read_all_conf3(
         end
     end
     return snaps
+end
+
+"""
+    _without_unnamed(snap::Snapshot) -> Snapshot
+
+`snap` without the stars named 0 behind the components of its regularised pairs;
+`snap` itself when it has none. The pair block is kept whole.
+"""
+function _without_unnamed(snap::Snapshot)::Snapshot
+    first_single = 2 * snap.npairs + 1
+    n = length(snap.name)
+    any(i -> snap.name[i] == 0, first_single:n) || return snap
+    keep = [i for i in 1:n if i < first_single || snap.name[i] != 0]
+    pick(a) = isempty(a) ? a : a[keep]
+    return Snapshot(
+        snap.header,
+        snap.name[keep],
+        snap.mass[keep],
+        snap.pos[:, keep],
+        snap.vel[:, keep],
+        pick(snap.rho),
+        pick(snap.phi),
+        snap.npairs,
+        snap.pair_name,
+    )
 end
 
 """
@@ -199,6 +235,10 @@ candidate; failing a match, the only candidate when it is an absent name (its
 mass changed between the snapshots). The unnamed star takes the winner's name.
 When the winner is a ghost name, that ghost takes the absent name if there is
 exactly one, and the name 0 otherwise. Any other case leaves k unchanged.
+
+A pair held by the chain as one body sits in the unnamed slot with the summed mass
+and matches nothing, unless its components coalesce before the later neighbour
+without mass loss: the slot then takes the name of the product.
 
 Only the `name` vectors are mutated. Returns `(; files, restored, unresolved)`:
 the snapshots that held a star named 0 on entry, those of them repaired, and

@@ -300,7 +300,7 @@ end
     plain(d2, 1)
     write_snap(d2, 2, names, masses)
     plain(d2, 3)
-    msg = r"1 snapshots carry a chain member without its name.*in 1, left under the name 0 in 0"
+    msg = r"1 snapshots carry a chain member without its name.*in 1, the unnamed star left out in 0"
     snaps = @test_logs (:info, msg) match_mode = :any read_series(d2)
     @test snaps[2].name == Int32.(1:n)
     @test snaps[2].mass == masses
@@ -326,9 +326,20 @@ end
     @test snaps[2].name == Int32[1, 2, 6, 4, 5, 3, 7, 8]
     @test snaps[2].mass[6] == masses[3] && body_at(snaps[2], 6) == 3
     @test snaps[2].mass[3] == 0 && snaps[2].pos[1, 3] == 1.0f6
+    # The unnamed slot can also hold the data of the member it stands for while an earlier slot is a ghost
+    # (that member came later in the chain's order): the slot takes the absent name, the ghost keeps its own
+    d3b = joinpath(TESTDIR, "chain_ghost_own")
+    plain(d3b, 1)
+    m = copy(masses)
+    m[3] = 0
+    write_snap(d3b, 2, names, m; body = 1:n)
+    plain(d3b, 3)
+    snaps = read_series(d3b)
+    @test snaps[2].name == Int32.(1:n)
+    @test snaps[2].mass[3] == 0 && snaps[2].mass[6] == masses[6] && body_at(snaps[2], 6) == 6
 
-    # 4. Equal masses: with a ghost beside the unnamed star two names fit, and the name stays 0 (a warning);
-    #    without a ghost the one absent name is taken
+    # 4. Equal masses: with a ghost beside the unnamed star two names fit; the star keeps the name 0 in the
+    #    routine and is left out of the series (a warning). Without a ghost the one absent name is taken
     d4 = joinpath(TESTDIR, "chain_equal_ghost")
     eq = fill(0.125f0, n)
     write_snap(d4, 1, 1:n, eq)
@@ -336,9 +347,13 @@ end
     me[3] = 0
     write_snap(d4, 2, names, me; body = [1, 2, 3, 4, 5, 3, 7, 8])
     write_snap(d4, 3, 1:n, eq)
-    msg = r"1 snapshots carry a chain member without its name.*in 0, left under the name 0 in 1"
+    msg = r"1 snapshots carry a chain member without its name.*in 0, the unnamed star left out in 1"
     snaps = @test_logs (:warn, msg) match_mode = :any read_series(d4)
-    @test snaps[2].name == Int32[1, 2, 3, 4, 5, 0, 7, 8]
+    @test snaps[2].name == Int32[1, 2, 3, 4, 5, 7, 8]
+    @test snaps[2].mass == me[[1, 2, 3, 4, 5, 7, 8]]
+    raw = [read_conf3(joinpath(d4, "conf.3_$(k)")) for k in 1:3]
+    @test restore!(raw) == (; files = 1, restored = 0, unresolved = 1)
+    @test raw[2].name == Int32[1, 2, 3, 4, 5, 0, 7, 8]
     d4b = joinpath(TESTDIR, "chain_equal_plain")
     write_snap(d4b, 1, 1:n, eq)
     write_snap(d4b, 2, names, eq)
@@ -402,9 +417,14 @@ end
     m[6] = masses[3]
     write_snap(d7b, 2, kn, m; body = [1, 2, 3, 4, 5, 3, 7])
     plain(d7b, 3)
+    raw = [read_conf3(joinpath(d7b, "conf.3_$(k)")) for k in 1:3]
+    @test restore!(raw) == (; files = 1, restored = 1, unresolved = 0)
+    @test raw[2].name == Int32[1, 2, 0, 4, 5, 3, 7]
+    @test raw[2].mass[3] == 0
+    # the series leaves the ghost without a name out
     snaps = read_series(d7b)
-    @test snaps[2].name == Int32[1, 2, 0, 4, 5, 3, 7]
-    @test snaps[2].mass[3] == 0
+    @test snaps[2].name == Int32[1, 2, 4, 5, 3, 7]
+    @test all(>(0), snaps[2].mass)
 
     # 8. Two unnamed stars in one file: left as they are
     d8 = joinpath(TESTDIR, "chain_two")
@@ -417,7 +437,21 @@ end
     @test restore!(raw) == (; files = 1, restored = 0, unresolved = 1)
     @test raw[2].name == Int32.(two)
 
-    # 9. A series of a corrected engine: nothing to restore, nothing logged
+    # 9. Leaving unnamed stars out keeps the block of pair components whole, and a snapshot without one is
+    #    returned as it is
+    without = Nbody6Dynamics._without_unnamed
+    pn = collect(1:n)
+    pn[[2, 6]] .= 0
+    sp = read_conf3(write_snap(joinpath(TESTDIR, "chain_pairs"), 1, pn, masses; npairs = 2))
+    wp = without(sp)
+    @test wp.name == Int32[1, 0, 3, 4, 5, 7, 8]
+    @test wp.npairs == 2 && pair_indices(wp) == [(1, 2), (3, 4)] && wp.pair_name == sp.pair_name
+    @test wp.mass == masses[[1, 2, 3, 4, 5, 7, 8]] && wp.pos == sp.pos[:, [1, 2, 3, 4, 5, 7, 8]]
+    @test length(wp.rho) == 7 && length(wp.phi) == 7
+    full = read_conf3(joinpath(d2, "conf.3_1"))
+    @test without(full) === full
+
+    # 10. A series of a corrected engine: nothing to restore, nothing logged
     d9 = joinpath(TESTDIR, "chain_none")
     foreach(k -> plain(d9, k), 1:3)
     snaps = @test_logs min_level = Base.CoreLogging.Info read_series(d9)
