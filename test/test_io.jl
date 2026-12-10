@@ -455,6 +455,8 @@ end
             vel[:, 3] .= 0
             pos[:, 5] .= Float32[1.0f6, 2, -1]     # at that coordinate, moving
             vel[:, 5] .= Float32[0, 0.25, 0]
+            pos[:, 6] .= Float32[2.0f5, 0, 0]      # at rest at another distant coordinate
+            vel[:, 6] .= 0
             vel[:, 7] .= 0                         # at rest inside the cluster
             pos[:, 8] .= Float32[1.0f6, 0, 0]      # a massless ghost
             vel[:, 8] .= 0
@@ -486,7 +488,7 @@ end
     raw_parked = read_conf3(path_parked)
     @test raw_parked.mass[3] == masses[3] && raw_parked.pos[1, 3] == 1.0f6
     @test Nbody6Dynamics._is_parked(raw_parked, 3)
-    @test !any(i -> Nbody6Dynamics._is_parked(raw_parked, i), (1, 5, 7, 8))
+    @test !any(i -> Nbody6Dynamics._is_parked(raw_parked, i), (1, 5, 6, 7, 8))
     msg =
         r"2 snapshots carry a star with a mass at the engine's ghost coordinate.*: 2 such entries read as massless ghosts"
     snaps = @test_logs (:info, msg) match_mode = :any read_series(d9b)
