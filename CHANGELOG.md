@@ -4,6 +4,39 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [0.15.2] — 2026-12-11
+
+### Fixed
+
+- A member of a merged hierarchy of four or more bodies stood 10⁶ N-body lengths from the cluster in the
+  products. The engine restores the ghosts of a merged hierarchy for `conf.3` from its merger tables: those of a
+  triple and of a quadruple of two pairs with mass, position and velocity, those of the hierarchies above them
+  (a quartet of a triple and a star, a quintet of a triple and a pair) with the mass alone. Such an entry is
+  written at the engine's ghost coordinate, at rest, with a mass. `read_all_conf3` now reads it as the massless
+  ghost it is in the engine's arrays and gives the count in one log line; `read_conf3` keeps the file as
+  written. In six runs of 650 Myr (8193 to 9012 bodies, 326 or 327 snapshots) such an entry is in 1 to 3
+  snapshots without primordial binaries and in 30 to 72 with a binary fraction of 0.1. With its mass the entry
+  entered the bound set whenever the cluster moved slower than the escape speed at that distance, in 85 of
+  the 174 snapshots concerned, and moved the centre of mass of the set by 230 to 260 N-body lengths, by
+  1.4 × 10⁴ when the entry was an IMBH. An IMBH inside such a hierarchy had trajectory rows at 10⁶ pc: 2 and 3
+  rows in two runs, whose wandering radius came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc instead of 0.061 and
+  0.071 pc. The position of such a member is not in the file. The IMBH has no row at those snapshots, and the
+  mass of the series is short of one member there (one star in 9000), where the file as written holds the
+  members' mass with one such entry and counts one member twice with two.
+- `bound_set` admitted massless systems. A massless entry of a snapshot is a ghost, kept at rest at the ghost
+  coordinate, where its energy in the frame of the set is negative whenever the cluster moves slowly. It added
+  no mass to any sum, but the star list of the set held it (128 entries in the bound sets of the six runs), and
+  with it the star count and every unweighted statistic over the stars of the set. A massless system is no
+  member now.
+- The IMBH products on a snapshot read alone with `read_conf3` treat an IMBH written with a mass at the ghost
+  coordinate, at rest, as absent, as they do a massless one.
+
+### Known issues
+
+- Every engine tag, `v2026.07.30` included, writes the members of a merged hierarchy of four or more bodies
+  without their positions. A body inside such a hierarchy is absent from the products at that snapshot, and
+  the mass of the snapshot is short of one member, until the engine's output is corrected.
+
 ## [0.15.1] — 2026-12-10
 
 ### Fixed
