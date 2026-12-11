@@ -272,8 +272,10 @@ const _IMBH_FRAME_RADII = 10.0
 Reference stars of `snap` for the IMBH diagnostics: the columns of the bound
 set `bound` whose names are not in `imbh_names`, restricted to the members of
 the name list `host_members` when it is given. Returns `(; kind, status,
-usable, stars, frame, centre, r_half, x_cm, v_ref)`, lengths and velocities
-in N-body units: `centre` the shrinking-sphere centre of the reference stars
+usable, stars, frame, centre, r_half, x_cm, v_ref, members)`, lengths and
+velocities in N-body units: `members` the columns of the bound set under the
+same host restriction, IMBHs included (empty with `bound === nothing`);
+`centre` the shrinking-sphere centre of the reference stars
 (with `centre_kwargs`) and `r_half` their half-mass radius about it; `frame`
 the reference stars closer to `centre` than `_IMBH_FRAME_RADII r_half` that
 are not the KS partner of an IMBH, `x_cm` and `v_ref` their mass-weighted
@@ -307,12 +309,14 @@ function _imbh_reference(
             r_half = NaN,
             x_cm = fill(NaN, 3),
             v_ref = fill(NaN, 3),
+            members = Int[],
         )
     end
     in_host = falses(length(snap.name))
     host_members === nothing || (in_host[_member_indices(snap, host_members)] .= true)
     keep(j) = !(Int(snap.name[j]) in imbh_names) && (host_members === nothing || in_host[j])
     stars = Int[j for j in bound.stars if keep(j)]
+    members = Int[j for j in bound.stars if host_members === nothing || in_host[j]]
     M = sum(j -> Float64(snap.mass[j]), stars; init = 0.0)
     usable = bound.status !== :dissolved && length(stars) ≥ min_members && M > 0
     if !usable
@@ -326,6 +330,7 @@ function _imbh_reference(
             r_half = NaN,
             x_cm = fill(NaN, 3),
             v_ref = fill(NaN, 3),
+            members,
         )
     end
     pos = Float64.(snap.pos[:, stars])
@@ -364,7 +369,18 @@ function _imbh_reference(
         fill!(x_cm, NaN)
         fill!(v_ref, NaN)
     end
-    return (; kind, status = bound.status, usable, stars, frame, centre, r_half, x_cm, v_ref)
+    return (;
+        kind,
+        status = bound.status,
+        usable,
+        stars,
+        frame,
+        centre,
+        r_half,
+        x_cm,
+        v_ref,
+        members,
+    )
 end
 
 """
