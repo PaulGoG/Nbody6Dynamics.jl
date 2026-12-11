@@ -418,6 +418,19 @@ using StableRNGs: StableRNG
               isnan(out_r.rows[4].u_kms) &&
               isnan(out_r.rows[4].e_disp_departed)
 
+        # An unbound body on its way in (the distance shrinks): the speed says unbound, the displacement
+        # test of a departure needs a growing distance
+        inward = [
+            snap(t, [body(bh, m_bh, r .* e_x, -1.5 * sqrt(2 * μ_bh / r) .* e_x)]) for
+            (t, r) in zip((0.0, 1.0, 2.0), (1.3 * r0, 1.2 * r0, 1.1 * r0))
+        ]
+        out_in = check(inward)
+        @test states(out_in) == fill(:undetermined, 3)
+        @test reasons(out_in) == fill(:no_displacement, 3)
+        @test out_in.rows[3].e_inst_departed > 0 &&
+              !isnan(out_in.rows[3].u_kms) &&
+              isnan(out_in.rows[3].e_disp_departed)
+
         # An unbound body at three snapshots that span more than half the free-fall time at the middle one
         # (8.1 against 5.8 √(r0³/μ)): the departure is not tested by displacement
         far = radial_series(m_bh, [r0, 3 * r0, 9 * r0], (μ, r) -> hyperbolic(μ, 0.5 * v_esc0, r))
@@ -448,6 +461,12 @@ using StableRNGs: StableRNG
         slow_motion(μ, r) = hyperbolic(μ, 0.2 * v_s, r)
         alone = check(radial_series(m_bh, radii_s, slow_motion))
         @test states(alone) == vcat(fill(:undetermined, 2), fill(:departed, 5))
+        # the same orbit sampled at radii spaced by 15 %: the mean speed over an interval falls short of
+        # the escape speed at its start (μ/r × 0.07 against ½v_∞² = 0.04 μ/r), the two tests disagree
+        coarse = check(radial_series(m_bh, [r_s * 1.15^k for k in 0:4], slow_motion))
+        @test states(coarse) == fill(:undetermined, 5)
+        @test reasons(coarse) == vcat(fill(:no_displacement, 2), fill(:tests_disagree, 3))
+        @test all(r -> r.e_inst_departed > 0 && r.e_disp_departed < 0, coarse.rows[3:5])
         n_shell = 40
         R_shell = 60 * r_h_model
         golden = π * (3 - sqrt(5))
@@ -720,6 +739,9 @@ using StableRNGs: StableRNG
         @test all(r -> r.n_others == 1 && r.n_group == 1 && r.w_kms > 0, out.rows)
         @test all(r -> isnan(r.w_u_kms) || r.w_u_kms > 0, out.rows)
         @test out.summary.departed === true
+        # the speed at infinity is that of the plain energy, without the margin
+        @test out.summary.v_infinity_kms ≈ sqrt(2 * out.rows[end].e_plain_departed)
+        @test out.rows[end].e_plain_departed > out.rows[end].e_inst_departed
         # The marginal orbit of test set 1 with the same passer: the displacement test fails by its margin
         slow = check(with_passer(hyp_radii, hyp_motion, 0.6))
         @test all(==(:undetermined), states(slow))
@@ -805,6 +827,31 @@ using StableRNGs: StableRNG
             @test all(k -> states(out_3)[k] in (states(plain)[k], :undetermined), eachindex(pairs))
         end
 
+        # A light companion that is bound to the IMBH at the first three snapshots and unbound afterwards:
+        # the interval across the change and, for a departure, the one after it give no displacement test
+        m_l = 1.0e-4
+        d_l = 0.05
+        v_l(k) = (k ≤ 3 ? 0.5 : 1.5) * sqrt(2 * (m_bh + m_l) / d_l)
+        leaving(k, x, v, t) = (Tuple[], Any[body(N + 15, m_l, x .+ d_l .* e_y, v .+ v_l(k) .* e_z)])
+        out_lh = check(radial_series(m_bh, hyp_radii, hyp_motion; extra = leaving))
+        @test [r.n_group for r in out_lh.rows] == [2, 2, 2, 1, 1, 1, 1]
+        @test states(out_lh) == [
+            :undetermined,
+            :undetermined,
+            :departed,
+            :undetermined,
+            :undetermined,
+            :departed,
+            :departed,
+        ]
+        @test reasons(out_lh)[4:5] == [:group_changed, :group_changed]
+        @test out_lh.summary.n_group_changed == 2 && out_lh.summary.departed === true
+        @test out_lh.summary.t_concluded_myr ≈ out_lh.rows[3].time_myr
+        out_lb = check(radial_series(m_bh, bound_radii, bound_motion; extra = leaving))
+        @test states(out_lb) ==
+              [:undetermined, :bound, :bound, :undetermined, :bound, :bound, :bound]
+        @test reasons(out_lb)[4] === :group_changed
+
         # Coordinates at 1200 length units have the spacing 1.4e-4: a unit nearer than eight spacings is a
         # member whatever its velocity; at twenty spacings the two-body energy decides
         x_far = [1200.0, 0.0, 0.0]
@@ -885,6 +932,43 @@ using StableRNGs: StableRNG
         @test sc.t_state_myr ≈ carried.rows[5].time_myr && sc.n_rows_after_state == 3
         @test sc.t_concluded_myr ≈ carried.rows[3].time_myr && sc.n_reversals == 0
         @test sc.v_infinity_kms ≈ sqrt(2 * carried.rows[5].e_plain_departed)
+
+        # The summary of constructed rows: two reversals, the conclusion dated from the last of them; a
+        # later row beyond the radius that is not bound by its instantaneous energy supersedes it
+        made(k, state; e_plain = NaN, e_bound = NaN) = nd.IMBHDepartureRow(;
+            name = bh,
+            time_myr = Float64(k),
+            index = k,
+            state,
+            external_field = :none,
+            e_plain_departed = e_plain,
+            e_inst_bound = e_bound,
+            r_group_pc = 100.0 + k,
+            u_kms = 5.0,
+        )
+        seq = [
+            made(1, :inside),
+            made(2, :bound; e_bound = -1.0),
+            made(3, :departed; e_plain = 1.0),
+            made(4, :departed; e_plain = 1.0),
+            made(5, :undetermined; e_plain = 1.0, e_bound = -1.0),
+            made(6, :bound; e_bound = -1.0),
+            made(7, :bound; e_bound = -1.0),
+            made(8, :undetermined; e_plain = -1.0, e_bound = -0.5),
+            made(9, :absent),
+        ]
+        sm = nd._departure_summary(seq, bh, :none)
+        @test sm.departure_state === :bound && sm.departed === false
+        @test sm.n_reversals == 2 && sm.t_concluded_myr == 6.0
+        @test sm.t_state_myr == 7.0 && sm.t_beyond_myr == 2.0
+        @test sm.n_rows_after_state == 2 && sm.n_rows_after_end == 1 && !sm.present_at_end
+        @test sm.t_left_lower_myr ≈ 2.0 - 102.0 / (5.0 * pc_myr_per_kms)
+        seq[8] = made(8, :undetermined; e_plain = -1.0, e_bound = 0.5)
+        sm2 = nd._departure_summary(seq, bh, :none)
+        @test sm2.departure_state === :undetermined &&
+              sm2.departure_reason === :superseded &&
+              isnan(sm2.t_concluded_myr)
+        @test ismissing(sm2.departed) && sm2.t_state_myr == 7.0
 
         # One snapshot without the IMBH inside a departed stretch: the stretch goes on, no displacement
         # is formed across the gap; two such snapshots in succession end it
@@ -993,6 +1077,26 @@ using StableRNGs: StableRNG
         @test out_c.rows[4].u_kms ≈
               (radii[4] - radii[3]) / (t_of(crossing[4]) - t_of(crossing[3])) * Vh rtol = 1e-4
         @test states(out_c) == states(base)
+
+        # A uniform motion of the whole system leaves the rows as they are: the displacement is taken
+        # relative to the frame stars
+        v_sys = [0.3, -0.2, 0.1]
+        moved(s) = nd.Snapshot(
+            s.header,
+            s.name,
+            s.mass,
+            Float32.(s.pos .+ v_sys .* t_of(s)),
+            Float32.(s.vel .+ v_sys),
+            s.rho,
+            s.phi,
+            s.npairs,
+            s.pair_name,
+        )
+        series_7 = radial_series(m_bh, radii, hyp_motion)
+        out_v = check(moved.(series_7))
+        @test states(out_v) == states(base)
+        @test [r.u_kms for r in out_v.rows[2:end]] ≈ [r.u_kms for r in base.rows[2:end]] rtol = 1e-4
+        @test [r.v_group_kms for r in out_v.rows] ≈ [r.v_group_kms for r in base.rows] rtol = 1e-4
 
         # Reference kinds: before the coalescence of two clusters no verdict; an interval across the
         # change of kind gives no displacement
