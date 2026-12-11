@@ -4,6 +4,28 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [0.16.0] — 2026-12-11
+
+### Added
+
+- Departure test of an IMBH: `imbh_departure` with `IMBHDepartureRow` and `IMBHDepartureSummary`, the writers
+  `write_imbh_departure` and `write_imbh_departure_summary`, and the products `imbh_departure.csv` and
+  `imbh_departure_summary.csv` of the stage `postprocess.imbh`. For an IMBH found beyond
+  `[postprocess] imbh_beyond_factor` half-mass radii of its cluster (default 10, at least 5) every snapshot
+  says whether it has left (`departed`), is still bound (`bound`), or cannot be decided (`undetermined`, with
+  the reason). The IMBH is judged together with the bodies bound to it. The well of the cluster is bracketed
+  from above by every other massive star and from below by the bound stars; bodies near the group enter as a
+  margin on its speed; a verdict needs the energy from the velocity of the snapshot and the energy from the
+  displacement between consecutive snapshots to agree. The summary gives the verdict of the series, the time
+  from which it holds, a lower bound of the time of departure and the speed at infinity. A row inside the
+  radius carries no verdict: whether such an IMBH will stay is not decided by this test. Rows of a run with a
+  tidal field, and rows before the coalescence of the clusters of a merger run, are `undetermined`.
+
+### Known issues
+
+- As in 0.15.2: the engine, `v2026.07.31` included, does not write the members of merged hierarchies above a
+  triple with their own data.
+
 ## [0.15.3] — 2026-12-11
 
 ### Changed

@@ -431,6 +431,9 @@ imbh_pairs
 imbh_pair_summary
 imbh_pair_hardening
 hardening_rate_dimensionless
+IMBHDepartureRow
+IMBHDepartureSummary
+imbh_departure
 write_imbh_trajectory
 write_imbh_wandering
 write_imbh_companions
@@ -438,6 +441,8 @@ write_imbh_summary
 write_imbh_events
 write_imbh_pairs
 write_imbh_pair_hardening
+write_imbh_departure
+write_imbh_departure_summary
 ```
 
 ## Static Black Hole: Tidal Disruptions
