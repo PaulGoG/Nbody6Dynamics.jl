@@ -1027,7 +1027,7 @@ _imbh_departure_cells(r::IMBHDepartureRow) = (
     _departure_symbol_cell(r.absent_reason),
     _departure_symbol_cell(r.reference),
     _departure_symbol_cell(r.bound_status),
-    _departure_symbol_cell(r.external_field),
+    String(r.external_field),
     r.in_pair,
     r.in_hierarchy,
     r.hierarchy_complete,
@@ -1096,7 +1096,7 @@ _imbh_departure_summary_cells(s::IMBHDepartureSummary) = (
     s.n_no_displacement,
     s.n_tests_disagree,
     s.n_marginal,
-    _departure_symbol_cell(s.external_field),
+    String(s.external_field),
 )
 
 """
@@ -1108,7 +1108,8 @@ as CSV. `series` holds `(name, rows)` pairs, `rows` a vector of
 (`imbh_name=n₁;n₂;…`) and the total number of rows, then one row per
 snapshot with the IMBH name first (`imbh_name`) and the other fields in
 declaration order; symbols by their name, `:none` and non-finite values as
-empty cells. An existing file is backed up, never overwritten. Returns the
+empty cells, except the field class, whose `none` (no external field) is
+written out. An existing file is backed up, never overwritten. Returns the
 path.
 
 # Example
@@ -1138,7 +1139,8 @@ Write one [`IMBHDepartureSummary`](@ref) per IMBH as CSV: a `#` line with the
 IMBH names (`imbh_name=n₁;n₂;…`) and their number, the header (the fields in
 declaration order, `name` written as `imbh_name`) and one row per summary;
 symbols by their name, `:none`, `missing` and non-finite values as empty
-cells. An existing file is backed up, never overwritten. Returns the path.
+cells, except the field class, whose `none` (no external field) is written
+out. An existing file is backed up, never overwritten. Returns the path.
 
 # Example
 ```julia

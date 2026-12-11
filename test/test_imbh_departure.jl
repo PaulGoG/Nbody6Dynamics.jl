@@ -1151,6 +1151,8 @@ using StableRNGs: StableRNG
                   cell(lines[3], "reason") == "" &&
                   cell(lines[3], "r_group_pc") == ""
             @test cell(lines[3], "in_pair") == "false" && cell(lines[3], "n_body") == "1"
+            # the field class is written out also when there is no field
+            @test cell(lines[3], "external_field") == "none"
             @test cell(lines[end - 1], "state") == "departed" &&
                   parse(Float64, cell(lines[end - 1], "e_disp_departed")) > 0
             @test cell(lines[end], "state") == "absent" &&
@@ -1172,6 +1174,7 @@ using StableRNGs: StableRNG
             scell(line, name) = split(line, ',')[findfirst(==(name), sh)]
             @test scell(sl[3], "departed") == "true" &&
                   scell(sl[3], "departure_state") == "departed"
+            @test scell(sl[3], "external_field") == "none" && scell(sl[3], "departure_reason") == ""
             @test scell(sl[4], "departed") == "" &&
                   scell(sl[4], "departure_state") == "absent" &&
                   scell(sl[4], "r_pc") == ""
