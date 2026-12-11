@@ -4,6 +4,26 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [0.15.3] — 2026-12-11
+
+### Changed
+
+- Engine pin `v2026.07.31` (fork). One correction of the engine's step list, found with the one planted model
+  that still stopped at `v2026.07.30`. The engine took the time of its next block of steps from the first body
+  of the step list. After a chain regularisation ends at a block time, the bodies still due at that time can
+  all be waiting to be entered again; bodies that had just been started at that time were then taken into its
+  block with a step of zero length (the run stopped in the regular force correction), or a body that was due
+  was left out of its block. The next block time is now the earliest due time of every body. All eight planted
+  models reach their end with every name and mass kept. Runs without chain regularisation write the same files
+  as with `v2026.07.30`; a run with chains differs from the first chain termination at which the rule matters,
+  so results of such runs are not reproduced bit by bit across the two tags. The shipped pipeline files pin
+  `v2026.07.31`.
+
+### Known issues
+
+- As in 0.15.2: the engine, `v2026.07.31` included, does not write the members of merged hierarchies above a
+  triple with their own data.
+
 ## [0.15.2] — 2026-12-11
 
 ### Fixed
