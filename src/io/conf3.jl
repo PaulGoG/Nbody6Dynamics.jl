@@ -59,8 +59,8 @@ chain regularisation is active carries one chain member under the name 0; the
 star is kept under that name, which is no name: products that go by name need
 `read_all_conf3`, which restores it from the neighbouring snapshots or leaves
 the star out. The members of a merged hierarchy of four or more bodies are kept
-as the engine writes them as well (a mass at the ghost coordinate, a mass on
-the stars of a ghost pair, a part of the inner system on the slot's first
+as the engine writes them as well (a mass at the ghost coordinate or on the
+stars of a ghost pair, the inner system or a part of it on the slot's first
 star); `read_all_conf3` brings them to the form of the engine's arrays with the
 masses of the pair entries, which the snapshot keeps as `pair_mass`. Throws `ArgumentError` when the header pair count is
 inconsistent with the number of entries.

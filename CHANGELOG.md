@@ -10,10 +10,11 @@ entries say so.
 
 - Members of merged hierarchies of four or more bodies were read as the engine writes them, which is not as
   they are. For a hierarchy of a hierarchy (a quartet of a triple and a star, and above) the engine restores
-  masses and no positions for `conf.3`, and not the masses of the members: the slot's first star carries a part
-  of its inner system, further members are written with a mass at the engine's ghost coordinate (10⁶ N-body
-  lengths, at rest), and a pair among them as two stars with a mass at the place and with the velocity the pair
-  had when it was absorbed. `read_all_conf3` now brings such a snapshot to the form the hierarchy has in the
+  masses and no positions for `conf.3`, and not the masses of the members: the slot's first star carries its
+  inner system or a part of it, further members are written at the engine's ghost coordinate (10⁶ N-body
+  lengths, at rest), most of them with a mass, and a pair among them either as two stars with a mass at the
+  place and with the velocity the pair had when it was absorbed, beside an entry without mass, or as massless
+  stars beside an entry with the mass of another member. `read_all_conf3` now brings such a snapshot to the form the hierarchy has in the
   engine's arrays: those entries are read as massless ghosts, and the slot's first star gets the mass of its
   inner system from the slot's centre-of-mass entry. The sum of the masses is then that of the bodies and the
   centre of mass of every hierarchy is in place; one log line gives the counts. `read_conf3` keeps the file as
@@ -28,13 +29,14 @@ entries say so.
     times 10⁶ lengths: 230 to 260 N-body lengths for two stars, 1.4 × 10⁴ for an IMBH;
   - an IMBH inside such a hierarchy had trajectory rows at 10⁶ pc, 2 and 3 rows in two runs, whose wandering
     radius about the density centre came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc in place of 0.061 and 0.068 pc;
-  - in two of the runs a star of an absorbed pair stood in a snapshot with a mass, faster than 100 N-body
+  - in two of the runs a star of an absorbed pair stood in a snapshot with a mass and with 243 and 111 N-body
     velocity units.
 - The IMBH products follow from the same reading. An IMBH that is a ghost of such a hierarchy has no row. One
   that is the first star of the slot has its row at the centre of mass of its inner system, with that system's
   mass and `in_hierarchy` set. The name on the slot's second star carries the data of another member, so an
   IMBH under that name has no row. In a snapshot read alone with `read_conf3` an IMBH that is such a ghost has
-  no row either; the mass on the slot's first star is then as the file gives it.
+  no row either; the mass on the slot's first star and the bound set of such a snapshot are then those of the
+  file as written.
 - `bound_set` admitted massless systems. A massless entry of a snapshot is a ghost, kept at rest at the ghost
   coordinate, where its energy in the frame of the set is negative whenever the cluster moves slowly. It added
   no mass to any sum, but the star list of the set held it (128 entries in the bound sets of the six runs), and
@@ -48,7 +50,8 @@ entries say so.
   no such single either, and an unrelated star was taken: in five of the runs above the nearest single lies
   outside the slot in 0 to 3 % of the slots of a first-level hierarchy. A slot without a second inner component
   forms no binary, and both its stars are singles. The condition goes by distance: a triple caught with its
-  outer body nearer to the first star than the second inner component is refused as well.
+  outer body nearer to the first star than the second inner component is refused as well, and an unrelated
+  star inside the slot of a quadruple is still taken.
 
 ### Added
 
@@ -58,7 +61,8 @@ entries say so.
 ### Known issues
 
 - The engine, at every tag including the pinned `v2026.07.30`, does not write the members of merged hierarchies
-  above a triple with their own data, and the reader cannot restore what the file does not hold. In a
+  above a triple with their own data, and the reader cannot restore what the file does not hold. The inner pair
+  of a triple is written at the phase it had when the hierarchy formed. In a
   quadruple of two pairs the second inner component stands in the slot's second column with its mass, at the
   position of the outer pair's centre of mass and under that pair's centre-of-mass name. In a hierarchy of a
   hierarchy the single members have no position, the slot's first star stands for its inner system, and the

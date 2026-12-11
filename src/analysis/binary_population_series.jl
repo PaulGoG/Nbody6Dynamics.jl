@@ -180,12 +180,14 @@ of the inner binary, star 2k the outer body, and the second inner component is
 written among the single stars; the binary is then (2k − 1, j), j the star
 nearest to 2k − 1 (Euclidean distance, ties to the lower index) among the
 massive stars that are not KS components, counted in `n_hierarchies`, and the
-outer body 2k is a single. When that star lies farther from 2k − 1 than star 2k
-does, it is not the second inner component (the file holds none among the
-singles: a quadruple of two pairs), and the slot of a hierarchy of a hierarchy
-(a name that is not minus the name of star 2k − 1) has none whose position the
-file holds: no binary is formed for such a slot, and both its stars are
-singles. Level `:bound` takes the pairs of
+outer body 2k is a single. That star is taken only when it lies no farther from
+2k − 1 than star 2k does, a criterion by distance for the quadruple of two
+pairs, whose second inner component the file does not hold among the singles
+(it can refuse a triple caught with its outer body nearer than the second inner
+component, and accept an unrelated star inside the slot of a quadruple). The
+slot of a hierarchy of a hierarchy (a name that is not minus the name of star
+2k − 1) has no second inner component with a position in the file. A slot
+without one forms no binary, and both its stars are singles. Level `:bound` takes the pairs of
 [`bound_pairs`](@ref); the inner pair of a stable triple is a binary and its
 outer body a single. Every other star is a single. A binary has the mass m₁ + m₂ and the position
 of its centre of mass; its primary is the heavier component and

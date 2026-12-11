@@ -469,6 +469,21 @@ using StableRNGs: StableRNG
         )
         @test nd._bpop_second_inner(deep_claim, 1, 4, falses(N + 6)) == 0
         @test nd._bpop_second_inner(deep_claim, 2, 4, falses(N + 6)) == 5
+        # A slot whose first star is massless (a hierarchy absorbed by another one, kept as a ghost at the
+        # place where it was absorbed) claims no single: the single nearest to it belongs to the next slot
+        ghost_first = nd.Snapshot(
+            claim.header,
+            claim.name,
+            Float32.(vcat(0.0, claim.mass[2:end])),
+            claim.pos,
+            claim.vel,
+            Float32[],
+            Float32[],
+            2,
+            claim.pair_name,
+        )
+        @test nd._imbh_in_hierarchy(ghost_first, 5)             # claimed by the second slot now
+        @test !nd._imbh_in_hierarchy(ghost_first, 6)
         @test nd._imbh_in_hierarchy(tight, 5)                   # now the nearest single of the second slot
         @test !nd._imbh_in_hierarchy(tight, 6)
         # Companions and pairs read a hierarchy slot as no KS pair

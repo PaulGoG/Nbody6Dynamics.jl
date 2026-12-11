@@ -159,8 +159,10 @@ listing with a negative name holds the first inner component and the outer
 body, which are not a pair; the second inner component is written among the
 single stars and is taken, as in the binary census
 (`_bpop_second_inner`), to be the massive single nearest to the slot's first
-column when it lies no farther from it than the slot's second column. False when the pair names are unknown. A snapshot marks none of the
-members of an active chain.
+column when it lies no farther from it than the slot's second column (a
+criterion by distance; a slot whose first star is massless claims none). False
+when the pair names are unknown. A snapshot marks none of the members of an
+active chain.
 """
 function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
     isempty(snap.pair_name) && return false
@@ -168,7 +170,9 @@ function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
     i ≤ n_ks && return snap.pair_name[cld(i, 2)] < 0
     claimed = falses(length(snap.mass))
     for p in 1:(snap.npairs)
-        snap.pair_name[p] < 0 || continue
+        # a slot whose first star is massless is a ghost (a hierarchy absorbed by another one): it
+        # forms no inner pair and claims no single, as in the census
+        (snap.pair_name[p] < 0 && snap.mass[2p - 1] != 0) || continue
         j = _bpop_second_inner(snap, p, n_ks, claimed)
         j == 0 && continue
         j == i && return true
