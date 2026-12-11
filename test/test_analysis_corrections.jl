@@ -51,7 +51,8 @@
         ],
         field,
     )
-    merged = snap(0.0, merged_bodies; npairs = 1, pair_name = [-30])
+    # (the engine names a merged hierarchy minus the name of the slot's first star)
+    merged = snap(0.0, merged_bodies; npairs = 1, pair_name = [-21])
 
     @testset "1. Merged hierarchies at level P" begin
         bp = nd.bound_pairs(merged)
@@ -508,7 +509,7 @@
             (5, 0.1, [1.001, 0, 0], zeros(3)),
             (6, 0.1, [-1.0, 0, 0], zeros(3)),
         ]
-        s = snap(1.0, bodies; npairs = 2, pair_name = [50, -60])
+        s = snap(1.0, bodies; npairs = 2, pair_name = [50, -3])
         @test nd._budget_reduced_pairs(s) == Set([(1, 2)])
         ints = snapshot_integrals([s]; min_members = 2)
         rec(n1, n2, loga) =

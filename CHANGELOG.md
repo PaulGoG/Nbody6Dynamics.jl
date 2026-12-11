@@ -46,7 +46,8 @@ entries say so.
 - The second inner component of a merged hierarchy, which the binary census at the KS level and the
   `in_hierarchy` flag of the IMBH products take to be the massive single nearest to the slot's first star, is
   taken only when it lies no farther from that star than the slot's second star, and never for the slot of a
-  hierarchy of a hierarchy, whose further members have no position. In a quadruple of two pairs the file holds
+  hierarchy of a hierarchy, whose further members have no position (a slot is one when its name is not minus
+  the name of its first star, the name the engine gives a first-level hierarchy). In a quadruple of two pairs the file holds
   no such single either, and an unrelated star was taken: in five of the runs above the nearest single lies
   outside the slot in 0 to 3 % of the slots of a first-level hierarchy. A slot without a second inner component
   forms no binary, and both its stars are singles. The condition goes by distance: a triple caught with its

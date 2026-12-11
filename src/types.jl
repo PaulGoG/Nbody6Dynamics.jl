@@ -714,7 +714,8 @@ regularised pairs are not part of the snapshot; the components of the
 `2k − 1` and `2k` (see [`pair_indices`](@ref)). `pair_name[k]` is the name of
 pair k's centre-of-mass entry: negative for a hierarchical merger, whose
 stars 2k − 1 and 2k are an inner component and the outer body rather than a
-pair; empty when unknown. `pair_mass[k]` is the mass of that entry as the file
+pair (the engine names it minus the name of star 2k − 1; any other negative
+name is read as a hierarchy of a hierarchy); empty when unknown. `pair_mass[k]` is the mass of that entry as the file
 holds it (for a pair that the engine integrates, the mass of everything the
 pair stands for); empty when unknown. `rho` and `phi` are empty when
 the file does not carry them.
