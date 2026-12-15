@@ -315,7 +315,7 @@ function _imbh_reference(
     in_host = falses(length(snap.name))
     host_members === nothing || (in_host[_member_indices(snap, host_members)] .= true)
     keep(j) = !(Int(snap.name[j]) in imbh_names) && (host_members === nothing || in_host[j])
-    stars = Int[j for j in bound.stars if keep(j)]
+    stars = Int[j for j in bound.stars if keep(j) && snap.mass[j] > 0]
     members = Int[j for j in bound.stars if host_members === nothing || in_host[j]]
     M = sum(j -> Float64(snap.mass[j]), stars; init = 0.0)
     usable = bound.status !== :dissolved && length(stars) ≥ min_members && M > 0

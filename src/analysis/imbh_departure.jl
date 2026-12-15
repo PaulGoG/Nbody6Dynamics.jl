@@ -29,7 +29,7 @@ that a row does not reach are `NaN` (floats), 0 (counts), `false` (flags) or
 | `reference` | kind of the reference stars (`:cluster`, `:host`, `:remnant`, `:system`, `:none`) | — |
 | `bound_status` | status of the bound set of the snapshot, `:none` without one | — |
 | `external_field` | class of the engine's external field (`:none`, `:linearised`, `:orbit`, `:external`, `:unknown`) | — |
-| `in_pair` | the IMBH is in a slot of the pair listing (`index ≤ 2 npairs`), that of a merged hierarchy included (see `in_hierarchy`) | — |
+| `in_pair` | the IMBH is in a slot of the pair listing (its column of the snapshot at most `2 npairs`), that of a merged hierarchy included (see `in_hierarchy`) | — |
 | `in_hierarchy` | the body is the unit of a slot of the pair listing with a negative name | — |
 | `hierarchy_complete` | that slot claimed its second inner component among the single stars | — |
 | `n_body` | number of stars of the body | — |
@@ -112,7 +112,7 @@ that the verdict does not reach are `NaN` (floats), 0 (counts), `missing`
 | `t_state_myr` | time of the state row | Myr |
 | `t_beyond_myr` | time of the first row of the final stretch beyond the radius | Myr |
 | `t_concluded_myr` | time from which every concluded row of the stretch agrees with the verdict | Myr |
-| `t_left_lower_myr` | lower estimate of the time at which the group left: time minus distance over displacement speed at the first row of the stretch with a positive displacement speed | Myr |
+| `t_left_lower_myr` | estimate of the time at which the group left, a lower bound for a group that moves outward and slows: time minus distance over displacement speed at the first row of the stretch with a positive displacement speed | Myr |
 | `n_rows_after_state` | rows of the series after the state row | — |
 | `n_rows_after_end` | rows of the series after the end row | — |
 | `n_reversals` | changes between `:departed` and `:bound` along the stretch | — |
@@ -927,7 +927,8 @@ least `min_members` frame stars in common by name. Its displacement speed
 common stars over the interval, with the margin
 ``w_u = (r_{H,k-1} + r_{H,k})/Δt\\, Σ f``, ``f = m_u/(m_G + m_u)`` over the
 units within either tidal radius (the larger of the two for a unit in both;
-a unit whose key is 0 counts in each row). Then
+a unit whose key, the smallest name of its stars, is 0 counts in each row;
+a star named 0 is no common frame star). Then
 ``E_d^- = ½ (u + w_u)² − S_k``; when the interval before qualifies as well,
 ``r`` grows over the three rows and the span of the three is shorter than
 the free-fall time ``π \\sqrt{r_{k-1}^3/(8 (M_o + m_G)_{k-1})}``,
@@ -977,9 +978,9 @@ every state and reason.
 
 `ArgumentError` for an empty `snaps`, a `name` not in `imbh_names`, a `host`
 outside `0` to the number of clusters, a negative `coalescence_index`, a
-`beyond_factor` that is not finite or below 5, or an `external_field` outside
-the list; `DimensionMismatch` for `bound_sets` of another length than
-`snaps`.
+`beyond_factor` that is not finite or below 5, a `min_members` below 2, or an
+`external_field` outside the list; `DimensionMismatch` for `bound_sets` of
+another length than `snaps`.
 
 # Example
 ```julia
@@ -1026,6 +1027,8 @@ function imbh_departure(
     (isfinite(beyond_factor) && beyond_factor ≥ 5) || throw(
         ArgumentError("imbh_departure: beyond_factor must be finite and ≥ 5; got $beyond_factor"),
     )
+    min_members ≥ 2 ||
+        throw(ArgumentError("imbh_departure: min_members must be ≥ 2; got $min_members"))
     external_field in _IMBH_DEPARTURE_FIELDS || throw(
         ArgumentError(
             "imbh_departure: external_field must be one of " *
