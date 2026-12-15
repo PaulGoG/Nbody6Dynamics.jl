@@ -1239,6 +1239,18 @@ using StableRNGs: StableRNG
         )
         @test only(states(check([massless]; min_members = n_massive))) === :undetermined
         @test only(states(check([massless]; min_members = n_massive + 1))) === :no_cluster
+        # inside the radius only the frame without the body decides between inside and no cluster
+        massless_in = snap(0.0, [body(bh, m_bh, 3 * r_h_model .* e_x, zeros(3))]; slots = slots_m)
+        ref_in = nd._imbh_reference_at(1, [massless_in], bh)
+        n_in = count(
+            j ->
+                massless_in.mass[j] > 0 &&
+                massless_in.name[j] != bh &&
+                norm3(Float64.(massless_in.pos[:, j]) .- ref_in.centre) < 10 * ref_in.r_half,
+            ref_in.members,
+        )
+        @test only(states(check([massless_in]; min_members = n_in))) === :inside
+        @test only(states(check([massless_in]; min_members = n_in + 1))) === :no_cluster
 
         # Two light, fast units without a name (0) within the tidal radius in every row: each enters the
         # margin of the displacement in each row (four fractions over an interval), none is matched
