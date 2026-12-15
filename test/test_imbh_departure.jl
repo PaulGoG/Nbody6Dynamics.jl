@@ -560,6 +560,18 @@ using StableRNGs: StableRNG
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; beyond_factor = 4.9)
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; beyond_factor = NaN)
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; min_members = 1)
+        @test_throws ArgumentError nd.imbh_departure(
+            hyp,
+            bh;
+            compute_bound_sets = false,
+            min_members = 1,
+        )
+        @test_throws ArgumentError nd.imbh_departure(
+            hyp,
+            bh;
+            bound_sets = [nd.bound_set(s) for s in hyp],
+            min_members = 0,
+        )
         @test_throws ArgumentError nd.imbh_departure(nd.Snapshot[], bh)
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; imbh_names = [bh + 1])
         # a larger radius moves rows inside
@@ -1385,19 +1397,24 @@ using StableRNGs: StableRNG
         out_rn = check([hyp[1], renamed])
         @test out_rn.rows[2].state === :undetermined && isnan(out_rn.rows[2].u_kms)
 
-        # A passer whose mass grows from row to row: the larger fraction of the two rows enters w_u
-        grow(k, x, v, t) = (
-            Tuple[],
-            Any[body(N + 30, 0.002 * k, x .+ 0.2 * norm3(x) .* e_y, v .+ 5 * norm3(v) .* e_y)],
-        )
+        # A passer whose mass rises, falls, and which leaves: the larger fraction of the two rows enters
+        # w_u, also when it is that of the earlier row, and a unit of the earlier row alone counts
+        m_pass = [0.002, 0.006, 0.004]
+        grow(k, x, v, t) =
+            k ≤ 3 ?
+            (
+                Tuple[],
+                Any[body(N + 30, m_pass[k], x .+ 0.2 * norm3(x) .* e_y, v .+ 5 * norm3(v) .* e_y)],
+            ) : (Tuple[], Any[])
         gs = radial_series(m_bh, [r0 * 1.1^k for k in 0:3], hyp_motion; extra = grow)
         out_g = check(gs)
-        for k in 2:4
+        f_p(m) = m / (m_bh + m)
+        for (k, f_expected) in zip(2:4, (f_p(0.006), f_p(0.006), f_p(0.004)))
             Δt = t_of(gs[k]) - t_of(gs[k - 1])
             f_sum =
                 out_g.rows[k].w_u_kms / Vh * Δt /
                 ((out_g.rows[k - 1].r_others_pc + out_g.rows[k].r_others_pc) / Lh)
-            @test f_sum ≈ 0.002k / (m_bh + 0.002k) rtol = 1e-6
+            @test f_sum ≈ f_expected rtol = 1e-6
         end
 
         # A star without a name in the frame, elsewhere in the next snapshot: never a common star
@@ -1442,6 +1459,28 @@ using StableRNGs: StableRNG
         )
         @test only(states(check([np_m]; min_members = n_F0 - 1))) === :undetermined
         @test only(states(check([np_m]; min_members = n_F0))) === :no_cluster
+
+        # The reference stars are massive: nine bound pairs of a star and a massless partner around an
+        # IMBH make nine reference stars, not eighteen
+        pairs9 = [
+            (
+                body(N + 100 + j, 0.1, 0.3 .* [cos(2π * j / 9), sin(2π * j / 9), 0.0], zeros(3)),
+                body(
+                    N + 120 + j,
+                    0.0,
+                    0.3 .* [cos(2π * j / 9), sin(2π * j / 9), 0.0] .+ 1.0e-4,
+                    zeros(3),
+                ),
+                N + 100 + j,
+            ) for j in 1:9
+        ]
+        small = snap(0.0, [body(bh, m_bh, zeros(3), zeros(3))]; slots = pairs9, cluster = Any[])
+        ref9 = nd._imbh_reference_at(1, [small], bh; min_members = 9)
+        @test ref9.usable &&
+              length(ref9.stars) == 9 &&
+              count(j -> small.mass[j] == 0, ref9.members) == 9
+        @test !nd._imbh_reference_at(1, [small], bh; min_members = 10).usable
+        @test only(nd.imbh_trajectory([small], bh; min_members = 9)).n_reference == 9
 
         # The spacing rule: an unbound unit at six spacings is a member, at ten it is not
         x_far = [1200.0, 0.0, 0.0]
