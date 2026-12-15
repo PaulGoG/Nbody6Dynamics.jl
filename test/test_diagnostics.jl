@@ -795,10 +795,20 @@ end
     # the local density of star 1 at k = 6 counts the lighter star 6 among its five inner neighbours
     # (masses 1, 1, 1, 1, 1), not the heavy star 7, and takes r_6 = 1
     mass = [1.0, 1, 1, 1, 1, 1, 10]
-    @test local_density(pos, mass; k = 6)[1] ≈ 5.0 / (4π / 3)
+    ρ7 = local_density(pos, mass; k = 6)
+    @test ρ7[1] ≈ 5.0 / (4π / 3)
+    # star 7 has its coincident partner 6 before itself in its list: the partner counts, itself not
+    @test ρ7[7] ≈ 5.0 / (4π / 3) && ρ7[6] ≈ 14.0 / (4π / 3)
+    # Two stars symmetric about the query, in trees of one star per leaf: whichever the library hands over
+    # first, the list is in index order, for a point and for a matrix of points
+    for x in (Float64[1 -1; 0 0; 0 0], Float64[-1 1; 0 0; 0 0])
+        ts = nd.KDTree(x; leafsize = 1)
+        @test first(nd._knn_sorted(ts, zeros(3), 2)) == [1, 2]
+        @test first(nd._knn_sorted(ts, zeros(3, 1), 2))[1] == [1, 2]
+    end
 
     # the permutation acts on the lists in place, also on views of a flat storage
-    flat_i = [3, 1, 2, 9]
+    flat_i = [3, 2, 1, 9]
     flat_d = [0.3, 0.1, 0.1, 0.0]
     nd._sort_by_distance!(view(flat_i, 1:3), view(flat_d, 1:3))
     @test flat_i == [1, 2, 3, 9] && flat_d == [0.1, 0.1, 0.3, 0.0]
