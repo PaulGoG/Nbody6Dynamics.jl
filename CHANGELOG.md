@@ -9,8 +9,10 @@ entries say so.
 ### Changed
 
 - NearestNeighbors 1 is admitted besides 0.4 (`[compat]` `"0.4, 1"`). Version 1.0 removed an argument of `knn`
-  that the local densities, the snapshot pair finder and the bound spans passed; the neighbour lists are now
-  ordered by distance in the package, so both versions give the same results.
+  that the local densities, the snapshot pair finder and the bound spans passed. The neighbour lists are now
+  ordered in the package, by distance and, at equal distance (stars that coincide in a single-precision
+  snapshot), by index, so both versions give the same lists; which of several stars at the distance of the
+  last place enters a list is still decided by the library.
 
 ## [0.16.0] — 2026-12-15
 

@@ -20,7 +20,7 @@ The `k` nearest neighbours in `tree` of the point `points` (a vector) or of
 every column of `points` (a matrix), each list ordered by increasing
 distance, as `knn` returns them. NearestNeighbors 0.4 sorts only on request
 (a positional argument that 1.0 removed) and 1.0 always sorts; the lists are
-sorted here so that both versions give the same order.
+sorted here, ties by index, so that both versions give the same order.
 """
 function _knn_sorted(tree::KDTree, point::AbstractVector{<:Real}, k::Integer)
     # NearestNeighbors 1 has one method for a point and for a set of points
@@ -45,7 +45,9 @@ function _knn_sorted(tree::KDTree, points::AbstractMatrix{<:Real}, k::Integer)
 end
 
 function _sort_by_distance!(idxs::AbstractVector, dists::AbstractVector)
-    p = sortperm(dists)
+    # equal distances (coincident stars of single-precision snapshots) in the order of the index: the
+    # versions of NearestNeighbors hand ties over in different orders
+    p = sortperm(collect(zip(dists, idxs)))
     permute!(idxs, p)
     permute!(dists, p)
     return nothing
