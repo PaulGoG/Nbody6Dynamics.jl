@@ -938,6 +938,10 @@ using StableRNGs: StableRNG
         @test length(body.trajectory) == 3
         @test all(s -> s.reference === :cluster && s.bound_status === :converged, body.trajectory)
         @test all(s -> s.n_reference == N + 1, body.trajectory)
+        # The departure step: without the options echo the class of the field is unknown
+        @test length(body.departure.rows) == 3 &&
+              body.departure.summary.external_field === :unknown &&
+              all(r -> r.external_field === :unknown, body.departure.rows)
     end
 
     @testset "Companion perturbation criterion" begin

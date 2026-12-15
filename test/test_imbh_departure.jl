@@ -122,15 +122,16 @@ using StableRNGs: StableRNG
             mb, xb, vb = m_of(bcols), x_of(bcols), v_of(bcols)
             near(j) = norm3(Float64.(s.pos[:, j]) .- ref.centre) < 10 * ref.r_half
             B = ref.members
-            F0 = [j for j in B if !(j in bcols) && near(j)]
+            F0 = [j for j in B if !(j in bcols) && s.mass[j] > 0 && near(j)]
             if length(F0) < min_members
                 push!(pre, (; state = :no_cluster))
                 continue
             end
             r_body = norm3(xb .- x_of(F0))
             v_body = norm3(vb .- v_of(F0))
+            flags = (; in_pair = i ≤ n_ks, n_body = length(bcols))
             if r_body ≤ factor * ref.r_half
-                push!(pre, (; state = :inside, r_body, v_body, r_half = ref.r_half))
+                push!(pre, (; state = :inside, r_body, v_body, r_half = ref.r_half, flags...))
                 continue
             end
             M_b = sum(Float64(s.mass[j]) for j in B if !(j in bcols))
@@ -146,17 +147,22 @@ using StableRNGs: StableRNG
             end
             gcols = reduce(vcat, units[gunits])
             mG, xG, vG = m_of(gcols), x_of(gcols), v_of(gcols)
-            FG = [j for j in B if !(j in gcols) && near(j)]
+            FG = [j for j in B if !(j in gcols) && s.mass[j] > 0 && near(j)]
+            if length(FG) < min_members
+                push!(pre, (; state = :no_cluster))
+                continue
+            end
             xF, vF = x_of(FG), v_of(FG)
             M_bG = sum(Float64(s.mass[j]) for j in B if !(j in gcols))
             r = norm3(xG .- xF)
             v = norm3(vG .- vF)
             r_H = r * cbrt(mG / (2 * M_bG))
             H = [q for q in eachindex(units) if !(q in gunits) && norm3(x_of(units[q]) .- xG) < r_H]
-            frac = Dict(
-                minimum(Int(s.name[c]) for c in units[q]) =>
-                    m_of(units[q]) / (mG + m_of(units[q])) for q in H
-            )
+            key(q) = minimum(Int(s.name[c]) for c in units[q])
+            f_of(q) = m_of(units[q]) / (mG + m_of(units[q]))
+            # a unit whose smallest name is 0 cannot be matched between rows: its fraction counts in each
+            frac = Dict(key(q) => f_of(q) for q in H if key(q) != 0)
+            frac0 = sum((f_of(q) for q in H if key(q) == 0); init = 0.0)
             w = sum(
                 m_of(units[q]) / (mG + m_of(units[q])) * norm3(v_of(units[q]) .- vG) for q in H;
                 init = 0.0,
@@ -182,12 +188,14 @@ using StableRNGs: StableRNG
                     r_body,
                     v_body,
                     r_half = ref.r_half,
+                    flags...,
                     kind = ref.kind,
                     r,
                     v,
                     w,
                     r_H,
                     frac,
+                    frac0,
                     D,
                     S,
                     M_all = M_o + mG,
@@ -199,7 +207,7 @@ using StableRNGs: StableRNG
                     xG,
                     r_lim,
                     t = nd.time_nb(s.header),
-                    frame = Dict(Int(s.name[j]) => j for j in FG),
+                    frame = Dict(Int(s.name[j]) => j for j in FG if s.name[j] != 0),
                     snap = s,
                     Ei_p = 0.5 * max(0.0, v - w)^2 - D,
                     Ei_m = 0.5 * (v + w)^2 - S,
@@ -214,8 +222,12 @@ using StableRNGs: StableRNG
             pre[k].kind === pre[k - 1].kind &&
             pre[k].kind in (:cluster, :remnant)
         function interval(k)
-            (same_kind(k) && pre[k].names == pre[k - 1].names && pre[k].t > pre[k - 1].t) ||
-                return nothing
+            (
+                same_kind(k) &&
+                pre[k].names == pre[k - 1].names &&
+                !(0 in pre[k].names) &&
+                pre[k].t > pre[k - 1].t
+            ) || return nothing
             a, p = pre[k], pre[k - 1]
             common = [nm for nm in keys(a.frame) if haskey(p.frame, nm)]
             length(common) ≥ min_members || return nothing
@@ -227,7 +239,10 @@ using StableRNGs: StableRNG
             dt = a.t - p.t
             u = norm3((a.xG .- cm(a)) .- (p.xG .- cm(p))) / dt
             f = merge(max, p.frac, a.frac)
-            return (; u, w_u = (p.r_H + a.r_H) / dt * sum(values(f); init = 0.0))
+            return (;
+                u,
+                w_u = (p.r_H + a.r_H) / dt * (sum(values(f); init = 0.0) + p.frac0 + a.frac0),
+            )
         end
         rows = Any[]
         for k in eachindex(pre)
@@ -288,13 +303,16 @@ using StableRNGs: StableRNG
             same(row.r_body_pc, r.r_body * Lh) &&
             same(row.v_body_kms, r.v_body * Vh) &&
             same(row.r_body_over_rh, r.r_body / r.r_half) &&
-            same(row.r_half_pc, r.r_half * Lh)
+            same(row.r_half_pc, r.r_half * Lh) &&
+            row.in_pair == r.in_pair &&
+            row.n_body == r.n_body
         r.state === :inside &&
             return ok && isnan(row.r_group_pc) && isnan(row.e_inst_departed) && row.n_group == 0
         return ok &&
                row.state === r.state &&
                row.reason === r.reason &&
                same(row.r_group_pc, r.r * Lh) &&
+               same(row.r_over_rh, r.r / r.r_half) &&
                same(row.v_group_kms, r.v * Vh) &&
                same(row.w_kms, r.w * Vh) &&
                same(row.r_lim_pc, r.r_lim * Lh) &&
@@ -369,7 +387,7 @@ using StableRNGs: StableRNG
         @test s.v_infinity_kms ≈ 0.5 * v_esc0 * Vh rtol = 0.02
         @test s.t_left_lower_myr ≈
               out.rows[2].time_myr - out.rows[2].r_group_pc / (out.rows[2].u_kms * pc_myr_per_kms)
-        @test s.t_left_lower_myr < out.rows[1].time_myr
+        @test s.t_left_lower_myr ≤ 0    # the orbit leaves the centre at t = 0
         @test (s.n_departed, s.n_undetermined, s.n_no_displacement, s.n_inside) == (6, 2, 2, 0)
         @test s.present_at_end && s.n_rows_after_end == 0 && s.external_field === :none
         # The displacement speed is the mean radial speed of the interval
@@ -417,6 +435,11 @@ using StableRNGs: StableRNG
         @test out_r.rows[4].state === :undetermined &&
               isnan(out_r.rows[4].u_kms) &&
               isnan(out_r.rows[4].e_disp_departed)
+        # the body at rest in the last row (½v² − D < 0) overturns the departure of the row before
+        @test out_r.rows[3].state === :departed && out_r.rows[4].e_plain_departed < 0
+        @test out_r.summary.departure_state === :undetermined &&
+              out_r.summary.departure_reason === :superseded &&
+              ismissing(out_r.summary.departed)
 
         # An unbound body on its way in (the distance shrinks): the speed says unbound, the displacement
         # test of a departure needs a growing distance
@@ -431,7 +454,7 @@ using StableRNGs: StableRNG
               !isnan(out_in.rows[3].u_kms) &&
               isnan(out_in.rows[3].e_disp_departed)
 
-        # An unbound body at three snapshots that span more than half the free-fall time at the middle one
+        # An unbound body at three snapshots that span more than the free-fall time at the middle one
         # (8.1 against 5.8 √(r0³/μ)): the departure is not tested by displacement
         far = radial_series(m_bh, [r0, 3 * r0, 9 * r0], (μ, r) -> hyperbolic(μ, 0.5 * v_esc0, r))
         t_far = [nd.time_nb(s.header) for s in far]
@@ -553,6 +576,11 @@ using StableRNGs: StableRNG
     hyp_motion(μ, r) = hyperbolic(μ, 0.5 * v_esc0, r)
     bound_motion(μ, r) = elliptic(μ, 20 * r_h_model, r)
     orbits = (("hyperbolic", hyp_radii, hyp_motion), ("bound", bound_radii, bound_motion))
+    # states of a point mass on each orbit: two rows without a displacement test, then departed; one, then bound
+    point_states = Dict(
+        "hyperbolic" => vcat(fill(:undetermined, 2), fill(:departed, 5)),
+        "bound" => vcat(:undetermined, fill(:bound, 6)),
+    )
 
     @testset "4. Companions: units, members, margins" begin
         m_i, m_k = 0.05, 0.005                       # IMBH and companion; the pair has the mass μ − 1
@@ -562,6 +590,7 @@ using StableRNGs: StableRNG
         for (label, radii, motion) in orbits
             point = radial_series(m_pair, radii, motion)
             ref_states = states(check(point))
+            @test ref_states == point_states[label]
             # the two bodies of a circular pair about the centre of mass (x, v), at the phase of snapshot k
             function pair_bodies(k, x, v; n_i = bh, n_k = N + 2, stretch = 1.0)
                 φ = 2π * (k - 1) / 8
@@ -618,6 +647,7 @@ using StableRNGs: StableRNG
             m_tri = m_pair + m_o
             tri_point = radial_series(m_tri, radii, motion)
             tri_states = states(check(tri_point))
+            @test tri_states == point_states[label]
             function triple(k, r, q, slot_name; n_i = bh, n_k = N + 2, n_o = N + 3, stretch = 1.0)
                 φ = 2π * (k - 1) / 8
                 x, v = r .* e_x, q.v .* e_x
@@ -638,7 +668,7 @@ using StableRNGs: StableRNG
             out_h = check(hier)
             @test states(out_h) == tri_states
             @test all(
-                r -> r.in_hierarchy && r.hierarchy_complete && !r.in_pair && r.n_body == 3,
+                r -> r.in_hierarchy && r.hierarchy_complete && r.in_pair && r.n_body == 3,
                 out_h.rows,
             )
             # the slot of a hierarchy of a hierarchy claims no single: a body of two, the companion a
@@ -666,7 +696,7 @@ using StableRNGs: StableRNG
                     r ->
                         r.in_hierarchy &&
                         r.hierarchy_complete &&
-                        !r.in_pair &&
+                        r.in_pair == (n_o == bh) &&
                         r.n_body == 3 &&
                         r.n_group == 3,
                     out_r.rows,
@@ -757,6 +787,7 @@ using StableRNGs: StableRNG
         v_out = sqrt(m_all / d_o)
         for (label, radii, motion) in orbits
             ref_states = states(check(radial_series(m_all, radii, motion)))
+            @test ref_states == point_states[label]
             series = nd.Snapshot[]
             series_ks = nd.Snapshot[]
             for (k, r) in enumerate(radii)
@@ -963,6 +994,14 @@ using StableRNGs: StableRNG
         @test sm.t_state_myr == 7.0 && sm.t_beyond_myr == 2.0
         @test sm.n_rows_after_state == 2 && sm.n_rows_after_end == 1 && !sm.present_at_end
         @test sm.t_left_lower_myr ≈ 2.0 - 102.0 / (5.0 * pc_myr_per_kms)
+        # a displacement speed of zero gives no time: the first positive one does
+        seq0 = copy(seq)
+        seq0[2] = nd.IMBHDepartureRow(;
+            (f => getfield(seq[2], f) for f in fieldnames(nd.IMBHDepartureRow) if f != :u_kms)...,
+            u_kms = 0.0,
+        )
+        @test nd._departure_summary(seq0, bh, :none).t_left_lower_myr ≈
+              3.0 - 103.0 / (5.0 * pc_myr_per_kms)
         seq[8] = made(8, :undetermined; e_plain = -1.0, e_bound = 0.5)
         sm2 = nd._departure_summary(seq, bh, :none)
         @test sm2.departure_state === :undetermined &&
@@ -1053,6 +1092,11 @@ using StableRNGs: StableRNG
                 extra = (k, x, v, t) -> (Tuple[], Any[body(bh2, 0.02, x2, v2)]),
             )
             both = check(series; imbh_names = [bh, bh2])
+            # the members of the reference hold the second IMBH where it is bound to the cluster
+            x2 == placements[1][1] && @test any(
+                j -> series[1].name[j] == bh2,
+                nd._imbh_reference_at(1, series, bh; imbh_names = [bh, bh2]).members,
+            )
             star = check(series)
             @test states(both) == states(star) && reasons(both) == reasons(star)
             @test states(star)[end] === :departed
@@ -1117,6 +1161,126 @@ using StableRNGs: StableRNG
         @test merged.summary.departed === true &&
               merged.summary.t_concluded_myr ≈ merged.rows[6].time_myr
         @test merged.summary.n_before_coalescence == 3
+    end
+
+    @testset "10. A departure that stands, distances, frames, unnamed stars, field class" begin
+        radii = [r0 * 1.1^k for k in 0:6]
+        plain = states(check(radial_series(m_bh, radii, hyp_motion)))
+        @test plain == vcat(fill(:undetermined, 2), fill(:departed, 5))
+
+        # A light passer within the tidal radius in the last row only, unbound to the body and fast: the
+        # margin w = 0.091 × 5.5 v = 0.5 v puts ½(v − w)² below D, the row is marginal; the plain energy
+        # ½v² − D stays positive (0.44/r), so the departure of the row before stands
+        passer(k, x, v, t) =
+            k == 7 ?
+            (
+                Tuple[],
+                Any[body(N + 30, 0.005, x .+ 0.2 * norm3(x) .* e_y, v .+ 5.5 * norm3(v) .* e_y)],
+            ) : (Tuple[], Any[])
+        held = check(radial_series(m_bh, radii, hyp_motion; extra = passer))
+        @test states(held)[1:6] == plain[1:6]
+        @test states(held)[7] === :undetermined && reasons(held)[7] === :marginal
+        r7 = held.rows[7]
+        @test r7.n_others == 1 && r7.n_group == 1
+        @test r7.e_inst_departed < 0 < r7.e_plain_departed
+        @test held.summary.departure_state === :departed && held.summary.departed === true
+
+        # A distance that falls and then rises (1.2, 1.1, 1.3 r0) at 1.5 times the escape speed: the
+        # displacement test of a departure needs a distance that grows over the three rows
+        fall_rise = [
+            snap(t, [body(bh, m_bh, r .* e_x, 1.5 * sqrt(2μ_bh / r) .* e_x)]) for
+            (t, r) in zip((0.0, 1.0, 2.0), (1.2 * r0, 1.1 * r0, 1.3 * r0))
+        ]
+        out_fr = check(fall_rise)
+        @test reasons(out_fr) == fill(:no_displacement, 3)
+        @test out_fr.rows[3].e_inst_departed > 0 &&
+              !isnan(out_fr.rows[3].u_kms) &&
+              isnan(out_fr.rows[3].e_disp_departed)
+
+        # A companion bound to the body that lies inside 10 r_h of the centre while the body lies beyond:
+        # it counts in the frame without the body and leaves the frame of the group
+        near_pair = snap(
+            0.0,
+            [
+                body(bh, m_bh, 11 * r_h_model .* e_x, zeros(3)),
+                body(N + 40, 0.001, 9.5 * r_h_model .* e_x, zeros(3)),
+            ],
+        )
+        ref_np = nd._imbh_reference_at(1, [near_pair], bh)
+        i_c = findfirst(==(N + 40), near_pair.name)
+        F0_np = [
+            j for j in ref_np.members if near_pair.mass[j] > 0 &&
+                near_pair.name[j] != bh &&
+                norm3(Float64.(near_pair.pos[:, j]) .- ref_np.centre) < 10 * ref_np.r_half
+        ]
+        @test i_c in F0_np
+        n_F0 = length(F0_np)
+        enough = check([near_pair]; min_members = n_F0 - 1)
+        @test only(states(enough)) === :undetermined && only(enough.rows).n_group == 2
+        @test only(states(check([near_pair]; min_members = n_F0))) === :no_cluster
+
+        # Massless partners in pair slots near the centre: members of the bound set, never frame stars
+        slots_m = [
+            (
+                body(N + 60 + j, 1.0 / N, 0.3 .* [cos(j), sin(j), 0.0], zeros(3)),
+                body(N + 80 + j, 0.0, 0.3 .* [cos(j), sin(j), 0.0] .+ 1.0e-4, zeros(3)),
+                N + 60 + j,
+            ) for j in 1:10
+        ]
+        massless = snap(0.0, [body(bh, m_bh, r0 .* e_x, zeros(3))]; slots = slots_m)
+        ref_m = nd._imbh_reference_at(1, [massless], bh)
+        @test count(j -> massless.mass[j] == 0, ref_m.members) == 10
+        n_massive = count(
+            j ->
+                massless.mass[j] > 0 &&
+                massless.name[j] != bh &&
+                norm3(Float64.(massless.pos[:, j]) .- ref_m.centre) < 10 * ref_m.r_half,
+            ref_m.members,
+        )
+        @test only(states(check([massless]; min_members = n_massive))) === :undetermined
+        @test only(states(check([massless]; min_members = n_massive + 1))) === :no_cluster
+
+        # Two light, fast units without a name (0) within the tidal radius in every row: each enters the
+        # margin of the displacement in each row (four fractions over an interval), none is matched
+        f0 = 0.001 / (m_bh + 0.001)
+        twins(k, x, v, t) = (
+            Tuple[],
+            Any[
+                body(0, 0.001, x .+ 0.1 * norm3(x) .* e_y, v .+ 3 * norm3(v) .* e_y),
+                body(0, 0.001, x .- 0.1 * norm3(x) .* e_y, v .- 3 * norm3(v) .* e_y),
+            ],
+        )
+        tw = radial_series(m_bh, radii, hyp_motion; extra = twins)
+        out_tw = check(tw)
+        @test all(r -> r.n_others == 2 && r.n_group == 1, out_tw.rows)
+        for k in 2:length(tw)
+            Δt = nd.time_nb(tw[k].header) - nd.time_nb(tw[k - 1].header)
+            f_sum =
+                out_tw.rows[k].w_u_kms / Vh * Δt /
+                ((out_tw.rows[k - 1].r_others_pc + out_tw.rows[k].r_others_pc) / Lh)
+            @test f_sum ≈ 4 * f0 rtol = 1e-6
+        end
+
+        # A member of the group without a name: no interval qualifies, every beyond row lacks the
+        # displacement test
+        unnamed_member(k, x, v, t) =
+            (Tuple[], Any[body(0, 0.005, x .+ 1.0e-3 .* e_y, v .+ sqrt(0.055 / 1.0e-3) .* e_z)])
+        out_um = check(radial_series(m_bh, radii, hyp_motion; extra = unnamed_member))
+        @test all(r -> r.n_group == 2, out_um.rows)
+        @test all(r -> isnan(r.u_kms), out_um.rows) && reasons(out_um) == fill(:no_displacement, 7)
+
+        # Class of the field from the options echo: the static black hole of [merger.mbh] (KZ(44)) is
+        # outside the snapshots
+        diag(kz) =
+            nd.DiagnosticsData(nd.AdjustRecord[], Dict{String,Float64}(), kz, (0.0, 0.0, 0.0, 0.0))
+        with(n, pairs...) = (kz = zeros(Int, n); foreach(p -> kz[p[1]] = p[2], pairs); kz)
+        @test nd._departure_field(nothing) === :unknown
+        @test nd._departure_field(diag(Int[])) === :unknown
+        @test nd._departure_field(diag(with(10))) === :unknown
+        @test nd._departure_field(diag(with(50))) === :none
+        @test nd._departure_field(diag(with(50, 44 => 1))) === :external
+        @test nd._departure_field(diag(with(50, 14 => 1))) === :linearised
+        @test nd._departure_field(diag(with(40, 14 => 3))) === :orbit
     end
 
     @testset "9. Files" begin
