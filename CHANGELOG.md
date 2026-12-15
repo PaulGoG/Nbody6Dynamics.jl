@@ -4,6 +4,14 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [0.16.1] — 2026-12-15
+
+### Changed
+
+- NearestNeighbors 1 is admitted besides 0.4 (`[compat]` `"0.4, 1"`). Version 1.0 removed an argument of `knn`
+  that the local densities, the snapshot pair finder and the bound spans passed; the neighbour lists are now
+  ordered by distance in the package, so both versions give the same results.
+
 ## [0.16.0] — 2026-12-15
 
 ### Added
