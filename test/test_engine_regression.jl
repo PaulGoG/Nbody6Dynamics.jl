@@ -381,7 +381,9 @@ end
                     end
                 end
                 write_planted(dir, mass, pos, vel, m_total, 2.0)
-                r = ER.run_engine(engine, dir; wall = 600)
+                # one thread: the test asserts an exact sequence of hand-offs, and two OpenMP threads do not
+                # reproduce a run bit by bit
+                r = ER.run_engine(engine, dir; wall = 600, threads = 1)
                 # One assertion per way the run can fail, so that a log says which it was
                 @test !r.timed_out
                 @test r.ended
@@ -448,7 +450,7 @@ end
                 dir_p = joinpath(work, "handoff_perturbed")
                 mkpath(dir_p)
                 write_planted(dir_p, mass_p, pos_p, vel_p, m_total_p, 0.5)
-                r_p = ER.run_engine(engine, dir_p; wall = 600)
+                r_p = ER.run_engine(engine, dir_p; wall = 600, threads = 1)
                 @test !r_p.timed_out && r_p.ended && !r_p.halted
                 recs_p = read_gw_handoff(joinpath(dir_p, "gwhand.47"))
                 tests_p = [rec for rec in recs_p if handoff_kind(rec) === :coalescence]
