@@ -19,7 +19,9 @@ entries say so.
   displacement between consecutive snapshots to agree. The summary gives the verdict of the series, the time
   from which it holds, a lower bound of the time of departure and the speed at infinity. A row inside the
   radius carries no verdict: whether such an IMBH will stay is not decided by this test. Rows of a run with a
-  tidal field, and rows before the coalescence of the clusters of a merger run, are `undetermined`.
+  tidal field or with the static black hole of `[merger.mbh]`, and rows before the coalescence of the
+  clusters of a merger run, are `undetermined`. So are the rows of a run whose field class is unknown, the
+  default of `imbh_departure`; the pipeline reads the class from the options echo of the engine output.
 
 ### Known issues
 

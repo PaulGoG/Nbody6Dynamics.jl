@@ -913,9 +913,7 @@ function postprocess(
             bh_coalescence =
                 haskey(results, :coalescence) ? something(results[:coalescence].index, 0) : 0
             bh_bodies = NamedTuple[]
-            bh_field =
-                (haskey(results, :diagnostics) && !isempty(results[:diagnostics].kz)) ?
-                tidal_mode(results[:diagnostics]) : :unknown
+            bh_field = _departure_field(get(results, :diagnostics, nothing))
             for (k_bh, imbh_name) in enumerate(imbh_names)
                 @info "IMBH diagnostics of body $imbh_name..."
                 length(bh_ranges) ≥ 2 &&

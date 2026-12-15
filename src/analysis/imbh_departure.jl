@@ -29,7 +29,7 @@ that a row does not reach are `NaN` (floats), 0 (counts), `false` (flags) or
 | `reference` | kind of the reference stars (`:cluster`, `:host`, `:remnant`, `:system`, `:none`) | — |
 | `bound_status` | status of the bound set of the snapshot, `:none` without one | — |
 | `external_field` | class of the engine's external field (`:none`, `:linearised`, `:orbit`, `:external`, `:unknown`) | — |
-| `in_pair` | the IMBH is a KS component of a slot with a positive name (or of any slot when the slot names are unknown) | — |
+| `in_pair` | the IMBH is in a slot of the pair listing (`index ≤ 2 npairs`), that of a merged hierarchy included (see `in_hierarchy`) | — |
 | `in_hierarchy` | the body is the unit of a slot of the pair listing with a negative name | — |
 | `hierarchy_complete` | that slot claimed its second inner component among the single stars | — |
 | `n_body` | number of stars of the body | — |
@@ -41,12 +41,12 @@ that a row does not reach are `NaN` (floats), 0 (counts), `false` (flags) or
 | `n_group` | number of stars of the group | — |
 | `group_mass_msun` | mass of the group | M☉ |
 | `r_lim_pc` | search radius of the group members | pc |
-| `n_others` | number of units outside the group within its Hill radius | — |
-| `r_others_pc` | Hill radius of the group | pc |
+| `n_others` | number of units outside the group within its tidal radius | — |
+| `r_others_pc` | tidal radius of the group | pc |
 | `r_group_pc` | distance of the group from the centre of mass of its frame | pc |
 | `r_over_rh` | `r_group_pc / r_half_pc` | — |
 | `v_group_kms` | speed of the group relative to the mean velocity of its frame | km s⁻¹ |
-| `w_kms` | velocity margin of the bodies within the Hill radius | km s⁻¹ |
+| `w_kms` | velocity margin of the bodies within the tidal radius | km s⁻¹ |
 | `u_kms` | displacement speed of the group over the interval ending at this snapshot | km s⁻¹ |
 | `w_u_kms` | margin of the displacement speed | km s⁻¹ |
 | `v_esc_lo_kms` | escape speed from the lower bound of the well, `√(2S)` | km s⁻¹ |
@@ -112,7 +112,7 @@ that the verdict does not reach are `NaN` (floats), 0 (counts), `missing`
 | `t_state_myr` | time of the state row | Myr |
 | `t_beyond_myr` | time of the first row of the final stretch beyond the radius | Myr |
 | `t_concluded_myr` | time from which every concluded row of the stretch agrees with the verdict | Myr |
-| `t_left_lower_myr` | lower estimate of the time at which the group left: time minus distance over displacement speed at the first row of the stretch with a displacement speed | Myr |
+| `t_left_lower_myr` | lower estimate of the time at which the group left: time minus distance over displacement speed at the first row of the stretch with a positive displacement speed | Myr |
 | `n_rows_after_state` | rows of the series after the state row | — |
 | `n_rows_after_end` | rows of the series after the end row | — |
 | `n_reversals` | changes between `:departed` and `:bound` along the stretch | — |
@@ -178,16 +178,34 @@ end
 const _IMBH_DEPARTURE_FIELDS = (:none, :linearised, :orbit, :external, :unknown)
 
 """
+    _departure_field(diag) -> Symbol
+
+Class of the external field for [`imbh_departure`](@ref) from the diagnostics
+`diag` of a run (`nothing` without them): `:unknown` without diagnostics or
+with an options echo of fewer than 14 options; `:external` when the run has
+the static black hole of `[merger.mbh]` (KZ(44) > 0), whose potential the
+snapshots do not hold; [`tidal_mode`](@ref) of KZ(14) otherwise.
+"""
+function _departure_field(diag::Union{Nothing,DiagnosticsData})::Symbol
+    (diag === nothing || isempty(diag.kz)) && return :unknown
+    length(diag.kz) ≥ 44 && diag.kz[44] > 0 && return :external
+    length(diag.kz) < 14 && return :unknown
+    return tidal_mode(diag)
+end
+
+"""
     _DepartureAux
 
 Quantities of a row beyond the radius that the intervals and the states of
 the next two rows need, in N-body units: `reached` (the row reached the
 energies), the reference `kind`, the time `t_nb`, the sorted star names
 `names` of the group, its position `x_G`, its distance `r` from its frame,
-its Hill radius `r_H`, the fraction `m_u / (m_G + m_u)` of every unit within
-the Hill radius by unit key (`H`), the wells `D` and `S`, the mass `M_oG`
-(other bodies and group), whether the interval ending at the row qualifies
-(`qualifies`) and the frame stars by name (`frame`, name → column).
+its tidal radius `r_H`, the fraction `m_u / (m_G + m_u)` of every unit within
+the tidal radius by unit key (`H`), the sum of those fractions over units
+whose key is 0, which cannot be matched between rows (`H_unnamed`), the wells
+`D` and `S`, the mass `M_oG` (other bodies and group), whether the interval
+ending at the row qualifies (`qualifies`) and the frame stars by name
+(`frame`, name → column).
 """
 struct _DepartureAux
     reached::Bool
@@ -198,6 +216,7 @@ struct _DepartureAux
     r::Float64
     r_H::Float64
     H::Dict{Int,Float64}
+    H_unnamed::Float64
     D::Float64
     S::Float64
     M_oG::Float64
@@ -215,6 +234,7 @@ _departure_no_aux() = _DepartureAux(
     NaN,
     NaN,
     Dict{Int,Float64}(),
+    0.0,
     NaN,
     NaN,
     NaN,
@@ -327,9 +347,9 @@ Displacement speed `u` and its margin `w_u` [NB] of the group over the
 interval between the rows of the auxiliary records `a` (earlier, snapshot
 `snap_a`) and `b` (later, `snap_b`). The interval qualifies when both rows
 reached the energies, the time of `b` is later than that of `a`, they share a
-reference kind among `:cluster` and `:remnant` and the group names, and the
-frame stars common to both by name number at least `min_members`;
-`(false, NaN, NaN)` otherwise. The frame of each
+reference kind among `:cluster` and `:remnant` and the group names, the group
+holds no star named 0, and the frame stars common to both by name number at
+least `min_members`; `(false, NaN, NaN)` otherwise. The frame of each
 snapshot is the mass-weighted mean position of the common stars with the
 masses of that snapshot.
 """
@@ -346,6 +366,7 @@ function _departure_interval(
         a.kind === b.kind &&
         a.kind in (:cluster, :remnant) &&
         a.names == b.names &&
+        !(0 in a.names) &&
         b.t_nb > a.t_nb
     ) || return (false, NaN, NaN)
     n_common = 0
@@ -380,6 +401,7 @@ function _departure_interval(
     for (key, f) in b.H
         haskey(a.H, key) || (f_sum += f)
     end
+    f_sum += a.H_unnamed + b.H_unnamed
     w_u = (a.r_H + b.r_H) / Δt * f_sum
     return (true, u, w_u)
 end
@@ -449,7 +471,7 @@ function _departure_snapshot(
     unit_of = units.unit_of
     b = unit_of[i]
     n_ks = 2 * snap.npairs
-    in_pair = i ≤ n_ks && (isempty(snap.pair_name) || snap.pair_name[cld(i, 2)] > 0)
+    in_pair = i ≤ n_ks
     flags = (;
         base...,
         reference = ref.kind,
@@ -465,6 +487,7 @@ function _departure_snapshot(
     F0 = Int[]
     for j in B
         unit_of[j] == b && continue
+        snap.mass[j] > 0 || continue
         _departure_dist(_departure_pos(snap, j), centre) < r_max && push!(F0, j)
     end
     length(F0) < min_members && return (IMBHDepartureRow(; flags..., state = :no_cluster), none)
@@ -536,17 +559,19 @@ function _departure_snapshot(
     M_bG = 0.0
     for j in B
         _departure_in(unit_of, in_group, j) && continue
-        M_bG += Float64(snap.mass[j])
-        _departure_dist(_departure_pos(snap, j), centre) < r_max && push!(F_G, j)
+        m = Float64(snap.mass[j])
+        M_bG += m
+        m > 0 && _departure_dist(_departure_pos(snap, j), centre) < r_max && push!(F_G, j)
     end
     length(F_G) < min_members && return (IMBHDepartureRow(; group..., state = :no_cluster), none)
     _, x_F, v_F = _departure_mean(snap, F_G)
     r = _departure_dist(x_G, x_F)
     v = _departure_dist(v_G, v_F)
     T = 0.5 * v^2
-    # 8. Bodies within the Hill radius of the group and the velocity margin
+    # 8. Bodies within the tidal radius of the group and the velocity margin
     r_H = r * cbrt(m_G / (2 * M_bG))
     H = Dict{Int,Float64}()
+    H_unnamed = 0.0
     n_others = 0
     w = 0.0
     for u in 1:n_units
@@ -556,7 +581,11 @@ function _departure_snapshot(
         f = m_u / (m_G + m_u)
         n_others += 1
         w += f * _departure_dist(units.vel[u], v_G)
-        H[units.key[u]] = f
+        if units.key[u] == 0
+            H_unnamed += f
+        else
+            H[units.key[u]] = f
+        end
     end
     # 9. Wells: D bounds the depth from above, S from below
     M_o = 0.0
@@ -584,16 +613,46 @@ function _departure_snapshot(
     E_ip = 0.5 * max(0.0, v - w)^2 - D
     E_im = 0.5 * (v + w)^2 - S
     E_p = T - D
-    frame = Dict{Int,Int}(Int(snap.name[j]) => j for j in F_G)
+    frame = Dict{Int,Int}(Int(snap.name[j]) => j for j in F_G if snap.name[j] != 0)
     kind = ref.kind
     t_nb = time_nb(h)
     M_oG = M_o + m_G
     # Interval (k − 1, k)
-    aux0 = _DepartureAux(true, kind, t_nb, names_G, x_G, r, r_H, H, D, S, M_oG, false, frame)
+    aux0 = _DepartureAux(
+        true,
+        kind,
+        t_nb,
+        names_G,
+        x_G,
+        r,
+        r_H,
+        H,
+        H_unnamed,
+        D,
+        S,
+        M_oG,
+        false,
+        frame,
+    )
     qualifies, u_d, w_u =
         k > firstindex(snaps) ? _departure_interval(prev1, aux0, snaps[k - 1], snap, min_members) :
         (false, NaN, NaN)
-    aux = _DepartureAux(true, kind, t_nb, names_G, x_G, r, r_H, H, D, S, M_oG, qualifies, frame)
+    aux = _DepartureAux(
+        true,
+        kind,
+        t_nb,
+        names_G,
+        x_G,
+        r,
+        r_H,
+        H,
+        H_unnamed,
+        D,
+        S,
+        M_oG,
+        qualifies,
+        frame,
+    )
     e_db = NaN
     e_dd = NaN
     if qualifies
@@ -769,7 +828,7 @@ function _departure_summary(
         q_first === nothing || (t_concluded = rows[(start:e)[q_first]].time_myr)
     end
     t_left = NaN
-    q_u = findfirst(q -> !isnan(rows[q].u_kms), s:e)
+    q_u = findfirst(q -> isfinite(rows[q].u_kms) && rows[q].u_kms > 0, s:e)
     if q_u !== nothing
         ru = rows[(s:e)[q_u]]
         t_left = ru.time_myr - ru.r_group_pc / (ru.u_kms * _IMBH_PC_MYR_PER_KMS)
@@ -829,7 +888,7 @@ The stars are grouped into units: every slot of the pair listing with a
 massive star (its massive stars, and for a slot with a negative name whose
 first star is massive the second inner component that the binary census
 claims among the single stars), then every other massive single star. The
-body is the unit of the IMBH. The initial frame ``F_0`` is the members
+body is the unit of the IMBH. The initial frame ``F_0`` is the massive members
 outside the body within ten half-mass radii ``r_h`` of the density centre
 (fewer than `min_members`: `:no_cluster`); ``r_\\mathrm{body}`` and
 ``v_\\mathrm{body}`` are the distance and speed of the body relative to its
@@ -841,11 +900,12 @@ distance ``d < r_\\mathrm{lim} = r_\\mathrm{body} (m_\\mathrm{body}/2M_b)^{1/3}`
 (``M_b`` the members' mass outside the body) that lies within eight
 single-precision spacings of the body or has
 ``½|v_u − v_\\mathrm{body}|² − (m_\\mathrm{body} + m_u)/d < 0``, decided
-against the body alone. Its frame ``F_G`` is the members outside the group
+against the body alone. Its frame ``F_G`` is the massive members outside the group
 within ``10 r_h`` of the density centre (fewer than `min_members`:
 `:no_cluster`), ``r`` and ``v`` the distance and speed of the group relative
 to it, ``M_{bG}`` the members' mass outside the group. The bodies within the
-Hill radius ``r_H = r (m_G/2M_{bG})^{1/3}`` give the velocity margin
+tidal radius ``r_H = r (m_G/2M_{bG})^{1/3}`` (the Hill radius without the
+centrifugal term) give the velocity margin
 ``w = Σ_H m_u/(m_G + m_u) |v_u − v_G|``. The depth of the well is bracketed
 by
 
@@ -861,15 +921,16 @@ centre of mass than ``r``. The instantaneous energies are
 
 The interval between two consecutive rows beyond the radius qualifies when
 the second is later than the first and both have the same reference kind,
-`:cluster` or `:remnant`, the same group names and at least `min_members`
-frame stars in common by name. Its
-displacement speed ``u`` is the change of the group's offset from the centre
-of mass of the common stars over the interval, with the margin
+`:cluster` or `:remnant`, the same group names, none of them 0, and at
+least `min_members` frame stars in common by name. Its displacement speed
+``u`` is the change of the group's offset from the centre of mass of the
+common stars over the interval, with the margin
 ``w_u = (r_{H,k-1} + r_{H,k})/Δt\\, Σ f``, ``f = m_u/(m_G + m_u)`` over the
-units within either Hill radius (the larger of the two). Then
+units within either tidal radius (the larger of the two for a unit in both;
+a unit whose key is 0 counts in each row). Then
 ``E_d^- = ½ (u + w_u)² − S_k``; when the interval before qualifies as well,
 ``r`` grows over the three rows and the span of the three is shorter than
-half the free-fall time ``π \\sqrt{r_{k-1}^3/(8 (M_o + m_G)_{k-1})}``,
+the free-fall time ``π \\sqrt{r_{k-1}^3/(8 (M_o + m_G)_{k-1})}``,
 ``E_d^+ = ½ \\max(0, u − w_u)² − D_{k-1}``.
 
 State of a row beyond the radius, the first rule that applies:
@@ -895,8 +956,9 @@ the verdict when every row beyond the radius after it keeps
 `:undetermined` with the reason of the end row. The summary also records the
 number of reversals between `:departed` and `:bound` along the stretch, the
 time from which the verdict holds without reversal, the time of the first
-row of the stretch, a lower bound of the time of departure
-``t − r/u`` at the first row of the stretch with a displacement speed, the
+row of the stretch, an estimate of the time of departure, a lower bound for a
+group that moves outward and slows, ``t − r/u`` at the first row of the
+stretch with a positive displacement speed, the
 escape speed at infinity ``\\sqrt{2E^+}`` of a departure, and the counts of
 every state and reason.
 
@@ -907,8 +969,9 @@ every state and reason.
   `host`, `coalescence_index`, `max_passes`, `min_members`,
   `centre_kwargs`: as in [`imbh_trajectory`](@ref); `min_members` is also
   the smallest number of frame stars.
-- `external_field`: class of the engine's external field,
-  [`tidal_mode`](@ref) of the run or `:unknown`; one of `:none`,
+- `external_field`: class of the engine's external field:
+  [`tidal_mode`](@ref) of the run, `:external` for a run with the static
+  black hole of `[merger.mbh]` (KZ(44) > 0), or `:unknown`; one of `:none`,
   `:linearised`, `:orbit`, `:external`, `:unknown`.
 - `beyond_factor`: radius of the test in half-mass radii; finite, ≥ 5.
 
