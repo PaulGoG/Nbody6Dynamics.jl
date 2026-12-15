@@ -112,7 +112,7 @@ that the verdict does not reach are `NaN` (floats), 0 (counts), `missing`
 | `t_state_myr` | time of the state row | Myr |
 | `t_beyond_myr` | time of the first row of the final stretch beyond the radius | Myr |
 | `t_concluded_myr` | time from which every concluded row of the stretch agrees with the verdict | Myr |
-| `t_left_lower_myr` | estimate of the time at which the group left, a lower bound for a group that moves outward and slows: time minus distance over displacement speed at the first row of the stretch with a positive displacement speed | Myr |
+| `t_left_lower_myr` | estimate of the time at which the group left, a lower bound for a group that moves radially outward and slows: time minus distance over displacement speed at the first row of the stretch with a positive displacement speed | Myr |
 | `n_rows_after_state` | rows of the series after the state row | — |
 | `n_rows_after_end` | rows of the series after the end row | — |
 | `n_reversals` | changes between `:departed` and `:bound` along the stretch | — |
@@ -958,7 +958,7 @@ the verdict when every row beyond the radius after it keeps
 number of reversals between `:departed` and `:bound` along the stretch, the
 time from which the verdict holds without reversal, the time of the first
 row of the stretch, an estimate of the time of departure, a lower bound for a
-group that moves outward and slows, ``t − r/u`` at the first row of the
+group that moves radially outward and slows, ``t − r/u`` at the first row of the
 stretch with a positive displacement speed, the
 escape speed at infinity ``\\sqrt{2E^+}`` of a departure, and the counts of
 every state and reason.

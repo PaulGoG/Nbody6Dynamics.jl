@@ -198,8 +198,8 @@ end
     IMBHState
 
 State of the IMBH at one snapshot, from [`imbh_trajectory`](@ref), against
-the reference stars of the snapshot: the stars of its bound set that are not
-IMBHs (in a run with several clusters, before their coalescence, those of
+the reference stars of the snapshot: the massive stars of its bound set that are
+not IMBHs (in a run with several clusters, before their coalescence, those of
 them that belong to the IMBH's host cluster).
 
 | field | meaning | unit |
@@ -270,7 +270,7 @@ const _IMBH_FRAME_RADII = 10.0
                     min_members = _BOUND_MIN_MEMBERS, centre_kwargs...) -> NamedTuple
 
 Reference stars of `snap` for the IMBH diagnostics: the columns of the bound
-set `bound` whose names are not in `imbh_names`, restricted to the members of
+set `bound` with a positive mass whose names are not in `imbh_names`, restricted to the members of
 the name list `host_members` when it is given. Returns `(; kind, status,
 usable, stars, frame, centre, r_half, x_cm, v_ref, members)`, lengths and
 velocities in N-body units: `members` the columns of the bound set under the
@@ -283,7 +283,7 @@ mean position and velocity. The frame leaves out the outskirts and the KS
 partner, which moves with the IMBH.
 
 The reference is usable when the bound set is not dissolved and the
-reference stars number at least `min_members` with a positive mass;
+reference stars number at least `min_members`;
 otherwise `frame` is empty and the vectors and `r_half` are `NaN`, `stars`
 as found. With `bound === nothing`, `kind` and `status` are `:none` and
 nothing is usable. `x_cm` and `v_ref` are `NaN` as well for an empty or
@@ -541,8 +541,8 @@ end
 
 State of the IMBH of body name `name` at every snapshot that holds it, one
 [`IMBHState`](@ref) each, against the reference stars of the snapshot: the
-stars of its bound set ([`bound_set`](@ref)) that are not IMBHs, and in a
-run of several clusters, before their coalescence, only those of the IMBH's
+massive stars of its bound set ([`bound_set`](@ref)) that are not IMBHs, and
+in a run of several clusters, before their coalescence, only those of the IMBH's
 host cluster. The density centre is [`shrinking_sphere_centre`](@ref) of the
 reference stars with `centre_kwargs`; the frame stars are the reference
 stars within ten half-mass radii of that centre, the KS partners of the
