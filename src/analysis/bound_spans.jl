@@ -150,7 +150,7 @@ function _bound_perturbation(
     n_perturbers::Int,
 )::Tuple{Float64,Int}
     n_perturbers == 0 && return (0.0, 0)
-    nbr, dist = knn(tree, centre, min(n_perturbers + 2, length(mass)), true)
+    nbr, dist = _knn_sorted(tree, centre, min(n_perturbers + 2, length(mass)))
     γ = 0.0
     dominant = 0
     term_max = -Inf

@@ -14,6 +14,44 @@
 using NearestNeighbors: KDTree, knn
 
 """
+    _knn_sorted(tree, points, k) -> (idxs, dists)
+
+The `k` nearest neighbours in `tree` of the point `points` (a vector) or of
+every column of `points` (a matrix), each list ordered by increasing
+distance, as `knn` returns them. NearestNeighbors 0.4 sorts only on request
+(a positional argument that 1.0 removed) and 1.0 always sorts; the lists are
+sorted here so that both versions give the same order.
+"""
+function _knn_sorted(tree::KDTree, point::AbstractVector{<:Real}, k::Integer)
+    # NearestNeighbors 1 has one method for a point and for a set of points
+    idxs, dists = knn(tree, point, k)::Tuple{AbstractVector{<:Integer},AbstractVector{<:Real}}
+    _sort_by_distance!(idxs, dists)
+    return idxs, dists
+end
+
+function _knn_sorted(tree::KDTree, points::AbstractMatrix{<:Real}, k::Integer)
+    idxs, dists = knn(
+        tree,
+        points,
+        k,
+    )::Tuple{
+        AbstractVector{<:AbstractVector{<:Integer}},
+        AbstractVector{<:AbstractVector{<:Real}},
+    }
+    for q in eachindex(idxs, dists)
+        _sort_by_distance!(idxs[q], dists[q])
+    end
+    return idxs, dists
+end
+
+function _sort_by_distance!(idxs::AbstractVector, dists::AbstractVector)
+    p = sortperm(dists)
+    permute!(idxs, p)
+    permute!(dists, p)
+    return nothing
+end
+
+"""
     _self_slot(idx, self) -> Int
 
 Position in the neighbour list `idx` of a tree query at star `self` that is
@@ -75,7 +113,7 @@ function local_density(
     weighting in (:mass, :number) ||
         throw(ArgumentError("local_density: weighting must be :mass or :number, got :$weighting"))
     tree = KDTree(pos)
-    idxs, dists = knn(tree, pos, k + 1, true)
+    idxs, dists = _knn_sorted(tree, pos, k + 1)
     return _density_from_neighbours(idxs, dists, mass, k, weighting === :mass)
 end
 
@@ -224,7 +262,7 @@ function snapshot_pairs(
         throw(ArgumentError("snapshot_pairs: kT must be positive or NaN, got $kT"))
     tree = KDTree(pos)
     kk = min(k, n - 1)
-    idxs, _ = knn(tree, pos, kk + 1, true)
+    idxs, _ = _knn_sorted(tree, pos, kk + 1)
     return _snapshot_pairs(tree, idxs, pos, vel, mass, Float64(tidal_factor), Float64(kT))
 end
 
@@ -319,7 +357,7 @@ function _snapshot_pairs(
         h² = hx * hx + hy * hy + hz * hz
         e = sqrt(max(1 - h² / (a * μ), 0.0))
 
-        nbr, dist = knn(tree, centre, n_query, true)
+        nbr, dist = _knn_sorted(tree, centre, n_query)
         r_third = Inf
         for p in eachindex(nbr)
             (nbr[p] == i || nbr[p] == j) && continue
