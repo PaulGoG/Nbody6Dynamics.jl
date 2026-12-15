@@ -559,6 +559,7 @@ using StableRNGs: StableRNG
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; external_field = :tide)
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; beyond_factor = 4.9)
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; beyond_factor = NaN)
+        @test_throws ArgumentError nd.imbh_departure(hyp, bh; min_members = 1)
         @test_throws ArgumentError nd.imbh_departure(nd.Snapshot[], bh)
         @test_throws ArgumentError nd.imbh_departure(hyp, bh; imbh_names = [bh + 1])
         # a larger radius moves rows inside
@@ -1293,6 +1294,192 @@ using StableRNGs: StableRNG
         @test nd._departure_field(diag(with(50, 44 => 1))) === :external
         @test nd._departure_field(diag(with(50, 14 => 1))) === :linearised
         @test nd._departure_field(diag(with(40, 14 => 3))) === :orbit
+    end
+
+    @testset "11. Rules that single mutations probe" begin
+        t_of(s) = nd.time_nb(s.header)
+        hyp = radial_series(m_bh, [r0 * 1.1^k for k in 0:7], hyp_motion)
+
+        # A gap row after the last departed row carries no energy: the departure stands
+        late_gap = vcat(hyp[1:6], [snap(0.5 * (t_of(hyp[6]) + t_of(hyp[7])), [])], hyp[7:8])
+        out_lg = check(late_gap)
+        @test states(out_lg)[6:7] == [:departed, :absent]
+        @test reasons(out_lg)[8:9] == [:no_displacement, :no_displacement]
+        @test out_lg.summary.departure_state === :departed && out_lg.summary.departed === true
+
+        # A row without a usable reference inside the stretch is bridged as an absent row is
+        lone = snap(
+            0.5 * (t_of(hyp[4]) + t_of(hyp[5])),
+            [body(bh, m_bh, 1.15 * r0 .* e_x, zeros(3))];
+            cluster = Any[],
+        )
+        out_nc = check(vcat(hyp[1:4], [lone], hyp[5:8]))
+        @test states(out_nc)[5] === :no_cluster
+        @test out_nc.summary.t_beyond_myr ≈ out_nc.rows[1].time_myr
+
+        # A distance that rises and then falls (1.1, 1.3, 1.2 r0): no displacement test of a departure
+        rise_fall = [
+            snap(t, [body(bh, m_bh, r .* e_x, 1.5 * sqrt(2μ_bh / r) .* e_x)]) for
+            (t, r) in zip((0.0, 1.0, 2.0), (1.1 * r0, 1.3 * r0, 1.2 * r0))
+        ]
+        out_rf = check(rise_fall)
+        @test reasons(out_rf) == fill(:no_displacement, 3) && isnan(out_rf.rows[3].e_disp_departed)
+
+        # A span of three rows between half the free-fall time and the free-fall time: tested
+        wide_span = radial_series(m_bh, [r0, 2 * r0, 4 * r0], hyp_motion)
+        span = t_of(wide_span[3]) - t_of(wide_span[1])
+        t_ff = π * sqrt((2 * r0)^3 / (8 * μ_bh))
+        @test 0.5 * t_ff < span < t_ff
+        @test states(check(wide_span))[3] === :departed
+
+        # A field and a reference before the coalescence: the field is the first reason
+        ranges = [1:(N ÷ 2), (N ÷ 2 + 1):N]
+        @test all(
+            ==(:external_field),
+            reasons(check(hyp; cluster_ranges = ranges, host = 1, field = :linearised)),
+        )
+
+        # Binding branch: the group changed one interval earlier, the last interval has no duration;
+        # the reason is the missing displacement, not the change
+        m_k = 0.005
+        v_rel = sqrt((m_bh + m_k) / 1.0e-3)
+        pair_at(x, v) = (
+            body(
+                bh,
+                m_bh,
+                x .- (m_k / (m_bh + m_k)) * 1.0e-3 .* e_y,
+                v .- (m_k / (m_bh + m_k)) * v_rel .* e_z,
+            ),
+            body(
+                N + 7,
+                m_k,
+                x .+ (m_bh / (m_bh + m_k)) * 1.0e-3 .* e_y,
+                v .+ (m_bh / (m_bh + m_k)) * v_rel .* e_z,
+            ),
+        )
+        r_b = [12, 13, 14] .* r_h_model
+        q_b = [bound_motion(1 + m_bh + m_k, r) for r in r_b]
+        joined = [
+            snap(q_b[1].t, [body(bh, m_bh, r_b[1] .* e_x, q_b[1].v .* e_x)]),
+            snap(q_b[2].t, collect(pair_at(r_b[2] .* e_x, q_b[2].v .* e_x))),
+            snap(q_b[2].t, collect(pair_at(r_b[3] .* e_x, q_b[3].v .* e_x))),
+        ]
+        out_j = check(joined)
+        @test all(r -> r.e_inst_bound < 0, out_j.rows)
+        @test reasons(out_j) == [:no_displacement, :group_changed, :no_displacement]
+
+        # Frame stars renamed between two snapshots: five in common, no interval
+        s2 = hyp[2]
+        renamed = nd.Snapshot(
+            s2.header,
+            Int32[n == bh || n ≤ 5 ? n : n + 5000 for n in s2.name],
+            s2.mass,
+            s2.pos,
+            s2.vel,
+            s2.rho,
+            s2.phi,
+            s2.npairs,
+            s2.pair_name,
+        )
+        @test !isnan(check(hyp[1:2]).rows[2].u_kms)
+        out_rn = check([hyp[1], renamed])
+        @test out_rn.rows[2].state === :undetermined && isnan(out_rn.rows[2].u_kms)
+
+        # A passer whose mass grows from row to row: the larger fraction of the two rows enters w_u
+        grow(k, x, v, t) = (
+            Tuple[],
+            Any[body(N + 30, 0.002 * k, x .+ 0.2 * norm3(x) .* e_y, v .+ 5 * norm3(v) .* e_y)],
+        )
+        gs = radial_series(m_bh, [r0 * 1.1^k for k in 0:3], hyp_motion; extra = grow)
+        out_g = check(gs)
+        for k in 2:4
+            Δt = t_of(gs[k]) - t_of(gs[k - 1])
+            f_sum =
+                out_g.rows[k].w_u_kms / Vh * Δt /
+                ((out_g.rows[k - 1].r_others_pc + out_g.rows[k].r_others_pc) / Lh)
+            @test f_sum ≈ 0.002k / (m_bh + 0.002k) rtol = 1e-6
+        end
+
+        # A star without a name in the frame, elsewhere in the next snapshot: never a common star
+        zero_star(k, x, v, t) =
+            (Tuple[], Any[body(0, 1.0 / N, [0.0, k == 1 ? 0.2 : -0.2, 0.0], zeros(3))])
+        zs = radial_series(m_bh, [r0, 1.1 * r0], hyp_motion; extra = zero_star)
+        ref_z = nd._imbh_reference_at(1, zs, bh)
+        n_named = count(
+            j ->
+                zs[1].mass[j] > 0 &&
+                !(zs[1].name[j] in (bh, 0)) &&
+                norm3(Float64.(zs[1].pos[:, j]) .- ref_z.centre) < 10 * ref_z.r_half,
+            ref_z.members,
+        )
+        @test !isnan(check(zs; min_members = n_named).rows[2].u_kms)
+        out_z = check(zs; min_members = n_named + 1)
+        @test out_z.rows[2].state === :undetermined && isnan(out_z.rows[2].u_kms)
+
+        # A companion inside 10 r_h and massless partners: the frame of the group counts massive stars
+        slots_m = [
+            (
+                body(N + 60 + j, 1.0 / N, 0.3 .* [cos(j), sin(j), 0.0], zeros(3)),
+                body(N + 80 + j, 0.0, 0.3 .* [cos(j), sin(j), 0.0] .+ 1.0e-4, zeros(3)),
+                N + 60 + j,
+            ) for j in 1:10
+        ]
+        np_m = snap(
+            0.0,
+            [
+                body(bh, m_bh, 11 * r_h_model .* e_x, zeros(3)),
+                body(N + 40, 0.001, 9.5 * r_h_model .* e_x, zeros(3)),
+            ];
+            slots = slots_m,
+        )
+        ref_np = nd._imbh_reference_at(1, [np_m], bh)
+        n_F0 = count(
+            j ->
+                np_m.mass[j] > 0 &&
+                np_m.name[j] != bh &&
+                norm3(Float64.(np_m.pos[:, j]) .- ref_np.centre) < 10 * ref_np.r_half,
+            ref_np.members,
+        )
+        @test only(states(check([np_m]; min_members = n_F0 - 1))) === :undetermined
+        @test only(states(check([np_m]; min_members = n_F0))) === :no_cluster
+
+        # The spacing rule: an unbound unit at six spacings is a member, at ten it is not
+        x_far = [1200.0, 0.0, 0.0]
+        spacing = eps(Float32) * 1200
+        v_two(dy) = sqrt(2 * (m_bh + 0.001) / dy)
+        beside(dy) = only(
+            check([
+                snap(
+                    0.0,
+                    [
+                        body(bh, m_bh, x_far, [0.1, 0.0, 0.0]),
+                        body(
+                            N + 7,
+                            0.001,
+                            x_far .+ dy .* e_y,
+                            [0.1, 0.0, 0.0] .+ 3 * v_two(dy) .* e_z,
+                        ),
+                    ],
+                ),
+            ]).rows,
+        )
+        @test beside(6 * spacing).n_group == 2 && beside(10 * spacing).n_group == 1
+
+        # The edge of the radius: at 9.95 r_h the row is inside
+        probe = snap(0.0, [body(bh, m_bh, 50 * r_h_model .* e_x, zeros(3))])
+        ref_p = nd._imbh_reference_at(1, [probe], bh)
+        F0_p = [
+            j for j in ref_p.members if probe.mass[j] > 0 &&
+                probe.name[j] != bh &&
+                norm3(Float64.(probe.pos[:, j]) .- ref_p.centre) < 10 * ref_p.r_half
+        ]
+        x_F0 =
+            sum(Float64(probe.mass[j]) .* Float64.(probe.pos[:, j]) for j in F0_p) ./
+            sum(Float64(probe.mass[j]) for j in F0_p)
+        edge = only(
+            check([snap(0.0, [body(bh, m_bh, x_F0 .+ 9.95 * ref_p.r_half .* e_x, zeros(3))])]).rows,
+        )
+        @test edge.state === :inside && 9.9 < edge.r_body_over_rh ≤ 10
     end
 
     @testset "9. Files" begin
