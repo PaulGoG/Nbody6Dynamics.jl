@@ -29,7 +29,8 @@ entries say so.
 - The reference stars of the IMBH products (`imbh_trajectory`, `imbh_wandering`, `imbh_departure`) are the
   massive members of the bound set that are not IMBHs: a massless KS partner that is a bound member no longer
   counts toward `min_members` or in `n_reference` and `n_frame`, and no longer enters the density centre, the
-  core radii or the frame. Only snapshots with such a partner change.
+  core radii or the frame. Only series with such a partner change: the snapshots that hold it, the departure
+  rows that follow it and the wandering windows that contain it.
 
 ### Known issues
 
