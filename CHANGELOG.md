@@ -6,6 +6,24 @@ entries say so.
 
 ## [Unreleased]
 
+### Changed
+
+- Engine pin `v2026.07.32` (fork). From this tag on every member of a merged hierarchy is in `conf.3` under its
+  own name with its own mass, position and velocity, at any level; before, this held for a triple only (the known
+  defect of 0.15.2 to 0.16.1). The tag also corrects the engine around chain regularisation: dormant pairs released
+  by an ending chain, the mutual force of a chain and a close pair, unperturbed pairs that a chain member
+  approaches, the pair that joins a new chain, three-body systems absorbed by a chain (a run without end), and the
+  energy sum. Every run in which a chain forms gives other trajectories than before. An outer pair that lost mass
+  inside a merged hierarchy comes back with the orbit that its energy asks for. With `deltat < dtadj` the energy
+  check now sees the whole interval between two adjustments, so such a run can halt on an error that passed
+  unnoticed before. The notice of the fork lists the corrections and their evidence.
+- The products read the new layout. In a quadruple of two pairs the second inner component is the slot's second
+  star and the outer pair has its own slot; in a hierarchy of a hierarchy every member has a position, so an IMBH
+  there has its row. Which star completes the inner pair is decided by the masses of the pair entries, for triples
+  of earlier engines as well: a triple caught with its outer body nearer than the second inner component now counts
+  as a binary, and an unrelated star inside the orbit no longer takes its place. Files of earlier engines are read
+  as before in every other respect.
+
 ### Fixed
 
 - `[merger.mbh]` together with a seeded IMBH (`[merger.cluster<i>.imbh]`) is refused, in the loader and in
