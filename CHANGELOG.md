@@ -4,6 +4,14 @@ Notable changes to Nbody6Dynamics.jl, by version. The package follows
 semantic versioning; before 1.0 a minor version may change the API, and the
 entries say so.
 
+## [Unreleased]
+
+### Fixed
+
+- `[merger.mbh]` together with a seeded IMBH (`[merger.cluster<i>.imbh]`) is refused, in the loader and in
+  `generate_merger_ic`. The combination was accepted before, although the fixed black hole does not recoil from
+  the IMBH and the engine would have disrupted the IMBH like a star at the capture radius.
+
 ## [0.16.1] — 2026-12-15
 
 ### Changed

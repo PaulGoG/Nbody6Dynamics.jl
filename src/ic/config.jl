@@ -1014,8 +1014,10 @@ booked and its mass removed (engine line `TDE`).
   Jeans equation with the black hole's potential, as for a seeded IMBH) or
   `"rigid"` (velocities unchanged)
 
-Requires `orbit_mode = "single"` (the cluster at the origin) and no external
-field (`tidal.kz14 = 0`).
+Requires `orbit_mode = "single"` (the cluster at the origin), no external
+field (`tidal.kz14 = 0`) and no seeded IMBH ([`IMBHSpec`](@ref)): the static
+black hole does not recoil, and the engine treats every single body that reaches
+the capture radius as a star.
 """
 Base.@kwdef struct MBHSpec
     mass_msun::Float64 = NaN
@@ -1626,7 +1628,7 @@ function load_merger_config(path::AbstractString)::MergerConfig
     _validate_imbh_configuration(clusters, nbody6, stellar)
     mbh_raw = _section_table(m, "mbh", "merger.mbh")
     mbh = isempty(mbh_raw) ? nothing : _parse_section(MBHSpec, mbh_raw, "merger.mbh")
-    mbh === nothing || _validate_mbh(mbh, orbit_mode, stellar, tidal, nbody6)
+    mbh === nothing || _validate_mbh(mbh, clusters, orbit_mode, stellar, tidal, nbody6)
 
     return MergerConfig(
         clusters,
@@ -1650,6 +1652,7 @@ out the advisory warning of the loader (the partial-disruption fits beside a fix
 """
 function _validate_mbh(
     b::MBHSpec,
+    clusters::AbstractVector{ClusterSpec},
     orbit_mode::AbstractString,
     stellar::StellarSpec,
     tidal::TidalSpec,
@@ -1700,6 +1703,15 @@ function _validate_mbh(
     tidal.kz14 == 0 || _config_error(
         "merger.mbh",
         "needs an isolated cluster (merger.tidal.kz14 = 0); got kz14 = $(tidal.kz14)",
+    )
+    # The engine takes every named single body for a star that the static black hole can
+    # disrupt (`MBHCHECK`), a seeded IMBH included, and the hole does not recoil from it
+    k_imbh = findfirst(c -> c.imbh !== nothing, clusters)
+    k_imbh === nothing || _config_error(
+        "merger.mbh",
+        "cannot be combined with a seeded IMBH (merger.cluster$k_imbh.imbh): the static black " *
+        "hole neither recoils from a massive body nor merges with it, and the engine would treat " *
+        "the IMBH as a star to disrupt; remove one of the two tables",
     )
     haskey(nbody6.kz, 44) &&
         _config_error("merger.nbody6.kz", "KZ(44) is set by [merger.mbh]; remove the override")

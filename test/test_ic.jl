@@ -1763,6 +1763,7 @@ end
     )
     @test_throws ArgumentError nd._validate_mbh(
         cfg.mbh,
+        cfg.clusters,
         "kepler",
         cfg.stellar,
         cfg.tidal,
@@ -1770,11 +1771,27 @@ end
     )
     @test_throws ArgumentError nd._validate_mbh(
         cfg.mbh,
+        cfg.clusters,
         "single",
         cfg.stellar,
         nd.TidalSpec(; kz14 = 1),
         cfg.nbody6,
     )
+    # a seeded IMBH beside the static black hole: refused, whatever its placement and route;
+    # each of the two alone is accepted
+    hole = "mass_msun = 100.0\nr_acc_pc = 1.0e-3"
+    for imbh in (
+        "mass = 12.0",
+        "mass = 12.0\nplacement = \"offset\"\noffset = [0.5, 0.0, 0.0]",
+        "mass_fraction = 0.04\n[merger.nbody6]\nimbh_route = \"flag\"",
+    )
+        with_imbh = "\n[merger.cluster1.imbh]\n$imbh\n"
+        @test_throws r"merger\.mbh cannot be combined with a seeded IMBH \(merger\.cluster1\.imbh\)" nd.load_merger_config(
+            mbh_config(hole; extra = with_imbh),
+        )
+        alone = nd.load_merger_config(mbh_config(""; extra = with_imbh))
+        @test alone.mbh === nothing && alone.clusters[1].imbh !== nothing
+    end
     # an empty table is no black hole: KZ(44) = 0 and no namelist
     plain = mktempdir()
     cfg0 = nd.load_merger_config(mbh_config(""))

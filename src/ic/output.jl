@@ -1243,8 +1243,15 @@ function generate_merger_ic(
     # Checks of the loader a configuration built in code has not met: the static black
     # hole (its advisory warning stays with the loader), and the member template of a
     # complex, which carries no IMBH
-    cfg.mbh === nothing ||
-        _validate_mbh(cfg.mbh, cfg.orbit_mode, cfg.stellar, cfg.tidal, cfg.nbody6; warn = false)
+    cfg.mbh === nothing || _validate_mbh(
+        cfg.mbh,
+        cfg.clusters,
+        cfg.orbit_mode,
+        cfg.stellar,
+        cfg.tidal,
+        cfg.nbody6;
+        warn = false,
+    )
     (complex_mode && cfg.clusters[1].imbh !== nothing) && throw(
         ArgumentError(
             "generate_merger_ic: the member template of a cluster complex takes no IMBH " *
