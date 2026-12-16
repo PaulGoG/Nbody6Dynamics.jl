@@ -771,3 +771,45 @@ end
 # =====================================================================
 # Static QA ships with the tests.
 # =====================================================================
+
+@testset "Neighbour lists: order and ties" begin
+    nd = Nbody6Dynamics
+    # forty points of a fixed irregular pattern
+    pts = reduce(hcat, [[sin(1.3q), cos(2.1q), sin(0.7q + 1.0)] for q in 1:40])
+    tree = nd.KDTree(pts)
+    brute(x, k) = begin
+        d = [sqrt(sum(abs2, pts[:, j] .- x)) for j in 1:40]
+        order = sortperm(collect(zip(d, 1:40)))[1:k]
+        (order, d[order])
+    end
+    same(got, want) = got[1] == want[1] && isapprox(got[2], want[2]; rtol = 1e-12)
+    @test same(nd._knn_sorted(tree, [0.1, 0.2, 0.3], 7), brute([0.1, 0.2, 0.3], 7))
+    I, D = nd._knn_sorted(tree, pts[:, 1:5], 6)
+    @test all(q -> same((I[q], D[q]), brute(pts[:, q], 6)), 1:5)
+
+    # Coincident stars: equal distances in the order of the index, whatever order the tree returns
+    pos = Float64[0 0.1 0.2 0.3 0.4 1 1; zeros(2, 7)]
+    t7 = nd.KDTree(pos)
+    @test first(nd._knn_sorted(t7, [1.0, 0.0, 0.0], 2)) == [6, 7]
+    @test first(nd._knn_sorted(t7, pos, 7))[1][6:7] == [6, 7]
+    # the local density of star 1 at k = 6 counts the lighter star 6 among its five inner neighbours
+    # (masses 1, 1, 1, 1, 1), not the heavy star 7, and takes r_6 = 1
+    mass = [1.0, 1, 1, 1, 1, 1, 10]
+    ρ7 = local_density(pos, mass; k = 6)
+    @test ρ7[1] ≈ 5.0 / (4π / 3)
+    # star 7 has its coincident partner 6 before itself in its list: the partner counts, itself not
+    @test ρ7[7] ≈ 5.0 / (4π / 3) && ρ7[6] ≈ 14.0 / (4π / 3)
+    # Two stars symmetric about the query, in trees of one star per leaf: whichever the library hands over
+    # first, the list is in index order, for a point and for a matrix of points
+    for x in (Float64[1 -1; 0 0; 0 0], Float64[-1 1; 0 0; 0 0])
+        ts = nd.KDTree(x; leafsize = 1)
+        @test first(nd._knn_sorted(ts, zeros(3), 2)) == [1, 2]
+        @test first(nd._knn_sorted(ts, zeros(3, 1), 2))[1] == [1, 2]
+    end
+
+    # the permutation acts on the lists in place, also on views of a flat storage
+    flat_i = [3, 2, 1, 9]
+    flat_d = [0.3, 0.1, 0.1, 0.0]
+    nd._sort_by_distance!(view(flat_i, 1:3), view(flat_d, 1:3))
+    @test flat_i == [1, 2, 3, 9] && flat_d == [0.1, 0.1, 0.3, 0.0]
+end

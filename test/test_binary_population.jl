@@ -231,33 +231,63 @@
         @test o(:all).n_singles == n_sys - n_b
         @test o(:main_sequence).n_singles + o(:black_hole).n_singles == n_sys - n_b - 1
         # A component of a merged hierarchy (negative pair name, as the engine writes it to conf.3) is flagged
+        # (the engine names a merged hierarchy minus the name of the slot's first star)
         pn = Int32.(collect(1:n_b) .+ 100_000)
-        pn[1] = -pn[1]
-        s_h = Snapshot(
+        pn[1] = -s_ks.name[1]
+        # The slot's stars are the first inner component and the outer body; the second inner component is
+        # a single inside the slot (here the last star, a quarter of the slot's separation from the first)
+        pos_h = copy(s_ks.pos)
+        pos_h[:, end] .= s_ks.pos[:, 1] .+ 0.25f0 .* (s_ks.pos[:, 2] .- s_ks.pos[:, 1])
+        hier_snap(pos) = Snapshot(
             s_ks.header,
             s_ks.name,
             s_ks.mass,
-            s_ks.pos,
+            pos,
             s_ks.vel,
             Float32[],
             Float32[],
             n_b,
             pn,
         )
+        s_h = hier_snap(pos_h)
         hmap = copy(kmap)
         delete!(hmap, Int(s_ks.name[1]))
-        hrows = nd.binary_population_series(
-            [s_h];
+        hier_rows(snap_h) = nd.binary_population_series(
+            [snap_h];
             levels = (:ks,),
             radius_frame = :rh,
             edges = edges,
             centre = :origin,
             kstar = [hmap],
         )
+        hrows = hier_rows(s_h)
         h(cl) = only(filter(r -> r.bin == 0 && r.class == cl, hrows))
         @test h(:all).n_binaries == n_b && h(:all).n_in_binaries == 2n_b
         @test sum(h(cl).n_in_binaries for cl in (:main_sequence, :black_hole)) == 2n_b - 1
         @test h(:all).n_hierarchies == 1
+        # Without a single inside the slot (a quadruple of two pairs, a hierarchy of a hierarchy: the file
+        # holds no second inner component among the singles) the slot forms no binary and both its stars are
+        # singles; the nearest single, an unrelated star, is not taken
+        lone = only(filter(r -> r.bin == 0 && r.class == :all, hier_rows(hier_snap(s_ks.pos))))
+        @test lone.n_binaries == n_b - 1 && lone.n_hierarchies == 0
+        @test lone.n_singles == h(:all).n_singles + 2   # the two stars of the unformed binary
+        # The slot of a hierarchy of a hierarchy (another negative name) has its further members as ghosts
+        # without a position: it forms no binary, even with a single inside the slot
+        pn_deep = copy(pn)
+        pn_deep[1] = pn[1] - Int32(2 * 100_000)
+        s_deep = Snapshot(
+            s_ks.header,
+            s_ks.name,
+            s_ks.mass,
+            pos_h,
+            s_ks.vel,
+            Float32[],
+            Float32[],
+            n_b,
+            pn_deep,
+        )
+        deep_row = only(filter(r -> r.bin == 0 && r.class == :all, hier_rows(s_deep)))
+        @test deep_row.n_binaries == n_b - 1 && deep_row.n_hierarchies == 0
     end
 
     @testset "Arguments and writer" begin

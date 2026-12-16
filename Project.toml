@@ -1,7 +1,7 @@
 name = "Nbody6Dynamics"
 uuid = "7d8e9f0a-1b2c-4d3e-8f6a-7b8c9d0e1f2a"
 license = "MIT"
-version = "0.14.1"
+version = "0.16.1"
 authors = ["Paul-Adrian Gogîță"]
 
 [deps]
@@ -44,7 +44,7 @@ LinearAlgebra = "1"
 Logging = "1"
 LoggingExtras = "1"
 MathTeXEngine = "0.6"
-NearestNeighbors = "0.4"
+NearestNeighbors = "0.4, 1"
 OrdinaryDiffEqTsit5 = "2"
 PrecompileTools = "1"
 Printf = "1"

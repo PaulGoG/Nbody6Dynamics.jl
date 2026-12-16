@@ -108,6 +108,31 @@ function background_cluster(N::Integer, rng::AbstractRNG; offset = [100.0, 0.0, 
     return mass, pos, vel
 end
 
+"""
+    nested_system(system, a0, ratio) -> (mass, pos, vel, in_pair)
+
+Stars of a hierarchical system about its centre of mass. `system` is a mass (a star) or a tuple of two
+systems; a pair of two stars has the semi-major axis `a0` and the eccentricity 0.4, every further level an
+axis larger by `ratio` and the eccentricity 0.15, all orbits at apocentre and tilted by 10° per level.
+`in_pair` marks the stars whose companion is a single star.
+"""
+nested_system(m::Real, a0, ratio) = ([Float64(m)], zeros(3, 1), zeros(3, 1), [false])
+function nested_system(system::Tuple{Any,Any}, a0, ratio)
+    depth(x) = x isa Tuple ? 1 + maximum(depth, x) : 0
+    m1, x1, v1, b1 = nested_system(system[1], a0, ratio)
+    m2, x2, v2, b2 = nested_system(system[2], a0, ratio)
+    M1, M2 = sum(m1), sum(m2)
+    d = depth(system)
+    dx, dv = kepler_pair(M1, M2, a0 * ratio^(d - 1), d == 1 ? 0.4 : 0.15; phase = :apocentre)
+    tilt = [1 0 0; 0 cosd(10d) -sind(10d); 0 sind(10d) cosd(10d)]
+    dx, dv = tilt * dx, tilt * dv
+    f1, f2 = M1 / (M1 + M2), M2 / (M1 + M2)
+    return vcat(m1, m2),
+    hcat(x1 .- f2 .* dx, x2 .+ f1 .* dx),
+    hcat(v1 .- f2 .* dv, v2 .+ f1 .* dv),
+    d == 1 ? [true, true] : vcat(b1, b2)
+end
+
 # ---------------------------------------------------------------------------
 # Engine input and launch
 # ---------------------------------------------------------------------------

@@ -19,6 +19,308 @@ entries say so.
   (`binary_orientation_summary`). `orientation_statistics` gives the mean cosine and the mean second Legendre
   polynomial of a set of cosines with the standard errors of an isotropic sample.
 
+### Fixed
+
+- `[merger.mbh]` together with a seeded IMBH (`[merger.cluster<i>.imbh]`) is refused, in the loader and in
+  `generate_merger_ic`. The combination was accepted before, although the fixed black hole does not recoil from
+  the IMBH and the engine would have removed the IMBH like a star at the capture radius. `generate_merger_inp`
+  refuses the two arguments `imbh` and `mbh` together.
+- A `kz` override of `KZ(24)` = 1 or 3, or of `KZ(44)` > 0, is refused in every configuration. Only
+  `[merger.cluster<i>.imbh]` and `[merger.mbh]` write the input lines that the engine reads with these options;
+  an override without the table gave an input file that the engine could not read. It was refused before only
+  beside the table of the same option. `generate_merger_inp` refuses every override of the two indices beside
+  its argument `imbh` or `mbh`, as the loader does beside the tables.
+
+## [0.16.1] — 2026-12-15
+
+### Changed
+
+- NearestNeighbors 1 is admitted besides 0.4 (`[compat]` `"0.4, 1"`). Version 1.0 removed an argument of `knn`
+  that the local densities, the snapshot pair finder and the bound spans passed. The neighbour lists are now
+  ordered in the package, by distance and, at equal distance (stars that coincide in a single-precision
+  snapshot), by index, so both versions give the same lists; which of several stars at the distance of the
+  last place enters a list is still decided by the library.
+
+## [0.16.0] — 2026-12-15
+
+### Added
+
+- Departure test of an IMBH: `imbh_departure` with `IMBHDepartureRow` and `IMBHDepartureSummary`, the writers
+  `write_imbh_departure` and `write_imbh_departure_summary`, and the products `imbh_departure.csv` and
+  `imbh_departure_summary.csv` of the stage `postprocess.imbh`. For an IMBH found beyond
+  `[postprocess] imbh_beyond_factor` half-mass radii of its cluster (default 10, at least 5) every snapshot
+  says whether it has left (`departed`), is still bound (`bound`), or cannot be decided (`undetermined`, with
+  the reason). The IMBH is judged together with the bodies bound to it. The well of the cluster is bracketed
+  from above by every other massive star and from below by the bound stars; bodies near the group enter as a
+  margin on its speed; a verdict needs the energy from the velocity of the snapshot and the energy from the
+  displacement between consecutive snapshots to agree. The summary gives the verdict of the series, the time
+  from which it holds, an estimate of the time of departure (a lower bound for a group that moves radially
+  outward and slows) and the speed at infinity. A row inside the radius carries no verdict: whether such an
+  IMBH will stay is not decided by this test. Beyond the radius, the rows of a run with a tidal field or with
+  the static black hole of `[merger.mbh]`, the rows before the coalescence of the clusters of a merger run, and
+  the rows of a run whose field class is unknown (the default of `imbh_departure`; the pipeline reads the class
+  from the options echo of the engine output) are `undetermined`.
+
+### Changed
+
+- The reference stars of the IMBH products (`imbh_trajectory`, `imbh_wandering`, `imbh_departure`) are the
+  massive members of the bound set that are not IMBHs: a massless KS partner that is a bound member no longer
+  counts toward `min_members` or in `n_reference` and `n_frame`, and no longer enters the density centre, the
+  core radii or the frame. Only series with such a partner change: the snapshots that hold it, the departure
+  rows that follow it and the wandering windows that contain it.
+
+### Known issues
+
+- As in 0.15.2: the engine, `v2026.07.31` included, does not write the members of merged hierarchies above a
+  triple with their own data.
+
+## [0.15.3] — 2026-12-11
+
+### Changed
+
+- Engine pin `v2026.07.31` (fork). One correction of the engine's step list, found with the one planted model
+  that still stopped at `v2026.07.30`. The engine took the time of its next block of steps from the first body
+  of the step list. After a chain regularisation ends at a block time, the bodies still due at that time can
+  all be waiting to be entered again; bodies that had just been started at that time were then taken into its
+  block with a step of zero length (the run stopped in the regular force correction), or a body that was due
+  was left out of its block. The next block time is now the earliest due time of every body. All eight planted
+  models reach their end with every name and mass kept. Runs without chain regularisation write the same files
+  as with `v2026.07.30`; a run with chains differs from the first chain termination at which the rule matters,
+  so results of such runs are not reproduced bit by bit across the two tags. The shipped pipeline files pin
+  `v2026.07.31`.
+
+### Known issues
+
+- As in 0.15.2: the engine, `v2026.07.31` included, does not write the members of merged hierarchies above a
+  triple with their own data.
+
+## [0.15.2] — 2026-12-11
+
+### Fixed
+
+- Members of merged hierarchies of four or more bodies were read as the engine writes them, which is not as they
+  are. For a hierarchy of a hierarchy (a quartet of a triple and a star, and above) the engine restores masses and
+  no positions for `conf.3`, and not the masses of the members: the slot's first star carries its inner system or
+  a part of it, further members are written at the engine's ghost coordinate (10⁶ N-body lengths, at rest), most
+  of them with a mass, and a pair among them either as two stars with a mass at the place and with the velocity
+  the pair had when it was absorbed, beside an entry without mass, or as massless stars beside an entry with the
+  mass of another member. `read_all_conf3` now brings such a snapshot to the form the hierarchy has in the
+  engine's arrays: those entries are read as massless ghosts, and the slot's first star gets the mass of its inner
+  system from the slot's centre-of-mass entry. The sum of the masses is then that of the bodies and the centre of
+  mass of every hierarchy is in place; one log line gives the counts. `read_conf3` keeps the file as written.
+  Measured on six runs of 650 Myr (8192 or 9011 equal-mass stars, five of the runs with an IMBH of 128 stellar
+  masses; 326 or 327 snapshots), with 0.15.1 and with this release:
+  - the reader changes 1 to 3 snapshots of a run without primordial binaries and 30 to 74 with a binary fraction
+    of 0.1;
+  - the mass of such a snapshot was that of the bodies in 78 of 179, over by one to four stars in 96 and by the
+    mass of the IMBH in 5; it is now that of the bodies in all of them, to single precision;
+  - an entry at the ghost coordinate entered the bound set whenever the cluster moved slower than the escape speed
+    at that distance, in 85 of 174 snapshots, and moved the centre of mass of the set by its mass fraction times
+    10⁶ lengths: 230 to 260 N-body lengths for two stars, 1.4 × 10⁴ for an IMBH;
+  - an IMBH inside such a hierarchy had trajectory rows at 10⁶ pc, 2 and 3 rows in two runs, whose wandering
+    radius about the density centre came out as 7.9 × 10⁴ and 9.6 × 10⁴ pc in place of 0.061 and 0.068 pc;
+  - in two of the runs a star of an absorbed pair stood in a snapshot with a mass and with 243 and 111 N-body
+    velocity units.
+- The IMBH products follow from the same reading. An IMBH that is a ghost of such a hierarchy has no row. One that
+  is the first star of the slot has its row at the centre of mass of its inner system, with that system's mass and
+  `in_hierarchy` set. The name on the slot's second star carries the data of another member, so an IMBH under that
+  name has no row. In a snapshot read alone with `read_conf3` an IMBH that is such a ghost has no row either; the
+  mass on the slot's first star and the bound set of such a snapshot are then those of the file as written.
+- `bound_set` admitted massless systems. A massless entry of a snapshot is a ghost, kept at rest at the ghost
+  coordinate, where its energy in the frame of the set is negative whenever the cluster moves slowly. It added no
+  mass to any sum, but the star list of the set held it (128 entries in the bound sets of the six runs), and with
+  it the star count and every unweighted statistic over those stars. A massless system is no member now and enters
+  neither start velocity of the unbinding; `min_members` therefore counts massive systems, and a set that reached
+  it only with massless ones is dissolved.
+- The second inner component of a merged hierarchy, which the binary census at the KS level and the `in_hierarchy`
+  flag of the IMBH products take to be the massive single nearest to the slot's first star, is taken only when it
+  lies no farther from that star than the slot's second star, and never for the slot of a hierarchy of a
+  hierarchy, whose further members have no position (a slot is one when its name is not minus the name of its
+  first star, the name the engine gives a first-level hierarchy). In a quadruple of two pairs the file holds no
+  such single either, and an unrelated star was taken: in five of the runs above the nearest single lies outside
+  the slot in 0 to 3 % of the slots of a first-level hierarchy. A slot without a second inner component forms no
+  binary, and both its stars are singles. The condition goes by distance: a triple caught with its outer body
+  nearer to the first star than the second inner component is refused as well, and an unrelated star inside the
+  slot of a quadruple is still taken.
+
+### Added
+
+- `Snapshot` has the field `pair_mass`, the masses of the centre-of-mass entries of the regularised pairs as the
+  file holds them (empty when unknown; the nine-argument constructor is unchanged).
+
+### Known issues
+
+- The engine, at every tag including the pinned `v2026.07.30`, does not write the members of merged hierarchies
+  above a triple with their own data, and the reader cannot restore what the file does not hold. The inner pair of
+  a triple is written at the phase it had when the hierarchy formed. In a quadruple of two pairs the second inner
+  component stands in the slot's second column with its mass, at the position of the outer pair's centre of mass
+  and under that pair's centre-of-mass name. In a hierarchy of a hierarchy the single members have no position,
+  the slot's first star stands for its inner system, and the name on the slot's second star carries the data of
+  the body that joined last. A body inside such a hierarchy is absent from the products that go by name at that
+  snapshot, or present with the data named above.
+
+## [0.15.1] — 2026-12-10
+
+### Fixed
+
+- A snapshot written while a chain regularisation is active lacked one body in every product. The engine
+  restores its chain members for `conf.3`, but tags before `v2026.07.30` wrote one of them under the name 0,
+  and the reader dropped that entry as if it were a centre-of-mass body (the known issue of 0.15.0).
+  `read_conf3` keeps the star, under the name 0, and `read_all_conf3` gives it its name back from the nearest
+  snapshots without such a star: the name that is absent from the snapshot, or that of a massless ghost of it,
+  whose mass there equals the mass of the unnamed star (the ghost then takes the absent name when exactly one
+  is absent, and is left out otherwise); without a match,
+  the one absent name of a snapshot without such a ghost, for a body whose mass changed in between. A star that
+  no name fits (equal masses beside a ghost, a changed mass beside other absent names) is left out of its
+  snapshot as before, because the products go by name; one log line gives the counts. On the runs at hand: both
+  snapshots of a 650 Myr chain run are restored and the trajectory of its IMBH has its missing row; 57 of 61
+  such snapshots across fourteen runs are restored.
+- The same engine tags wrote more than the name wrongly, which no reader can repair. The unnamed slot holds one
+  member: of the member it belongs to, the members whose own slots come before it in the engine's arrays and a
+  tight pair that the chain holds as one body, the last in the chain's order. Those earlier slots and the
+  components of such a pair were written as massless ghosts, and the data of the others of that set were not
+  written. A pair of two such ghosts is read as a massless body and no longer gives a NaN in the integrals of
+  the snapshot. In planted models with a heavy body and many pairs this is the case in three quarters of the
+  snapshots with a chain, and up to 6 % of the mass is missing from one snapshot; in the 650 Myr runs with an
+  IMBH it is the case in none. Such files are read as they are; with the engine pin of this release the files
+  are complete.
+- An IMBH whose snapshot entry is massless (a body absorbed in a merger, or a chain member whose data an older
+  file does not hold) counts as absent from that snapshot in the IMBH products. It gave a row at the engine's
+  ghost coordinate.
+
+### Changed
+
+- Engine pin `v2026.07.30` (fork). Corrections found with planted models of a heavy body and many tight pairs
+  (eight models of 257 to 281 bodies; on `v2026.07.29` three of them ended with a step-list error and one changed
+  its energy by 98 % in one snapshot interval):
+  - `conf.3` carries every member of an active chain in its own slot under its own name, and a tight pair that a
+    chain holds as one body with the masses of its components (the first two entries under "Fixed").
+  - Chain formation, absorption, reduction and termination: the perturbers of a terminated chain keep their
+    addresses when a second pair forms; a tight pair that leaves a chain together with another member is
+    re-activated instead of entering a KS pair as a component and staying a point mass for the rest of the run;
+    the members of a chain survive the termination of a pair it takes in (a star that was no member lost its
+    mass otherwise); the force of the chain's centre of mass after an absorption or reduction is formed from the
+    current member coordinates (a stale slot gave a force of 10⁹ and a chain that left at 54 velocity units);
+    the reference body of a chain is followed when it is the centre of mass of a pair; the re-activation of a
+    pair books no potential term a second time.
+  - Every run with regularised pairs: the routine that estimates how long a pair stays unperturbed predicted
+    the pair's "nearest body" from an index that is not renamed when bodies move; an index one above the last
+    body made the engine overwrite position and velocity of the first two single bodies.
+  - Runs with an IMBH: the record of `mbh.45` resolved the KS pair of the black hole by the index of its first
+    component, so that for a black hole in the second or a later pair another pair was resolved and the record
+    was written from the black hole's unresolved components.
+  A run without regularised pairs is unchanged; a run with pairs or chains differs from one of `v2026.07.29`
+  from early on (a model with twelve pairs and no chains: from the fourth energy check), and is not reproduced
+  by a restart across the pin. Seven of the eight planted models now reach their end with every name and mass in
+  place and no energy change above 1 % of the total in one snapshot interval. Open in the engine: one model
+  stops in a zero-interval test of the regular force after a chain termination; a tight pair that is the
+  nearest partner of a body when their chain ends is left unperturbed for too long; the snapshot of a quadruple
+  or higher hierarchy and of an active three- or four-body regularisation still carries members as ghosts or
+  under another name; the energy check does not see a change booked by a snapshot output between two
+  adjustments (snapshot interval below the adjustment interval).
+
+## [0.15.0] — 2026-12-10
+
+### Changed
+
+- The reference stars of the IMBH trajectory products. `imbh_trajectory` took every body of the snapshot but
+  the IMBH as "the stars": unbound bodies of a run with `escapers = "keep"`, and the other IMBHs of a run with
+  several. The reference is now the stars of the snapshot's bound set that are not IMBHs; in a run of several
+  clusters, before their coalescence, those of them that belong to the IMBH's host. Centre of mass and reference
+  velocity are taken over the frame stars: the reference stars within ten half-mass radii of their density
+  centre, without the KS partner of an IMBH. There is no return to "every other body": a snapshot without a
+  usable reference (a dissolved bound set, fewer than `bound_min_members` reference stars, no bound set above
+  `pair_sum_max_n`) has empty cells and says why.
+  On clusters of 8192 stars with an IMBH of 5 % and kept escapers the old reference put the centre of mass 50
+  to 170 pc from the cluster after 100 Myr (the rms distance of the IMBH from it was 90 pc where it is 0.28 pc),
+  made the half-mass radius 6 to 18 % too large and shifted the reference velocity by 0.5 to 2 km/s, which is
+  the size of the IMBH's own speed. The distance from the density centre changes in the third digit. On a run of
+  650 Myr with a tenth of the mass beyond ten half-mass radii at the end, the centre of mass of the other bodies lay 7.7 pc from the
+  cluster's in the median and 246 pc at most, the rms distance of the IMBH from it read 21.7 pc where it is
+  0.064 pc, and the half-mass radius was 4 % too large in the median and 9 % at the end; the rms speed of the
+  IMBH changes by 1 % there. Every IMBH run made so far keeps its escapers (the generator warns when an IMBH is
+  seeded without it), so every earlier `imbh_trajectory.csv` has these biases in the centre-of-mass columns,
+  the half-mass radius and the velocity; no run with an IMBH and the engine's removal of escapers was measured.
+- `IMBHState` and `imbh_trajectory.csv` carry the velocity of the body, the IMBH with its KS partner at their
+  centre of mass (`v_body_kms`, `body_mass_msun`), beside the IMBH's own, and the reference (`reference`,
+  `bound_status`, `n_reference`, `n_frame`, `in_hierarchy`). The IMBH's own velocity is mostly reflex motion
+  when it has a hard partner: 1.85 against 0.66 km/s rms for the body in the run with the hardest one.
+  `imbh_wandering` and `imbh_wandering.csv` have the velocity moment of the body and the number of rows behind
+  it as new columns, `v2_body_mean_km2s2` and `n_body`; it is the one to compare with a Brownian prediction.
+  Rows of an IMBH in a merged hierarchy, where it has companions and no KS partner, are left out of it. A
+  snapshot does not mark the members of an active chain: in such rows the body is the IMBH alone and its
+  velocity carries the motion about its companions. Against the centre of mass of frame stars and body together the body's speed is smaller by
+  `1 + M_body/M_frame`. `imbh_wandering` leaves out the rows without a usable reference, which changes `n` and
+  lets the windows start at the first usable row, and takes each velocity moment over the rows with a finite
+  velocity.
+- `imbh_trajectory` takes `bound_sets`, `imbh_names`, `cluster_ranges`, `host`, `coalescence_index`,
+  `compute_bound_sets`, `max_passes` and `min_members`; it computes the bound sets when none are passed. The
+  pipeline passes those of the snapshot integrals, the names and hosts of `merger_ic.toml` and the coalescence
+  index. It no longer throws for a snapshot that holds the IMBH alone or massless stars: those are rows
+  without a reference. In a run of several clusters whose record names no host for an IMBH the reference
+  before the coalescence is the bound stars of all clusters (`reference = system`, with a warning).
+
+### Fixed
+
+- `partner_name` of an IMBH in a slot of the pair listing with a negative name. Such a slot is a merged
+  hierarchy and holds its first inner component and the outer body, which are not a pair; the outer body was
+  given as the IMBH's KS partner. The row now has no partner and `in_hierarchy = true`, as has the row of an
+  IMBH that is the hierarchy's second inner component, which a snapshot lists among the single stars.
+  `in_pair` of `imbh_companions.csv` and of `imbh_pairs.csv` follows the same rule.
+
+### Known issues
+
+- While a chain regularisation is active the engine writes one of its members into `conf.3` under the name 0,
+  and the reader drops that entry as if it were a centre-of-mass body. Such a snapshot lacks one body in every
+  product, and when the body is an IMBH its trajectory has no row there: 3 of 652 snapshots of two runs of
+  650 Myr, once with the IMBH. The behaviour is older than this release and will be corrected in the engine's
+  output and in the reader.
+
+## [0.14.2] — 2026-12-10
+
+### Fixed
+
+- `bound_set` lost bound stars when unbound bodies of the snapshot carried momentum. The unbinding started in
+  the mean velocity of every system it was given and never took back a system it had removed; a bound star
+  moving against the offset between that velocity and the cluster's was removed in the first pass and stayed
+  out, with the status still `converged`. Three kinds of run are affected.
+  With `escapers = "keep"` the cluster recoils against its escapers, natal kicks above all: at a recoil of 0.2
+  to 0.4 of the cluster's velocity dispersion the set was 0.1 to 1 % of its mass short, at 1.5 it held 60 % of the
+  bound mass with a half-mass radius 25 % too small (clusters of 8192 stars over 100 Myr).
+  After a merger the unbound ejecta carry momentum although the engine removes escapers: 1.2 % of the mass
+  70 Myr into a merger of two clusters of 4096 stars, 0.1 % in a merger of three clusters of 2×10⁴.
+  Inside the stars of one progenitor of a merger, the selection behind the self-bound masses of
+  `merger_epochs`, the stripped members move with the other cluster: the self-bound mass of a progenitor was up
+  to a third too low (0.256 of the snapshot's mass where it is 0.389). The epochs themselves (contact, core
+  coalescence, dissolution, regimes) are the same on the five runs with two to five clusters that were
+  compared.
+  Single clusters with the engine's removal of escapers are unchanged: identical sets in 20 snapshots of five
+  runs, with and without stellar evolution, a tide and primordial binaries.
+  The routine now tests every system at every pass, removes the unbound members and admits the bound
+  outsiders, the two at once only when that lowers the energy of the set in its own frame, and ends at a set
+  that a further pass leaves unchanged. The first pass is made from two reference velocities, the mean velocity
+  of all systems and that of the more strongly bound half by potential; of the two results a converged one is
+  preferred to one at the pass limit and that to a dissolved one, then the one of lower energy, and the first
+  when both reach the same set or both dissolve. The second velocity does
+  not follow distant bodies, the first is the frame of a bound pair of clusters and of a system of a few
+  bodies. `converged` now states that no member has a non-negative energy and no other system a negative one.
+  Signature, keywords and the fields of `BoundSet` are as before; `bound_max_passes` holds for each start, and
+  the pass count of a result (`bound_passes` of `snapshot_integrals.csv`, the largest of them in
+  `validity.toml`) is that of the start it came from. A set that the last allowed pass leaves below
+  `bound_min_members` is reported as `dissolved`; it was reported as `pass_limit`.
+  Every product that reads a bound set changes on an affected run: bound mass, `T`, `W` and angular momentum of
+  the bound set in `snapshot_integrals.csv`; the terms and rotation measures of `angular_momentum.csv`; the
+  remnant diagnostics; `equipartition.csv`; the hard/soft scale of the binary population; the progenitor budget
+  and the merger tree; the structure, virial ratio and density profiles of each initial cluster
+  (`cluster_structure`, `per_cluster_virial`, `cluster_profiles`), which read the bound set of a progenitor's
+  stars; the virial entries, the crossing and relaxation times and the stage windows of `validity.toml`; and
+  the figures drawn from all of these. For two self-bound objects that pass each other with more kinetic energy
+  than the lesser one's binding energy the set is now the more bound object, where a stripped union of both was
+  returned.
+  Unchanged, and now stated in the documentation: the criterion holds system by system and bounds the energy of
+  a set only by `T < 2|W|`, so a converged set can have `T + W > 0` (4 of 76 converged progenitor subsets in the
+  runs compared, none of the whole-snapshot sets).
+
 ## [0.14.1] — 2026-12-08
 
 ### Fixed

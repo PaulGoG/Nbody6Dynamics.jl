@@ -146,6 +146,7 @@ include("analysis/collision_catalogue.jl")
 include("analysis/survival.jl")
 include("analysis/imbh.jl")
 include("analysis/orientation.jl")
+include("analysis/imbh_departure.jl")
 
 # ---------------------------------------------------------------------------
 # Parameter sweeps
@@ -938,10 +939,44 @@ function postprocess(
                 get(results, :stellar_evo, StellarEvolutionSnapshot[]),
                 get(results, :binary_evo, BinaryEvolutionSnapshot[]),
             )
+            # Reference stars of the IMBH products: the bound set of every snapshot
+            bh_bound_sets =
+                haskey(results, :integrals) ? BoundSet[s.bound for s in results[:integrals]] :
+                _within_pair_sum_limit(snaps_bh, pp, "Reference stars of the IMBH diagnostics") ?
+                BoundSet[bound_set(s; bound...) for s in snaps_bh] : nothing
+            bh_ranges = merger_cluster_ranges(sim_dir)
+            bh_hosts = _imbh_hosts(joinpath(sim_dir, "merger_ic.toml"))
+            bh_coalescence =
+                haskey(results, :coalescence) ? something(results[:coalescence].index, 0) : 0
             bh_bodies = NamedTuple[]
-            for imbh_name in imbh_names
+            bh_field = _departure_field(get(results, :diagnostics, nothing))
+            for (k_bh, imbh_name) in enumerate(imbh_names)
                 @info "IMBH diagnostics of body $imbh_name..."
-                traj = imbh_trajectory(snaps_bh, imbh_name; _centre_keywords(pp)...)
+                length(bh_ranges) ≥ 2 &&
+                    !(1 ≤ bh_hosts[k_bh] ≤ length(bh_ranges)) &&
+                    @warn "IMBH $imbh_name: merger_ic.toml names no host cluster among the " *
+                          "$(length(bh_ranges)) clusters; before their coalescence its reference " *
+                          "is the bound stars of all of them"
+                # Above the pair-sum limit no bound set is computed: rows without a reference
+                bh_reference = (;
+                    bound_sets = bh_bound_sets,
+                    compute_bound_sets = false,
+                    imbh_names,
+                    cluster_ranges = isempty(bh_ranges) ? nothing : bh_ranges,
+                    host = bh_hosts[k_bh] ≤ length(bh_ranges) ? bh_hosts[k_bh] : 0,
+                    coalescence_index = bh_coalescence,
+                    bound...,
+                )
+                traj =
+                    imbh_trajectory(snaps_bh, imbh_name; bh_reference..., _centre_keywords(pp)...)
+                dep = imbh_departure(
+                    snaps_bh,
+                    imbh_name;
+                    bh_reference...,
+                    external_field = bh_field,
+                    beyond_factor = pp.imbh_beyond_factor,
+                    _centre_keywords(pp)...,
+                )
                 comp = imbh_companions(
                     snaps_bh,
                     imbh_name;
@@ -956,7 +991,13 @@ function postprocess(
                     gw_events = bh_gw,
                     tstar_myr = bh_tstar,
                 )
-                m_eff = _imbh_core_effective_mass(snaps_bh, imbh_name, traj)
+                m_eff = _imbh_core_effective_mass(
+                    snaps_bh,
+                    imbh_name,
+                    traj;
+                    bh_reference...,
+                    _centre_keywords(pp)...,
+                )
                 wandering =
                     vcat(imbh_wandering(traj), imbh_wandering(traj; frame = :centre_of_mass))
                 bh_summary = imbh_companion_summary(comp)
@@ -970,6 +1011,7 @@ function postprocess(
                         summary = bh_summary,
                         events = bh_events,
                         m_eff_msun = m_eff,
+                        departure = dep,
                     ),
                 )
                 @info "IMBH $imbh_name: $(length(traj)) states, bound companion in " *
@@ -1480,6 +1522,14 @@ function _finish_pipeline_phases(
             joinpath(products_dir, "imbh_summary.csv"),
             NamedTuple[merge((imbh_name = b.name,), b.summary) for b in bh.bodies],
         )
+        write_imbh_departure(
+            joinpath(products_dir, "imbh_departure.csv"),
+            [(b.name, b.departure.rows) for b in bh.bodies],
+        )
+        write_imbh_departure_summary(
+            joinpath(products_dir, "imbh_departure_summary.csv"),
+            IMBHDepartureSummary[b.departure.summary for b in bh.bodies],
+        )
         write_imbh_events(
             joinpath(products_dir, "imbh_events.csv"),
             Tuple{Int,Vector{_IMBHEventRow}}[(b.name, b.events) for b in bh.bodies],
@@ -1893,6 +1943,8 @@ export stellar_type_epochs
 export effective_mass, brownian_rms_plummer, brownian_rms_core
 export write_imbh_trajectory, write_imbh_wandering, write_imbh_companions, write_imbh_events
 export write_imbh_summary
+export imbh_departure, IMBHDepartureRow, IMBHDepartureSummary, write_imbh_departure
+export write_imbh_departure_summary
 export IMBHPair, imbh_pairs, imbh_pair_summary, write_imbh_pairs
 export imbh_pair_hardening, hardening_rate_dimensionless, write_imbh_pair_hardening
 export CalibrationRow, CalibrationTable, CalibratedEstimate, load_calibration, calibrated

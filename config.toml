@@ -3,7 +3,7 @@
 [install]
 enabled        = false           # clone and build the engine before running
 source_url     = "https://github.com/PaulGoG/Nbody6PPGPU-beijing.git"
-ref            = "v2026.07.29"   # backend commit, tag, or branch checked out after cloning; "" = default branch
+ref            = "v2026.07.31"   # backend commit, tag, or branch checked out after cloning; "" = default branch
 install_dir    = "backend/Nbody6PPGPU-beijing"   # nonempty
 reinstall      = false
 clean_build    = true
@@ -137,6 +137,7 @@ collision_catalogue  = true         # write collision_catalogue.csv when coll.13
 tde                  = true         # write tde_events.csv when the stdout carries TDE lines
 binary_survival      = false        # write binary_survival.csv and binary_incidence.csv; needs binary_spans
 imbh                 = true         # IMBH diagnostics when the run seeded an IMBH; inert otherwise
+imbh_beyond_factor   = 10.0         # ≥ 5; half-mass radii beyond which an IMBH is judged by the departure test
 validity                  = true          # write validity.toml and validity_snapshots.csv
 validity_interval_de      = 1.0e-4        # > 0; per-interval |DE| above which an interval is flagged
 validity_cumulative_de    = 1.0e-3        # > 0; |DETOT| / max(ZKIN, |E|) at the start above which the run is flagged

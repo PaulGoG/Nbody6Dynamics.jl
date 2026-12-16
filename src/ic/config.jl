@@ -1014,8 +1014,10 @@ booked and its mass removed (engine line `TDE`).
   Jeans equation with the black hole's potential, as for a seeded IMBH) or
   `"rigid"` (velocities unchanged)
 
-Requires `orbit_mode = "single"` (the cluster at the origin) and no external
-field (`tidal.kz14 = 0`).
+Requires `orbit_mode = "single"` (the cluster at the origin), no external
+field (`tidal.kz14 = 0`) and no seeded IMBH ([`IMBHSpec`](@ref)): the static
+black hole does not recoil, and the engine treats every single body that reaches
+the capture radius as a star.
 """
 Base.@kwdef struct MBHSpec
     mass_msun::Float64 = NaN
@@ -1626,7 +1628,7 @@ function load_merger_config(path::AbstractString)::MergerConfig
     _validate_imbh_configuration(clusters, nbody6, stellar)
     mbh_raw = _section_table(m, "mbh", "merger.mbh")
     mbh = isempty(mbh_raw) ? nothing : _parse_section(MBHSpec, mbh_raw, "merger.mbh")
-    mbh === nothing || _validate_mbh(mbh, orbit_mode, stellar, tidal, nbody6)
+    mbh === nothing || _validate_mbh(mbh, clusters, orbit_mode, stellar, tidal, nbody6)
 
     return MergerConfig(
         clusters,
@@ -1650,6 +1652,7 @@ out the advisory warning of the loader (the partial-disruption fits beside a fix
 """
 function _validate_mbh(
     b::MBHSpec,
+    clusters::AbstractVector{ClusterSpec},
     orbit_mode::AbstractString,
     stellar::StellarSpec,
     tidal::TidalSpec,
@@ -1700,6 +1703,15 @@ function _validate_mbh(
     tidal.kz14 == 0 || _config_error(
         "merger.mbh",
         "needs an isolated cluster (merger.tidal.kz14 = 0); got kz14 = $(tidal.kz14)",
+    )
+    # The engine takes every named single body for a star that the static black hole can
+    # disrupt (`MBHCHECK`), a seeded IMBH included, and the hole does not recoil from it
+    k_imbh = findfirst(c -> c.imbh !== nothing, clusters)
+    k_imbh === nothing || _config_error(
+        "merger.mbh",
+        "cannot be combined with a seeded IMBH (merger.cluster$k_imbh.imbh): the static black " *
+        "hole neither recoils from a massive body nor merges with it, and the engine would remove " *
+        "the IMBH like a star at the capture radius; remove one of the two tables",
     )
     haskey(nbody6.kz, 44) &&
         _config_error("merger.nbody6.kz", "KZ(44) is set by [merger.mbh]; remove the override")
@@ -2158,6 +2170,28 @@ function _validate_stellar_options(s::StellarSpec)
     return nothing
 end
 
+"""
+    _validate_table_options(p::Nbody6ParameterSpec)
+
+Refuses the `kz` overrides that only a table of the merger file may set, since the engine
+reads input lines with them that the table writes: `KZ(24)` = 1 or 3 (a seeded IMBH,
+`[merger.cluster<i>.imbh]`) and `KZ(44) > 0` (the static black hole, `[merger.mbh]`).
+Other values of `KZ(24)` are no IMBH route (2 is read by `instar.F`) and stay admitted.
+"""
+function _validate_table_options(p::Nbody6ParameterSpec)
+    get(p.kz, 24, 0) in (1, 3) && _config_error(
+        "merger.nbody6.kz",
+        "KZ(24) is set by the IMBH route; remove the override (KZ(24) = $(p.kz[24]) alone leaves " *
+        "the engine without the IMBH input it reads: seed the IMBH with [merger.cluster<i>.imbh])",
+    )
+    get(p.kz, 44, 0) > 0 && _config_error(
+        "merger.nbody6.kz",
+        "KZ(44) is set by [merger.mbh]; remove the override (KZ(44) = $(p.kz[44]) alone leaves the " *
+        "engine without the &INMBH namelist it reads)",
+    )
+    return nothing
+end
+
 """Fail-fast bounds of `[merger.nbody6]`: positive tolerances, non-negative step factors and derivable entries, a known `preset` and its restrictions, `kz16` in 0–3."""
 function _validate_nbody6(p::Nbody6ParameterSpec)
     p.qe > 0 || _config_error("merger.nbody6.qe", "must be > 0; got $(p.qe)")
@@ -2234,6 +2268,7 @@ function _validate_nbody6(p::Nbody6ParameterSpec)
     for (i, v) in p.kz
         1 ≤ i ≤ 50 || _config_error("merger.nbody6.kz", "index must be within 1–50; got $i")
     end
+    _validate_table_options(p)
     get(p.kz, 18, 0) ≥ 2 && _config_error(
         "merger.nbody6.kz",
         "must not set KZ(18) ≥ 2: it runs the engine's primordial-triple generator on the dat.10 " *

@@ -1763,6 +1763,7 @@ end
     )
     @test_throws ArgumentError nd._validate_mbh(
         cfg.mbh,
+        cfg.clusters,
         "kepler",
         cfg.stellar,
         cfg.tidal,
@@ -1770,11 +1771,86 @@ end
     )
     @test_throws ArgumentError nd._validate_mbh(
         cfg.mbh,
+        cfg.clusters,
         "single",
         cfg.stellar,
         nd.TidalSpec(; kz14 = 1),
         cfg.nbody6,
     )
+    # a seeded IMBH beside the static black hole: refused, whatever its placement and route;
+    # each of the two alone is accepted
+    hole = "mass_msun = 100.0\nr_acc_pc = 1.0e-3"
+    for imbh in (
+        "mass = 12.0",
+        "mass = 12.0\nplacement = \"offset\"\noffset = [0.5, 0.0, 0.0]",
+        "mass_fraction = 0.04\n[merger.nbody6]\nimbh_route = \"flag\"",
+    )
+        with_imbh = "\n[merger.cluster1.imbh]\n$imbh\n"
+        @test_throws r"merger\.mbh cannot be combined with a seeded IMBH \(merger\.cluster1\.imbh\)" nd.load_merger_config(
+            mbh_config(hole; extra = with_imbh),
+        )
+        alone = nd.load_merger_config(mbh_config(""; extra = with_imbh))
+        @test alone.mbh === nothing && alone.clusters[1].imbh !== nothing
+    end
+    # the options whose input lines a table writes: no override sets them, with or without the table
+    # of the other black hole; KZ(24) = 2 is no IMBH route
+    with_kz(line) = "\n[merger.nbody6.kz]\n$line\n"
+    @test_throws r"KZ\(44\) is set by \[merger\.mbh\]" nd.load_merger_config(
+        mbh_config(""; extra = with_kz("44 = 1")),
+    )
+    @test_throws r"KZ\(44\) is set by \[merger\.mbh\]" nd.load_merger_config(
+        mbh_config(""; extra = "\n[merger.cluster1.imbh]\nmass = 12.0\n" * with_kz("44 = 1")),
+    )
+    for route in (1, 3), table in ("", hole)
+        @test_throws r"KZ\(24\) is set by the IMBH route" nd.load_merger_config(
+            mbh_config(table; extra = with_kz("24 = $route")),
+        )
+    end
+    for harmless in ("24 = 0", "24 = 2", "44 = 0")
+        @test nd.load_merger_config(mbh_config(""; extra = with_kz(harmless))) isa nd.MergerConfig
+    end
+    # the writer of the input refuses them too
+    resolved = nd.resolve_nbody6_parameters(cfg.nbody6, cfg.clusters, [1:400], 400, 1.0)
+    an_imbh = (route = :flag, names = [400], dtbh_nb = 0.25)
+    a_hole = (
+        mass_msun = 100.0,
+        softening_pc = 0.0,
+        rtmode = 2,
+        r_acc_pc = 1.0e-3,
+        beta_full = 1.0,
+        ipart = 0,
+    )
+    write_inp(; kw...) = nd.generate_merger_inp(
+        joinpath(mktempdir(), "w.inp"),
+        400,
+        1.0,
+        0.6;
+        nbody6 = resolved,
+        stellar = cfg.stellar,
+        kw...,
+    )
+    write_inp(; imbh = an_imbh)
+    write_inp(; mbh = a_hole)
+    @test_throws r"cannot be combined with a seeded IMBH" write_inp(; imbh = an_imbh, mbh = a_hole)
+    with_override(i, v) = nd.Nbody6ParameterSpec(;
+        (f => getfield(resolved, f) for f in fieldnames(nd.Nbody6ParameterSpec))...,
+        kz = Dict(i => v),
+    )
+    for (i, v) in ((24, 1), (24, 3), (44, 1))
+        @test_throws Regex("KZ\\($i\\) is set by") write_inp(; nbody6 = with_override(i, v))
+    end
+    # beside the argument no override of its option at all: 0 would leave its lines in the file
+    for v in 0:3
+        @test_throws r"KZ\(24\) is set by" write_inp(;
+            nbody6 = with_override(24, v),
+            imbh = an_imbh,
+        )
+    end
+    for v in 0:1
+        @test_throws r"KZ\(44\) is set by" write_inp(; nbody6 = with_override(44, v), mbh = a_hole)
+    end
+    write_inp(; nbody6 = with_override(24, 0), mbh = a_hole)
+    write_inp(; nbody6 = with_override(44, 0), imbh = an_imbh)
     # an empty table is no black hole: KZ(44) = 0 and no namelist
     plain = mktempdir()
     cfg0 = nd.load_merger_config(mbh_config(""))

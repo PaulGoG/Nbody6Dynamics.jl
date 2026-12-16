@@ -11,13 +11,13 @@
 
 Configuration for the Nbody6++ source installation phase.
 Controls git clone, the checked-out reference (`ref`: commit, tag, or
-branch of the backend; the default is the fork tag `v2026.07.29`), reinstall
+branch of the backend; the default is the fork tag `v2026.07.31`), reinstall
 behaviour, and clean builds.
 """
 Base.@kwdef struct InstallConfig
     enabled::Bool = true
     source_url::String = "https://github.com/PaulGoG/Nbody6PPGPU-beijing.git"
-    ref::String = "v2026.07.29"   # validated engine tag (the fork's main branch on upstream v2026.07); "" = clone default branch
+    ref::String = "v2026.07.31"   # validated engine tag (the fork's main branch on upstream v2026.07); "" = clone default branch
     install_dir::String = joinpath("backend", "Nbody6PPGPU-beijing")
     reinstall::Bool = false
     clean_build::Bool = true
@@ -277,6 +277,8 @@ bound set.
 - `imbh`: IMBH diagnostics when `output/merger_ic.toml` records a seeded IMBH
   (`imbh_trajectory.csv`, `imbh_wandering.csv`, `imbh_companions.csv`,
   `imbh_summary.csv`, `imbh_events.csv`); inert otherwise
+- `imbh_beyond_factor`: an IMBH farther from the cluster than this many half-mass radii is
+  judged by the departure test (finite, ≥ 5)
 - `population_q_min`: mass-ratio limit of the q-restricted fraction; 0 < q_min < 1
 - `population_m1_min`, `population_m1_max`: primary-mass window of the q-restricted
   fraction [M☉], by default 0.47–0.76 (Milone et al. 2012,
@@ -384,6 +386,7 @@ Base.@kwdef struct PostprocessConfig
     tde::Bool = true
     binary_survival::Bool = false
     imbh::Bool = true
+    imbh_beyond_factor::Float64 = 10.0
     validity::Bool = true
     validity_interval_de::Float64 = 1.0e-4
     validity_cumulative_de::Float64 = 1.0e-3
@@ -716,7 +719,8 @@ time_myr(h::SnapshotHeader) = time_nb(h) * tscale(h)
 # ---------------------------------------------------------------------------
 
 """
-    Snapshot(header, name, mass, pos, vel, rho, phi[, npairs = 0, pair_name = Int32[]])
+    Snapshot(header, name, mass, pos, vel, rho, phi[, npairs = 0, pair_name = Int32[],
+             pair_mass = Float32[]])
 
 Stars of a single conf.3 snapshot. Positions and velocities are stored
 column-major: `pos[:, i]` gives star i. The engine's centre-of-mass entries of
@@ -724,9 +728,13 @@ regularised pairs are not part of the snapshot; the components of the
 `npairs` regularised pairs are the first `2npairs` stars, pair k being stars
 `2k − 1` and `2k` (see [`pair_indices`](@ref)). `pair_name[k]` is the name of
 pair k's centre-of-mass entry: negative for a hierarchical merger, whose
-stars 2k − 1 and 2k are an inner component and the outer body rather than a
-pair; empty when unknown. `rho` and `phi` are empty when the file does not
-carry them.
+star 2k − 1 is an inner component and star 2k the outer body, or the other
+inner component when the outer body is a pair (the engine names it minus the
+name of star 2k − 1; any other negative name is read as a hierarchy of a
+hierarchy); empty when unknown. `pair_mass[k]` is the mass of that entry as the file
+holds it (for a pair that the engine integrates, the mass of everything the
+pair stands for); empty when unknown. `rho` and `phi` are empty when
+the file does not carry them.
 
 Throws `DimensionMismatch` when the arrays disagree in length and
 `ArgumentError` when `2npairs` exceeds the number of stars.
@@ -741,6 +749,7 @@ struct Snapshot
     phi::Vector{Float32}      # potential       (empty if unavailable)
     npairs::Int               # regularised pairs; components are stars 1:2npairs
     pair_name::Vector{Int32}  # names of the pairs' centre-of-mass entries (empty if unknown)
+    pair_mass::Vector{Float32}  # masses of those entries as written (empty if unknown)
 
     function Snapshot(
         header,
@@ -752,6 +761,7 @@ struct Snapshot
         phi,
         npairs::Integer = 0,
         pair_name = Int32[],
+        pair_mass = Float32[],
     )
         n = length(name)
         length(mass) == n ||
@@ -767,7 +777,10 @@ struct Snapshot
         isempty(pair_name) ||
             length(pair_name) == npairs ||
             throw(DimensionMismatch("pair_name has $(length(pair_name)) entries for $npairs pairs"))
-        return new(header, name, mass, pos, vel, rho, phi, Int(npairs), pair_name)
+        isempty(pair_mass) ||
+            length(pair_mass) == npairs ||
+            throw(DimensionMismatch("pair_mass has $(length(pair_mass)) entries for $npairs pairs"))
+        return new(header, name, mass, pos, vel, rho, phi, Int(npairs), pair_name, pair_mass)
     end
 end
 

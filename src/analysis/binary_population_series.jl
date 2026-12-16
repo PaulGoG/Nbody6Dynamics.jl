@@ -176,11 +176,23 @@ massive component, if any, counting as a single.
 At a level the stars of a snapshot form systems. Level `:ks` takes the KS
 pairs (stars 2k − 1 and 2k) whose centre-of-mass name is positive. A KS slot
 with a negative name is a merged hierarchy: star 2k − 1 is the first component
-of the inner binary, star 2k the outer body, and the second inner component is
-written among the single stars; the binary is then (2k − 1, j), j the star
-nearest to 2k − 1 (Euclidean distance, ties to the lower index) among the
-massive stars that are not KS components, counted in `n_hierarchies`, and the
-outer body 2k is a single. Level `:bound` takes the pairs of
+of the inner binary. When the body that joined this binary first is a star, it
+is star 2k, a single here, and the second inner component j stands among the
+single stars; when it is a pair, that pair has a slot of its own and j is star
+2k. The binary is (2k − 1, j), counted in `n_hierarchies`. In a slot whose
+members all have their own data (a triple, and every hierarchy of an engine from
+fork tag v2026.07.32 on) the mass of the slot's entry less that of its two stars
+decides: it is the mass of j in the first case and that of the outer pair in the
+second (where it is neither, the criterion by distance below holds); above the first level of a hierarchy, where the entry includes further
+bodies, the nearer of the two candidates is taken. In any other slot j is the
+star nearest to 2k − 1 (Euclidean distance, ties to the lower index) among the
+massive stars that are not KS components, when it lies no farther from 2k − 1
+than star 2k does: a criterion by distance for the quadruple of two pairs of an
+earlier engine, whose second inner component the file does not hold among the
+singles (it can accept an unrelated star inside the slot). The slot of a
+hierarchy of a hierarchy (a name that is not minus the name of star 2k − 1) has
+no second inner component with a position in such a file. A slot without one
+forms no binary, and both its stars are singles. Level `:bound` takes the pairs of
 [`bound_pairs`](@ref); the inner pair of a stable triple is a binary and its
 outer body a single. Every other star is a single. A binary has the mass m₁ + m₂ and the position
 of its centre of mass; its primary is the heavier component and
@@ -605,10 +617,9 @@ function _bpop_components(
                 push!(hierarchy, false)
                 continue
             end
-            # Merged hierarchy: 2k − 1 is the first inner component, 2k the
-            # outer body (a single); the second inner component is the nearest
-            # massive star outside the KS slots
-            j = _bpop_nearest_single(snap, a, n_ks, claimed)
+            # Merged hierarchy: 2k − 1 is the first inner component; the second
+            # one stands among the singles, or in 2k when the outer body is a pair
+            j = _bpop_second_inner(snap, p, n_ks, claimed)
             (j == 0 || !massive(a, j)) && continue
             claimed[j] = true
             push!(comps, (a, j))
@@ -627,13 +638,62 @@ function _bpop_components(
     return comps, hierarchy
 end
 
+# Column of the second inner component of the merged hierarchy in slot `p` of the pair
+# listing, 0 when the file does not hold it. The candidate among the single stars is the
+# massive, unclaimed one nearest to the slot's first star, `j`.
+#
+# A slot whose members all have their own data (`_holds_members`, the engine from fork tag
+# v2026.07.32) has the component in `j` when the body that joined the inner pair first is a
+# star, which then stands in the slot's second column, and in the second column when that body
+# is a pair, which has a slot of its own. In a first-level hierarchy the masses decide: the
+# mass of the slot's entry less that of its two stars is the mass of the component among the
+# single stars or that of the outer pair. The nearest single star and the nearest pair of
+# that mass are compared by their distance from the first star (models with equal masses can
+# have both). Above the first level, where the entry includes further bodies, the nearer of
+# `j` and the second column is taken.
+#
+# In every other slot, and where no mass fits, the component is `j` when it lies no farther
+# from the first star than the second column does, and a hierarchy of a hierarchy has none.
+# The condition is a criterion by geometry, for the quadruple of two pairs, whose second inner
+# component earlier engines write into the slot's second column under the name of the outer
+# pair's centre of mass, so that the nearest single is an unrelated star; a quadruple with an
+# unrelated star inside the slot escapes it.
+function _bpop_second_inner(snap::Snapshot, p::Int, n_ks::Int, claimed::BitVector)::Int
+    a, b = 2p - 1, 2p
+    deep = _is_deep_slot(snap, p)
+    own = _holds_members(snap, p)
+    (deep && !own) && return 0
+    d2(i, k) = sum(d -> (Float64(snap.pos[d, i]) - Float64(snap.pos[d, k]))^2, 1:3)
+    if own && !deep
+        rest = Float64(snap.pair_mass[p]) - Float64(snap.mass[a]) - Float64(snap.mass[b])
+        is_rest(m) = abs(Float64(m) - rest) ≤ _MASS_CLOSURE * snap.pair_mass[p]
+        j = _bpop_nearest_single(snap, a, n_ks, claimed; accept = is_rest)
+        d_pair = minimum(
+            q -> q != p && is_rest(snap.pair_mass[q]) ? d2(a, 2q - 1) : Inf,
+            1:(snap.npairs),
+        )
+        d_single = j == 0 ? Inf : d2(a, j)
+        min(d_pair, d_single) < Inf && return d_pair < d_single ? b : j
+    end
+    j = _bpop_nearest_single(snap, a, n_ks, claimed)
+    j != 0 && d2(a, j) ≤ d2(a, b) && return j
+    return own && deep ? b : 0
+end
+
 # Index of the massive, unclaimed star beyond the KS components (index > n_ks)
-# nearest to star `a` in the Float64 positions, ties to the lower index; 0 when none.
-function _bpop_nearest_single(snap::Snapshot, a::Int, n_ks::Int, claimed::BitVector)::Int
+# nearest to star `a` in the Float64 positions, ties to the lower index, among those whose
+# mass fulfils `accept`; 0 when none.
+function _bpop_nearest_single(
+    snap::Snapshot,
+    a::Int,
+    n_ks::Int,
+    claimed::BitVector;
+    accept = Returns(true),
+)::Int
     best = 0
     d_best = Inf
     @inbounds for j in (n_ks + 1):length(snap.mass)
-        (snap.mass[j] == 0 || claimed[j]) && continue
+        (snap.mass[j] == 0 || claimed[j] || !accept(snap.mass[j])) && continue
         d2 = 0.0
         for d in 1:3
             d2 += (Float64(snap.pos[d, j]) - Float64(snap.pos[d, a]))^2

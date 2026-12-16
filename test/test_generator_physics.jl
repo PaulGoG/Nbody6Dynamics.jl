@@ -404,10 +404,27 @@ end
         @test_throws r"merger.mbh.mass_msun must be finite and > 0" generate_merger_ic(
             rebuilt(plain; mbh = MBHSpec(mass_msun = -100.0)),
         )
+        # a configuration built in code with both black holes is refused as by the loader
+        @test_throws r"merger.mbh cannot be combined with a seeded IMBH" generate_merger_ic(
+            rebuilt(
+                plain;
+                clusters = [
+                    ClusterSpec(
+                        N = 200,
+                        rbar = 1.0,
+                        profile = PlummerProfile(),
+                        imf = EqualMassIMF(1.0),
+                        imbh = IMBHSpec(mass = 40.0),
+                    ),
+                ],
+                mbh = MBHSpec(mass_msun = 100.0, r_acc_pc = 1.0e-3),
+            ),
+        )
         # the advisory warning of the static black hole stays with the loader
         fixed_partial = MBHSpec(mass_msun = 100.0, r_acc_pc = 1.0e-3, partial = "gamma43")
         check_mbh(; kw...) = nd._validate_mbh(
             fixed_partial,
+            plain.clusters,
             plain.orbit_mode,
             plain.stellar,
             plain.tidal,

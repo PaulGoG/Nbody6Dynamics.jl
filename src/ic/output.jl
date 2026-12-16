@@ -432,7 +432,8 @@ of `KZ(27) = 3` on either route; a smaller final `KZ(27)` is refused.
 places the static black hole of `[merger.mbh]` (engine fork ≥ v2026.07.13):
 `KZ(44) = 1` and, after the IMBH input, the namelist `&INMBH` with `MBH`,
 `EPSPC`, `RTMODE` (1 stellar radii, 2 fixed), `RACCRPC`, `FACC` (`facc`,
-default 0: no growth; fork ≥ v2026.07.17), `BETAF` and `IPART`.
+default 0: no growth; fork ≥ v2026.07.17), `BETAF` and `IPART`. It cannot be
+combined with `imbh`.
 
 # Key settings
 - `nbody6`: resolved [`Nbody6ParameterSpec`](@ref); obtain it from
@@ -468,6 +469,23 @@ function generate_merger_inp(
 )
     _assert_resolved(nbody6)
     _validate_tidal(tidal)
+    _validate_table_options(nbody6)
+    (imbh !== nothing && mbh !== nothing) && throw(
+        ArgumentError(
+            "generate_merger_inp: a static black hole (mbh) cannot be combined with a seeded IMBH " *
+            "(imbh): it does not recoil, and the engine would treat the IMBH as a star to capture",
+        ),
+    )
+    # An override beside the argument, whatever its value, could switch the option off while its
+    # input lines are written
+    for (argument, index, given) in (("imbh", 24, imbh !== nothing), ("mbh", 44, mbh !== nothing))
+        (given && haskey(nbody6.kz, index)) && throw(
+            ArgumentError(
+                "generate_merger_inp: KZ($index) is set by the argument $argument; remove the " *
+                "override of nbody6.kz",
+            ),
+        )
+    end
     nbin0 ≥ 0 || throw(ArgumentError("nbin0 must be ≥ 0; got $nbin0"))
     kz14 = tidal.kz14
     kz = zeros(Int, 50)
@@ -1243,8 +1261,15 @@ function generate_merger_ic(
     # Checks of the loader a configuration built in code has not met: the static black
     # hole (its advisory warning stays with the loader), and the member template of a
     # complex, which carries no IMBH
-    cfg.mbh === nothing ||
-        _validate_mbh(cfg.mbh, cfg.orbit_mode, cfg.stellar, cfg.tidal, cfg.nbody6; warn = false)
+    cfg.mbh === nothing || _validate_mbh(
+        cfg.mbh,
+        cfg.clusters,
+        cfg.orbit_mode,
+        cfg.stellar,
+        cfg.tidal,
+        cfg.nbody6;
+        warn = false,
+    )
     (complex_mode && cfg.clusters[1].imbh !== nothing) && throw(
         ArgumentError(
             "generate_merger_ic: the member template of a cluster complex takes no IMBH " *
