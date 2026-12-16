@@ -432,7 +432,8 @@ of `KZ(27) = 3` on either route; a smaller final `KZ(27)` is refused.
 places the static black hole of `[merger.mbh]` (engine fork ≥ v2026.07.13):
 `KZ(44) = 1` and, after the IMBH input, the namelist `&INMBH` with `MBH`,
 `EPSPC`, `RTMODE` (1 stellar radii, 2 fixed), `RACCRPC`, `FACC` (`facc`,
-default 0: no growth; fork ≥ v2026.07.17), `BETAF` and `IPART`.
+default 0: no growth; fork ≥ v2026.07.17), `BETAF` and `IPART`. It cannot be
+combined with `imbh`.
 
 # Key settings
 - `nbody6`: resolved [`Nbody6ParameterSpec`](@ref); obtain it from
@@ -468,6 +469,13 @@ function generate_merger_inp(
 )
     _assert_resolved(nbody6)
     _validate_tidal(tidal)
+    _validate_table_options(nbody6)
+    (imbh !== nothing && mbh !== nothing) && throw(
+        ArgumentError(
+            "generate_merger_inp: a static black hole (mbh) cannot be combined with a seeded IMBH " *
+            "(imbh): it does not recoil, and the engine would treat the IMBH as a star to capture",
+        ),
+    )
     nbin0 ≥ 0 || throw(ArgumentError("nbin0 must be ≥ 0; got $nbin0"))
     kz14 = tidal.kz14
     kz = zeros(Int, 50)

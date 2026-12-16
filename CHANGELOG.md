@@ -10,7 +10,12 @@ entries say so.
 
 - `[merger.mbh]` together with a seeded IMBH (`[merger.cluster<i>.imbh]`) is refused, in the loader and in
   `generate_merger_ic`. The combination was accepted before, although the fixed black hole does not recoil from
-  the IMBH and the engine would have disrupted the IMBH like a star at the capture radius.
+  the IMBH and the engine would have removed the IMBH like a star at the capture radius. `generate_merger_inp`
+  refuses the two arguments `imbh` and `mbh` together.
+- A `kz` override of `KZ(24)` = 1 or 3, or of `KZ(44)` > 0, is refused in every configuration. Only
+  `[merger.cluster<i>.imbh]` and `[merger.mbh]` write the input lines that the engine reads with these options;
+  an override without the table gave an input file that the engine could not read. It was refused before only
+  beside the table of the same option.
 
 ## [0.16.1] — 2026-12-15
 

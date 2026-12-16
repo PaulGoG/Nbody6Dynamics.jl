@@ -1792,6 +1792,51 @@ end
         alone = nd.load_merger_config(mbh_config(""; extra = with_imbh))
         @test alone.mbh === nothing && alone.clusters[1].imbh !== nothing
     end
+    # the options whose input lines a table writes: no override sets them, with or without the table
+    # of the other black hole; KZ(24) = 2 is no IMBH route
+    with_kz(line) = "\n[merger.nbody6.kz]\n$line\n"
+    @test_throws r"KZ\(44\) is set by \[merger\.mbh\]" nd.load_merger_config(
+        mbh_config(""; extra = with_kz("44 = 1")),
+    )
+    @test_throws r"KZ\(44\) is set by \[merger\.mbh\]" nd.load_merger_config(
+        mbh_config(""; extra = "\n[merger.cluster1.imbh]\nmass = 12.0\n" * with_kz("44 = 1")),
+    )
+    for route in (1, 3), table in ("", hole)
+        @test_throws r"KZ\(24\) is set by the IMBH route" nd.load_merger_config(
+            mbh_config(table; extra = with_kz("24 = $route")),
+        )
+    end
+    for harmless in ("24 = 0", "24 = 2", "44 = 0")
+        @test nd.load_merger_config(mbh_config(""; extra = with_kz(harmless))) isa nd.MergerConfig
+    end
+    # the writer of the input refuses them too
+    resolved = nd.resolve_nbody6_parameters(cfg.nbody6, cfg.clusters, [1:400], 400, 1.0)
+    an_imbh = (route = :flag, names = [400], dtbh_nb = 0.25)
+    a_hole = (
+        mass_msun = 100.0,
+        softening_pc = 0.0,
+        rtmode = 2,
+        r_acc_pc = 1.0e-3,
+        beta_full = 1.0,
+        ipart = 0,
+    )
+    write_inp(; kw...) = nd.generate_merger_inp(
+        joinpath(mktempdir(), "w.inp"),
+        400,
+        1.0,
+        0.6;
+        nbody6 = resolved,
+        stellar = cfg.stellar,
+        kw...,
+    )
+    write_inp(; imbh = an_imbh)
+    write_inp(; mbh = a_hole)
+    @test_throws r"cannot be combined with a seeded IMBH" write_inp(; imbh = an_imbh, mbh = a_hole)
+    for (i, v, message) in ((24, 3, r"KZ\(24\) is set by"), (44, 1, r"KZ\(44\) is set by"))
+        fields = (f => getfield(resolved, f) for f in fieldnames(nd.Nbody6ParameterSpec))
+        overridden = nd.Nbody6ParameterSpec(; fields..., kz = Dict(i => v))
+        @test_throws message write_inp(; nbody6 = overridden)
+    end
     # an empty table is no black hole: KZ(44) = 0 and no namelist
     plain = mktempdir()
     cfg0 = nd.load_merger_config(mbh_config(""))
