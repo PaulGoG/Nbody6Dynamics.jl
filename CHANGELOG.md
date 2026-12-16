@@ -15,7 +15,8 @@ entries say so.
 - A `kz` override of `KZ(24)` = 1 or 3, or of `KZ(44)` > 0, is refused in every configuration. Only
   `[merger.cluster<i>.imbh]` and `[merger.mbh]` write the input lines that the engine reads with these options;
   an override without the table gave an input file that the engine could not read. It was refused before only
-  beside the table of the same option.
+  beside the table of the same option. `generate_merger_inp` refuses every override of the two indices beside
+  its argument `imbh` or `mbh`, as the loader does beside the tables.
 
 ## [0.16.1] — 2026-12-15
 

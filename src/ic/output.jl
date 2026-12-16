@@ -476,6 +476,16 @@ function generate_merger_inp(
             "(imbh): it does not recoil, and the engine would treat the IMBH as a star to capture",
         ),
     )
+    # An override beside the argument, whatever its value, could switch the option off while its
+    # input lines are written
+    for (argument, index, given) in (("imbh", 24, imbh !== nothing), ("mbh", 44, mbh !== nothing))
+        (given && haskey(nbody6.kz, index)) && throw(
+            ArgumentError(
+                "generate_merger_inp: KZ($index) is set by the argument $argument; remove the " *
+                "override of nbody6.kz",
+            ),
+        )
+    end
     nbin0 ≥ 0 || throw(ArgumentError("nbin0 must be ≥ 0; got $nbin0"))
     kz14 = tidal.kz14
     kz = zeros(Int, 50)

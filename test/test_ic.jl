@@ -1832,11 +1832,25 @@ end
     write_inp(; imbh = an_imbh)
     write_inp(; mbh = a_hole)
     @test_throws r"cannot be combined with a seeded IMBH" write_inp(; imbh = an_imbh, mbh = a_hole)
-    for (i, v, message) in ((24, 3, r"KZ\(24\) is set by"), (44, 1, r"KZ\(44\) is set by"))
-        fields = (f => getfield(resolved, f) for f in fieldnames(nd.Nbody6ParameterSpec))
-        overridden = nd.Nbody6ParameterSpec(; fields..., kz = Dict(i => v))
-        @test_throws message write_inp(; nbody6 = overridden)
+    with_override(i, v) = nd.Nbody6ParameterSpec(;
+        (f => getfield(resolved, f) for f in fieldnames(nd.Nbody6ParameterSpec))...,
+        kz = Dict(i => v),
+    )
+    for (i, v) in ((24, 1), (24, 3), (44, 1))
+        @test_throws Regex("KZ\\($i\\) is set by") write_inp(; nbody6 = with_override(i, v))
     end
+    # beside the argument no override of its option at all: 0 would leave its lines in the file
+    for v in 0:3
+        @test_throws r"KZ\(24\) is set by" write_inp(;
+            nbody6 = with_override(24, v),
+            imbh = an_imbh,
+        )
+    end
+    for v in 0:1
+        @test_throws r"KZ\(44\) is set by" write_inp(; nbody6 = with_override(44, v), mbh = a_hole)
+    end
+    write_inp(; nbody6 = with_override(24, 0), mbh = a_hole)
+    write_inp(; nbody6 = with_override(44, 0), imbh = an_imbh)
     # an empty table is no black hole: KZ(44) = 0 and no namelist
     plain = mktempdir()
     cfg0 = nd.load_merger_config(mbh_config(""))
