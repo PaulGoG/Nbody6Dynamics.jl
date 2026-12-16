@@ -318,6 +318,68 @@ end
         # the centre of 256 stars of 1 M☉, flagged as black holes at the start. The engine writes
         # the rungs of its frequency ladder as the pair decays and one record at its coalescence
         # test, 25 Schwarzschild radii, a block step before the merger record of coll.13.
+        # Every member of a merged hierarchy in the snapshots, under its own name. The systems are planted
+        # in the centre of a cluster of bodies with different masses; escapers are kept and stellar
+        # evolution is off, so that the names and the mass of every name are constants of the run
+        @testset "Members of a planted hierarchy: $kind" for (kind, system, level, pairs) in (
+            ("[B,S]", ((1.1, 0.9), 1.0), 1, [(1, 2)]),
+            ("[B,B]", ((1.1, 0.9), (0.8, 1.2)), 1, [(1, 2), (3, 4)]),
+            ("[[B,S],S]", (((1.1, 0.9), 1.0), 0.95), 2, [(1, 2)]),
+            ("[[B,S],[B,S]]", (((1.1, 0.9), 1.0), ((0.8, 1.2), 1.05)), 2, [(1, 2), (3, 4)]),
+        )
+            if findfirst(codeunits("hiunfd_"), read(engine)) === nothing
+                @info "hierarchy test skipped: the engine build (before v2026.07.32) has no HIUNFD"
+                @test_skip false
+            else
+                rng = StableRNG(951)
+                m, x, v, in_pair = ER.nested_system(system, 1.2e-5, 22.0)
+                order = vcat(findall(in_pair), findall(!, in_pair))   # the engine's primordial pairs first
+                mb, xb, vb = ER.plummer_model(240, rng)
+                mb .*= 0.5 .+ rand(rng, 240)
+                m .*= 5.0e-3
+                mass = vcat(m[order], mb .* ((1 - sum(m)) / sum(mb)))
+                pos, vel = hcat(x[:, order], xb), hcat(v[:, order] .* sqrt(5.0e-3), vb)
+                ER._to_centre_of_mass!(mass, pos, vel)
+                dir = joinpath(work, "hierarchy_$(length(m))_$(level)")
+                ER.write_engine_input(
+                    dir,
+                    mass,
+                    pos,
+                    vel;
+                    tcrit = 0.25,
+                    dtadj = 0.125,
+                    deltat = 2.0^-5,
+                    etai = 0.02,
+                    etar = 0.03,
+                    rmin = 0.038,
+                    dtmin = 1.0e-4,
+                    nbin0 = count(in_pair) ÷ 2,
+                    nnbopt = 40,
+                    qe = 0.5,
+                    kz = Dict(15 => 2, 18 => 1, 26 => 2, 30 => 1),
+                )
+                r = ER.run_engine(engine, dir; wall = 300, threads = 1)
+                @test r.ended && !r.halted
+                snaps = @test_logs min_level = Base.CoreLogging.Warn read_all_conf3(dir)
+                @test length(snaps) == 9
+                n0 = length(mass)
+                # depth of a slot: the name of the centre of mass is lowered by 2 N₀ per level
+                depth(s) = maximum(q -> q < 0 ? 1 + cld(-q - n0, 2n0) : 0, s.pair_name; init = 0)
+                @test count(s -> depth(s) == level, snaps) ≥ 7
+                @test all(s -> sort(Int.(s.name)) == 1:n0, snaps)
+                @test all(s -> all(i -> s.mass[i] == Float32(mass[s.name[i]]), 1:n0), snaps)
+                for s in snaps
+                    place = Dict(Int(s.name[i]) => Float64.(s.pos[:, i]) for i in 1:n0)
+                    inner, _ = Nbody6Dynamics._bpop_components(s, :ks, 6, 1, 0.1)
+                    names = Set(minmax(Int(s.name[a]), Int(s.name[b])) for (a, b) in inner)
+                    @test issubset(pairs, names)
+                    # a pair of the axis 1.2e-5 and the eccentricity 0.4, in single precision near the origin
+                    @test all(((a, b),) -> 6.0e-6 < norm(place[a] - place[b]) < 1.8e-5, pairs)
+                    @test norm(sum(k -> mass[k] .* place[k], 1:n0)) < 1.0e-5
+                end
+            end
+        end
+
         @testset "Hand-off record of a planted pair of black holes" begin
             # the routine's symbol is in the binary of a build that has it (the name of the file is
             # no contiguous text there: the compiler stores so short a constant in the code)

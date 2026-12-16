@@ -29,7 +29,9 @@
 # last in chain order; the earlier slots and the pair's components stay ghosts,
 # and the data of the others of that set are not written.
 # The members of a merged hierarchy are ghosts as well, and output.F restores
-# them from the merger tables, completely for a triple only. In a quadruple of
+# them from the merger tables: from fork tag v2026.07.32 every member, with its
+# own data in the place of its name; before, completely for a triple only. In a
+# file of such an engine the following holds. In a quadruple of
 # two pairs KSREG has exchanged the ghost of the second inner component with the
 # outer pair's c.m. entry: that component is written in the slot's second column
 # with its mass, at the position and velocity of the outer pair's c.m. and under
@@ -59,7 +61,7 @@ chain regularisation is active carries one chain member under the name 0; the
 star is kept under that name, which is no name: products that go by name need
 `read_all_conf3`, which restores it from the neighbouring snapshots or leaves
 the star out. The members of a merged hierarchy of four or more bodies are kept
-as the engine writes them as well (a mass at the ghost coordinate or on the
+as an engine before v2026.07.32 writes them as well (a mass at the ghost coordinate or on the
 stars of a ghost pair, the inner system or a part of it on the slot's first
 star); `read_all_conf3` brings them to the form of the engine's arrays with the
 masses of the pair entries, which the snapshot keeps as `pair_mass`. Throws `ArgumentError` when the header pair count is
@@ -120,8 +122,8 @@ unknown name (it can be an IMBH) would enter them as an ordinary star. Unnamed
 entries among the components of regularised pairs stay, so that the pair layout
 holds. One log line reports the counts.
 
-The members of a merged hierarchy of four or more bodies, which the engine
-writes without their own data, are brought to the form they have in the
+The members of a merged hierarchy of four or more bodies, which an engine before
+fork tag v2026.07.32 writes without their own data, are brought to the form they have in the
 engine's arrays. A star with a mass at the ghost coordinate (first coordinate
 within 10³ of 10⁶ N-body lengths, slower than one velocity unit) and a star of
 a pair whose centre-of-mass entry carries no mass are read as massless ghosts:
@@ -185,7 +187,7 @@ function read_all_conf3(
     end
     if n_files > 0
         @info "$(n_files) snapshots hold members of merged hierarchies of four or more bodies " *
-              "that the engine writes without their own data: $(parked) entries at the ghost " *
+              "without their own data (engine before v2026.07.32): $(parked) entries at the ghost " *
               "coordinate and $(ghost_pair_stars) stars of ghost pairs read as massless, the " *
               "first star of $(slots) slots given the mass of its inner system"
     end
@@ -242,10 +244,43 @@ first star. False when the pair names are unknown or the first star is unnamed.
 end
 
 """
+Largest difference of two sums of the Float32 masses of a hierarchy, relative
+to the mass of its centre-of-mass entry, at which they count as equal.
+"""
+const _MASS_CLOSURE = 1.0e-5
+
+"""
+    _holds_members(snap::Snapshot, p::Integer) -> Bool
+
+Whether the file holds every member of the merged hierarchy in slot `p` of the
+pair listing in its own place, as the engine writes them from fork tag
+v2026.07.32. The mass of the slot's entry then exceeds that of its two stars (the
+other members stand elsewhere), the second star has a star's name and no star
+stands at the ghost coordinate with a mass. Earlier engines fail one condition
+in every hierarchy of four or more bodies: in a quadruple of two pairs the
+second star has the name of the outer pair's centre of mass (and that pair's
+entry the star's); in a hierarchy of a hierarchy a member stands at the ghost
+coordinate, and in a snapshot of [`read_all_conf3`](@ref) the two stars have the
+mass of the entry. Their triples hold every member and fulfil all three. False
+when the names or masses of the pair entries are unknown or a star of the slot
+has no mass (a hierarchy that another one absorbed).
+"""
+function _holds_members(snap::Snapshot, p::Integer)::Bool
+    (length(snap.pair_mass) == snap.npairs == length(snap.pair_name)) || return false
+    a, b = 2p - 1, 2p
+    (snap.mass[a] > 0 && snap.mass[b] > 0) || return false
+    rest = Float64(snap.pair_mass[p]) - Float64(snap.mass[a]) - Float64(snap.mass[b])
+    rest > _MASS_CLOSURE * snap.pair_mass[p] || return false
+    # the name of a centre of mass is above that of every star
+    any(n -> 0 < n < snap.name[b], snap.pair_name) && return false
+    return !any(i -> _is_parked(snap, i), eachindex(snap.mass))
+end
+
+"""
     _ghost_hierarchy_members!(snap::Snapshot) -> (; parked, ghost_pair_stars, slots)
 
-Bring the members of merged hierarchies of four or more bodies, which the
-engine writes without their own data, to the form they have in the engine's
+Bring the members of merged hierarchies of four or more bodies, which an engine
+before fork tag v2026.07.32 writes without their own data, to the form they have in the engine's
 arrays, in place:
 
 1. a star of a pair whose centre-of-mass entry carries no mass is a ghost (the

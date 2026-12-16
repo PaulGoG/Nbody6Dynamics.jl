@@ -113,6 +113,7 @@ end
     include("test_energy_budget.jl")
     include("test_static_models.jl")
     include("test_rotating_king.jl")
+    include("test_hierarchy_members.jl")
     include("test_imbh.jl")
     include("test_imbh_analysis.jl")
     include("test_imbh_departure.jl")

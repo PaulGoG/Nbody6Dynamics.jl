@@ -31,7 +31,7 @@ that a row does not reach are `NaN` (floats), 0 (counts), `false` (flags) or
 | `external_field` | class of the engine's external field (`:none`, `:linearised`, `:orbit`, `:external`, `:unknown`) | — |
 | `in_pair` | the IMBH is in a slot of the pair listing (its column of the snapshot at most `2 npairs`), that of a merged hierarchy included (see `in_hierarchy`) | — |
 | `in_hierarchy` | the body is the unit of a slot of the pair listing with a negative name | — |
-| `hierarchy_complete` | that slot claimed its second inner component among the single stars | — |
+| `hierarchy_complete` | the second inner component of that slot was found | — |
 | `n_body` | number of stars of the body | — |
 | `r_half_pc` | half-mass radius of the reference stars about their density centre | pc |
 | `r_body_pc` | distance of the body from the centre of mass of the initial frame | pc |
@@ -285,13 +285,14 @@ end
 Units of `snap` for the departure test: one per slot of the pair listing with
 a massive star, made of its massive stars and, for a slot with a negative
 name whose first star is massive, the second inner component that
-`_bpop_second_inner` claims among the single stars (slots in order); then
+`_bpop_second_inner` finds (claimed among the single stars, slots in order, or
+the slot's second star, when the outer body is a pair, a unit of its own); then
 one per massive, unclaimed star beyond the KS components. Returns `(;
 unit_of, cols, mass, pos, vel, key, hierarchy, complete)`: the unit of every
 column (0 for none), the star columns of every unit, its mass and
 mass-weighted position and velocity [NB], its key (the smallest star name),
-whether it is the unit of a slot with a negative name, and whether that slot
-claimed a star.
+whether it is the unit of a slot with a negative name, and whether the second
+inner component of that slot was found.
 """
 function _departure_units(snap::Snapshot)
     n = length(snap.mass)
@@ -308,7 +309,7 @@ function _departure_units(snap::Snapshot)
             j = _bpop_second_inner(snap, p, n_ks, claimed)
             if j > 0
                 claimed[j] = true
-                push!(cols, j)
+                j == 2p || push!(cols, j)
                 full = true
             end
         end

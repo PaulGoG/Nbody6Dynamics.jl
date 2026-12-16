@@ -128,11 +128,12 @@ Column of the body `name` in `snap`, 0 when absent. Three kinds of entry count
 as absent, because they do not carry the body's position: a massless one (a
 body absorbed in a merger, a chain member whose data a file of an engine before
 fork tag v2026.07.30 does not hold, a member of a merged hierarchy of four or
-more bodies in a series of `read_all_conf3`); one written with a mass at the
-ghost coordinate, or a star with a mass in a pair whose entry carries none (the
-same members in a snapshot read alone); and the second star of the slot of a
-hierarchy of a hierarchy (`_is_deep_slot`), whose name carries the data of the
-body that joined the hierarchy last.
+more bodies in a series of `read_all_conf3` from an engine before v2026.07.32);
+one written with a mass at the ghost coordinate, or a star with a mass in a pair
+whose entry carries none (the same members in a snapshot read alone); and, in a
+file of such an engine, the second star of the slot of a hierarchy of a
+hierarchy (`_is_deep_slot` without `_holds_members`), whose name carries the
+data of the body that joined the hierarchy last.
 """
 function _imbh_index(snap::Snapshot, name::Integer)::Int
     i = findfirst(==(name), snap.name)
@@ -140,7 +141,7 @@ function _imbh_index(snap::Snapshot, name::Integer)::Int
     (snap.mass[i] == 0 || _is_parked(snap, i)) && return 0
     if i ≤ 2 * snap.npairs
         p = cld(i, 2)
-        (iseven(i) && _is_deep_slot(snap, p)) && return 0
+        (iseven(i) && _is_deep_slot(snap, p) && !_holds_members(snap, p)) && return 0
         # a star of a pair whose entry carries no mass: a ghost with a stale place
         (length(snap.pair_mass) == snap.npairs && snap.pair_mass[p] == 0) && return 0
     end
@@ -155,14 +156,13 @@ end
 
 """
 Whether column `i` of `snap` belongs to a merged hierarchy. A slot of the pair
-listing with a negative name holds the first inner component and the outer
-body, which are not a pair; the second inner component is written among the
-single stars and is taken, as in the binary census
-(`_bpop_second_inner`), to be the massive single nearest to the slot's first
-column when it lies no farther from it than the slot's second column (a
-criterion by distance; a slot whose first star is massless claims none). False
-when the pair names are unknown. A snapshot marks none of the members of an
-active chain.
+listing with a negative name holds two members, its columns; the second inner
+component, where it stands among the single stars, is found as in the binary
+census (`_bpop_second_inner`; a slot whose first star is massless claims none).
+False when the pair names are unknown, for the stars of an outer pair, which has
+a slot and a name of its own and counts as that pair, and for a single star that
+joined a hierarchy above its first level. A snapshot marks none of the members
+of an active chain.
 """
 function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
     isempty(snap.pair_name) && return false
@@ -219,7 +219,7 @@ them that belong to the IMBH's host cluster).
 | `partner_name` | name of its KS partner, 0 otherwise and in a slot of a merged hierarchy | — |
 | `v_body_kms` | velocity of the body, the centre of mass of the IMBH and its KS partner (the IMBH alone without one), relative to the mean velocity of the frame stars | km s⁻¹ |
 | `body_mass_msun` | mass of the body | M☉ |
-| `in_hierarchy` | the IMBH belongs to a merged hierarchy: it is in a slot of the pair listing with a negative name (the slot holds the first inner component and the outer body, which are not a pair), or it is the second inner component, which a snapshot lists among the single stars (the massive single nearest to the slot's first column) | — |
+| `in_hierarchy` | the IMBH belongs to a merged hierarchy: it is in a slot of the pair listing with a negative name (in a triple the slot holds the first inner component and the outer body, which are not a pair), or it is the second inner component, which a snapshot lists among the single stars; a star of the outer pair of a quadruple counts as in that pair | — |
 | `n_reference` | number of reference stars | — |
 | `n_frame` | number of frame stars: the reference stars within ten half-mass radii of their density centre that are not the KS partner of an IMBH | — |
 | `reference` | `:cluster` (run of one cluster), `:host` (the IMBH's host, before the coalescence of several clusters), `:remnant` (all clusters, from their coalescence on), `:system` (all clusters before their coalescence, when the host is not known), `:none` (no bound set) | — |
@@ -584,13 +584,15 @@ radius.
 Snapshots without the IMBH are skipped and counted in one `@info`: the IMBH
 removed as an escaper; present as a massless ghost (merged into another body,
 a chain member whose data a file of an engine before fork tag v2026.07.30 does
-not hold, a member of a merged hierarchy of four or more bodies); left out by
-the reader as a chain member of such a file whose name could not be restored;
-or named on the second star of the slot of a hierarchy of a hierarchy, which
-carries the data of another member. The members of a chain and those of a
-merged triple are in `conf.3` with their own mass, position and velocity. An
-IMBH that is the first star of the slot of a hierarchy of a hierarchy has its
-row at the centre of mass of its inner system, with that system's mass. `ArgumentError` for an empty `snaps`, a `name` not in
+not hold, a member of a merged hierarchy of four or more bodies in a file of an
+engine before v2026.07.32); left out by the reader as a chain member whose name
+could not be restored; or, in a file of an engine before v2026.07.32, named on
+the second star of the slot of a hierarchy of a hierarchy, which carries the
+data of another member. Later files hold every member of a chain and of a merged
+hierarchy with its own mass, position and velocity, earlier ones those of a
+merged triple. An IMBH that is the first star of the slot of a hierarchy of a
+hierarchy has its row, with the earlier files, at the centre of mass of its
+inner system, with that system's mass. `ArgumentError` for an empty `snaps`, a `name` not in
 `imbh_names`, a `host` outside `0` to the number of clusters, or a negative
 `coalescence_index`; `DimensionMismatch` for `bound_sets` of another length
 than `snaps`.
