@@ -633,7 +633,8 @@ bodies with a mass and a nonzero relative angular momentum, and, with `type_epoc
 (black-hole pairs by default). So the first row of a pair of stars that become black
 holes is the first snapshot at which both are black holes. A pair with one such snapshot has
 both rows, the same one twice: left out of `:last`, the sample there would be one of
-long-lived pairs. `kstar = nothing` or `type_epochs = nothing` takes every pair.
+long-lived pairs. `kstar = nothing`, `type_epochs = nothing` or an empty `type_epochs` takes
+every pair.
 
 The normal is `l/|l|` with `l = r × v`, `r` and `v` the relative position and velocity of
 `name1` with respect to `name2`; under a linearised tide (`external_field`, the class the budget

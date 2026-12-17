@@ -720,14 +720,22 @@ function postprocess(
     end
     # Orbit normals of the black-hole pairs against the spin axis of the bound set
     if pp.orientations && haskey(results, :angular_momentum) && haskey(results, :bound_spans)
+        type_epochs = stellar_type_epochs(
+            get(results, :stellar_evo, StellarEvolutionSnapshot[]),
+            get(results, :binary_evo, BinaryEvolutionSnapshot[]),
+        )
+        if isempty(type_epochs)
+            kz = haskey(results, :diagnostics) ? results[:diagnostics].kz : Int[]
+            msg =
+                "Orbit normals without stellar types (no sev.83 or bev.82 read): every bound " *
+                "pair is taken, not the black-hole pairs alone"
+            length(kz) ≥ 19 && kz[19] > 0 ? (@warn msg) : (@info msg)
+        end
         pair_rows = binary_orientations(
             results[:bound_spans],
             results[:snapshots],
             results[:angular_momentum];
-            type_epochs = stellar_type_epochs(
-                get(results, :stellar_evo, StellarEvolutionSnapshot[]),
-                get(results, :binary_evo, BinaryEvolutionSnapshot[]),
-            ),
+            type_epochs,
             external_field = mode,
         )
         isempty(pair_rows) &&

@@ -222,6 +222,17 @@ using StableRNGs: StableRNG
         :,
         3,
     ] == [0, 4, 2, 1]
+    # a snapshot at the time of the kick is written after it: a star bound there was bound after the kick
+    at_first =
+        [EngineEvent(; time_nb = 0.0, kind = :kick_full, interval = 1, line = 1, name1 = 1001)]
+    @test angular_momentum_budget(snaps, bsets, units; events = at_first, escapers).n_removed_channel[
+        :,
+        3,
+    ] == [0, 4, 2, 1]
+    @test angular_momentum_budget(snaps, outside, units; events = at_first, escapers).n_removed_channel[
+        :,
+        3,
+    ] == [1, 3, 2, 1]
     # a kick before the first snapshot is taken as one of a bound star
     early = [EngineEvent(; time_nb = -0.1, kind = :kick_full, interval = 1, line = 1, name1 = 1001)]
     @test angular_momentum_budget(snaps, outside, units; events = early, escapers).n_removed_channel[

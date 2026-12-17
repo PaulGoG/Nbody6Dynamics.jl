@@ -96,6 +96,18 @@ end
     @test maximum(abs, bk.residual) < 1e-8 * L0
     @test norm(bk.l_remnant[:, 4]) > 1e-4 * L0 && maximum(abs, bk.l_remnant[:, 1:3]) < 1e-12 * L0
     @test bk.l_stellar[:, 4] ≈ bk.l_stellar[:, 3] rtol = 1e-12
+    # a formation without a kick event and a zero kick name the stars of the term as well
+    for kind in (:remnant_formation, :kick_zero)
+        bf = angular_momentum_budget(
+            [snaps; snap4],
+            [bsets; bound_set(snap4)],
+            units;
+            events = [EngineEvent(; time_nb = 2.5, kind, interval = 3, line = 1, name1 = kicked)],
+            settings,
+            n_min_class = 100,
+        )
+        @test bf.l_remnant == bk.l_remnant && bf.residual == bk.residual
+    end
     # Without the event the same change lands in the residual
     bn = angular_momentum_budget([snaps; snap4], [bsets; bound_set(snap4)], units; settings)
     @test norm(bn.residual[:, 4]) > 1e-4 * L0 && maximum(abs, bn.l_remnant) < 1e-12 * L0

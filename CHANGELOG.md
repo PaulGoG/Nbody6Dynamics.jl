@@ -26,11 +26,12 @@ entries say so.
   of the sample itself.
 - `angular_momentum.csv` splits the angular momentum of the departed stars by channel: natal kick (a kick event with
   a velocity, of a star bound before it), ejection, evaporation, other (`postprocess.ejection_energy_ratio` separates
-  ejection from evaporation by the energy of the escaper above the critical energy, default 1 in units of the mean
-  specific kinetic energy of the cluster, fixed on a tidal run of equal masses, where the distribution of that energy
-  has one maximum). In an isolated run the escapers have no such gap (median 3.1 in one run of 10⁴ stars) and most
-  come out as ejection; under a field that is no linearised tide (`KZ(14)` = 3, 4, 5) the critical energy is not
-  known and every escaper is `other`. The recoil of a merger remnant is no event of the engine's log: such a
+  ejection from evaporation by the energy of the escaper above the critical energy in units of the mean specific
+  kinetic energy of the cluster; default 1. In a tidal run of equal masses that excess has a single maximum (median
+  0.43) and no minimum that would set the boundary; 3 % of its escapers lie above 1. In an isolated run it spreads
+  from 0.01 to above 100 (median 3.1 in one run of 10⁴ stars) and most escapers come out as ejection; under a field
+  that is no linearised tide (`KZ(14)` = 3, 4, 5) the critical energy is not known and every escaper without a kick
+  is `other`. The recoil of a merger remnant is no event of the engine's log: such a
   remnant is classed by its energy.
 
 ### Changed

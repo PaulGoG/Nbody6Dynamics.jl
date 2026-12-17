@@ -341,11 +341,11 @@ using Statistics: mean, std
         )
 
         # A spin that is not along z. The same ring turned to spin about the x-axis of the non-rotating
-        # frame, stored at t = 1 in the frame that has turned by Ω t = 1 about z since t = 0: positions
+        # frame, stored at t = 2.5 in the frame that has turned by Ω t = 2.5 about z since t = 0: positions
         # R(−Ωt) x, velocities R(−Ωt) v − Ω ẑ × x_stored. The budget turns them back onto the axes of t = 0.
         # An escaper along that axis (direction written on the stored axes) has cos_spin = 1; taken on the
-        # stored axes it would be cos 1 = 0.54
-        t1 = 1.0
+        # stored axes it would be cos 2.5 = −0.80, and the sense of a ring star taken there would be −1
+        t1 = 2.5
         xin = permutedims(hcat(zeros(n_ring), cos.(β), sin.(β)))
         vin = 0.7 .* permutedims(hcat(zeros(n_ring), -sin.(β), cos.(β)))       # l along +x
         turn(a, φ) = vcat(
@@ -378,7 +378,7 @@ using Statistics: mean, std
         @test isapprox(b_tilt.axis[:, 1], [1.0, 0.0, 0.0]; atol = 1e-5)
         # the direction +x of t = 0 is written on the stored axes at the azimuth −Ω t (in degrees)
         along = EscaperRecord(
-            1.0,
+            t1,
             0.5,
             0.1,
             5.0,
@@ -405,6 +405,37 @@ using Statistics: mean, std
         @test isapprox(row_t.cos_orbit, 0.0; atol = 1e-6)
         # star 7 of the ring turns about +x with the rest; the later of the two equal snapshots is taken
         @test row_t.k_body == 2 && row_t.prograde == 1
+        # the normal of two opposite ring stars, 1 and 31, is +x of the non-rotating axes as well
+        ring_pair = BoundSpan(;
+            name1 = 1,
+            name2 = 31,
+            primordial = false,
+            j_first = 1,
+            j_last = 2,
+            t_form_lo = NaN,
+            t_form_hi = t1,
+            t_end_lo = t1,
+            t_end_hi = NaN,
+            left_censored = true,
+            right_censored = true,
+            n_snapshots = 2,
+            n_missed = 0,
+            ks_fraction = 0.0,
+            hierarchy_flag = false,
+            outer_name = 0,
+            a_first = 1.0,
+            e_first = 0.0,
+            a_last = 1.0,
+            e_last = 0.0,
+            m1 = m_ring,
+            m2 = m_ring,
+            end_unbound = false,
+        )
+        normals = binary_orientations([ring_pair], tilted, b_tilt; external_field = :linearised)
+        @test length(normals) == 2
+        @test isapprox([normals[1].lx, normals[1].ly, normals[1].lz], [1.0, 0.0, 0.0]; atol = 1e-5)
+        @test isapprox(normals[1].cos_spin, 1.0; atol = 1e-5) &&
+              isapprox(normals[1].cos_orbit, 0.0; atol = 1e-5)
 
         # The sense of an escaper is that of the last snapshot in which it is inside the tidal radius. The
         # body is at x = 3: with a tidal radius of 4 in the first header and 2 in the second the first is
