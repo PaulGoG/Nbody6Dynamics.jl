@@ -6,6 +6,8 @@ entries say so.
 
 ## [Unreleased]
 
+## [0.18.1] — 2026-12-17
+
 ### Changed
 
 - Engine pin `v2026.07.33` (fork). When the end time arrives while a triple, quad or chain is active, the engine ends
@@ -19,9 +21,10 @@ entries say so.
 
 ### Fixed
 
-- `KZ(2) ≥ 2` is refused in `[merger.nbody6.kz]` and in the overrides of a restart: with it an energy error above
-  5 QE starts the engine's restart within the run, which stops at the read of `comm.1` with an end-of-file error on
-  every fork tag.
+- `KZ(2) ≥ 2` is refused in `[merger.nbody6.kz]`, by `generate_merger_inp` and in the overrides of a restart: with it
+  an energy error above 5 QE starts the engine's restart within the run, which stops at the read of `comm.1` with an
+  end-of-file error on every fork tag. A restart of a hand-written input that sets it is refused unless
+  `kz = Dict(2 => 1)` is given (`restart_simulation`, `submit_restart`), and its first launch warns.
 
 ## [0.18.0] — 2026-12-17
 
