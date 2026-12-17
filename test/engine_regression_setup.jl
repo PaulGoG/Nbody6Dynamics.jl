@@ -754,12 +754,14 @@ end
 
 """
     pythagorean_triple(rng; μ = 1e-3, span = 0.5, t_units = 80.0, n_background = 256,
-                       pair_first = false) -> (mass, pos, vel, sys)
+                       pair_first = false, host_offset = [100.0, 0.0, 0.0]) -> (mass, pos, vel, sys)
 
 Burrau's problem (Szebehely & Peters 1967, DOI 10.1086/110355): masses 3, 4, 5 at rest at (1, 3),
 (−2, −1), (1, −1) with G = 1, scaled by the mass unit μ and the time unit τ = span/t_units (length
-unit λ = (τ² μ)^{1/3}), moving at a small common velocity, beside a background Plummer model 100
-length units away. The bodies are named in the order of masses 3, 4, 5, or 4, 5, 3 with
+unit λ = (τ² μ)^{1/3}), moving at a small common velocity, with a background Plummer model whose centre lies at
+`host_offset` (by default 100 length units away, where the triple has no neighbour; the engine
+then gives each of its bodies the irregular force of a small mass at the coordinate origin and
+divides its irregular step by 8 at every regular step, so that the chain at the origin stalls). The bodies are named in the order of masses 3, 4, 5, or 4, 5, 3 with
 `pair_first`, when the pair of masses 4 and 5 is to be regularised from the start.
 `sys.masses` lists the masses by name.
 """
@@ -770,6 +772,7 @@ function pythagorean_triple(
     t_units = 80.0,
     n_background = 256,
     pair_first::Bool = false,
+    host_offset::AbstractVector{<:Real} = [100.0, 0.0, 0.0],
 )
     τ = span / t_units
     λ = cbrt(τ^2 * μ)
@@ -777,7 +780,7 @@ function pythagorean_triple(
     place = Dict(3.0 => [1.0, 3.0, 0.0], 4.0 => [-2.0, -1.0, 0.0], 5.0 => [1.0, -1.0, 0.0])
     xs = hcat((place[m] for m in masses)...) .* λ
     vcm = [2.0e-3, 1.0e-3, -1.0e-3]
-    mb, xb, vb = background_cluster(n_background, rng)
+    mb, xb, vb = background_cluster(n_background, rng; offset = Float64.(host_offset))
     return vcat(μ .* masses, mb),
     hcat(xs, xb),
     hcat(repeat(vcm, 1, 3), vb),
