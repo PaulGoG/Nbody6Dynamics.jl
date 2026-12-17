@@ -437,9 +437,10 @@ converted to `Float64`), sorted by `(name1, name2)`.
    not), `gamma_apo = NaN` and `hierarchy = false`. A candidate that joins a
    component of such a pair to another star is dropped. A slot with a negative
    name is a merged hierarchy: star 2k − 1 is the first inner component, star
-   2k the outer body, the second inner component sits among the singles. Its
-   stars are ordinary candidates, so the inner binary is found by step 1 and
-   the outer body enters the triple test of step 2.
+   2k the outer body, with the second inner component among the singles, or
+   that component itself, when the outer body is a pair with a slot of its own.
+   Its stars are ordinary candidates, so the inner binary is found by step 1 and
+   an outer body enters the triple test of step 2.
 
 Throws `ArgumentError` for `n_perturbers < 0` or `gamma_max ≤ 0`, and as
 [`snapshot_pairs`](@ref) for `k < 1`.

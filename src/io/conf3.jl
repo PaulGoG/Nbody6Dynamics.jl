@@ -245,35 +245,127 @@ end
 
 """
 Largest difference of two sums of the Float32 masses of a hierarchy, relative
-to the mass of its centre-of-mass entry, at which they count as equal.
+to the mass of its centre-of-mass entry, at which they count as equal: four
+rounding units, since the masses of at most eight members are rounded each to
+half a unit. A member lighter than this fraction of its hierarchy is not seen.
 """
-const _MASS_CLOSURE = 1.0e-5
+const _MASS_CLOSURE = 4 * Float64(eps(Float32))
+
+"""Number of the bodies nearest to a hierarchy among which its members above the first level are sought."""
+const _N_MEMBER_CANDIDATES = 16
 
 """
     _holds_members(snap::Snapshot, p::Integer) -> Bool
 
-Whether the file holds every member of the merged hierarchy in slot `p` of the
-pair listing in its own place, as the engine writes them from fork tag
-v2026.07.32. The mass of the slot's entry then exceeds that of its two stars (the
-other members stand elsewhere), the second star has a star's name and no star
-stands at the ghost coordinate with a mass. Earlier engines fail one condition
-in every hierarchy of four or more bodies: in a quadruple of two pairs the
-second star has the name of the outer pair's centre of mass (and that pair's
-entry the star's); in a hierarchy of a hierarchy a member stands at the ghost
-coordinate, and in a snapshot of [`read_all_conf3`](@ref) the two stars have the
-mass of the entry. Their triples hold every member and fulfil all three. False
+Whether the file holds the members of the merged hierarchy in slot `p` of the
+pair listing each in its own place, as the engine writes them from fork tag
+v2026.07.32 and as earlier engines write a triple. The mass of the slot's entry
+then exceeds that of its two stars: the other members stand elsewhere. Two kinds
+of slot of an earlier engine are excluded. In a quadruple of two pairs the
+second star has the name of the outer pair's centre of mass, and the entry of
+that pair the star's name, which is the smaller one. In a hierarchy of a
+hierarchy a member stands at the ghost coordinate with its mass (`read_conf3`),
+or the two stars have the mass of the entry ([`read_all_conf3`](@ref)). False
 when the names or masses of the pair entries are unknown or a star of the slot
 has no mass (a hierarchy that another one absorbed).
 """
 function _holds_members(snap::Snapshot, p::Integer)::Bool
     (length(snap.pair_mass) == snap.npairs == length(snap.pair_name)) || return false
     a, b = 2p - 1, 2p
-    (snap.mass[a] > 0 && snap.mass[b] > 0) || return false
-    rest = Float64(snap.pair_mass[p]) - Float64(snap.mass[a]) - Float64(snap.mass[b])
-    rest > _MASS_CLOSURE * snap.pair_mass[p] || return false
-    # the name of a centre of mass is above that of every star
-    any(n -> 0 < n < snap.name[b], snap.pair_name) && return false
-    return !any(i -> _is_parked(snap, i), eachindex(snap.mass))
+    (snap.pair_name[p] < 0 && snap.mass[a] > 0 && snap.mass[b] > 0) || return false
+    M = Float64(snap.pair_mass[p])
+    rest = M - Float64(snap.mass[a]) - Float64(snap.mass[b])
+    rest > _MASS_CLOSURE * M || return false
+    _is_deep_slot(snap, p) && return !any(i -> _is_parked(snap, i), eachindex(snap.mass))
+    return !any(1:(snap.npairs)) do q
+        0 < snap.pair_name[q] < snap.name[b] &&
+            abs(Float64(snap.pair_mass[q]) - rest) ≤ _MASS_CLOSURE * M
+    end
+end
+
+"""
+    _hierarchy_members(snap::Snapshot, p::Integer, claimed) -> NamedTuple or nothing
+
+Members of the merged hierarchy in slot `p` of the pair listing beside its two
+stars: `singles`, the columns of those among the single stars, `slots`, the
+pairs and hierarchies that joined as a whole (they have a slot of their own), and
+`inner`, the column of the second star of the inner pair (the first is
+`2p − 1`). `nothing` when the file does not hold them
+([`_holds_members`](@ref)) or no set of bodies has the mass that is asked for.
+Singles with `claimed[j]` are passed over.
+
+The mass of the slot's entry less that of its two stars is the mass of the other
+members ([`_MASS_CLOSURE`](@ref)). At the first level that is one body, the
+second inner star or an outer pair, sought among all singles and slots; every
+further level adds one body, and sets of two to four are formed from the
+[`_N_MEMBER_CANDIDATES`](@ref) bodies nearest to the first star. Of several sets
+of the right mass the one whose farthest body is nearest is taken, so that in a
+model with equal masses the members are the nearest bodies.
+
+The body that joined the inner pair first is the nearest of them: when it is a
+pair, the slot's second star is the second star of the inner pair; otherwise
+the slot's second star is that body, and the second star of the inner pair is
+the nearest of the single members.
+"""
+function _hierarchy_members(snap::Snapshot, p::Integer, claimed::AbstractVector{Bool})
+    _holds_members(snap, p) || return nothing
+    a, b = 2p - 1, 2p
+    M = Float64(snap.pair_mass[p])
+    rest = M - Float64(snap.mass[a]) - Float64(snap.mass[b])
+    tol = _MASS_CLOSURE * M
+    n_ks = 2 * snap.npairs
+    # bodies that can be a member: (distance² from the first star, mass, column of a
+    # single or minus the number of a slot)
+    bodies = Tuple{Float64,Float64,Int}[]
+    deep = _is_deep_slot(snap, p)
+    fits(m) = deep ? m ≤ rest + tol : abs(m - rest) ≤ tol
+    xa = ntuple(d -> Float64(snap.pos[d, a]), 3)
+    d2(x) = (x[1] - xa[1])^2 + (x[2] - xa[2])^2 + (x[3] - xa[3])^2
+    @inbounds for j in (n_ks + 1):length(snap.mass)
+        m = Float64(snap.mass[j])
+        (m > 0 && !claimed[j] && fits(m)) || continue
+        push!(bodies, (d2(ntuple(d -> Float64(snap.pos[d, j]), 3)), m, j))
+    end
+    for q in 1:(snap.npairs)
+        m1, m2 = Float64(snap.mass[2q - 1]), Float64(snap.mass[2q])
+        m = Float64(snap.pair_mass[q])
+        (q != p && m1 > 0 && m2 > 0 && fits(m)) || continue
+        x = ntuple(
+            d ->
+                (m1 * Float64(snap.pos[d, 2q - 1]) + m2 * Float64(snap.pos[d, 2q])) / (m1 + m2),
+            3,
+        )
+        push!(bodies, (d2(x), m, -q))
+    end
+    isempty(bodies) && return nothing
+    chosen = deep ? _nearest_set(bodies, rest, tol) : [minimum(bodies)]
+    isempty(chosen) && return nothing
+    sort!(chosen)
+    singles = Int[c[3] for c in chosen if c[3] > 0]
+    slots = Int[-c[3] for c in chosen if c[3] < 0]
+    inner = (first(chosen)[3] < 0 || isempty(singles)) ? b : first(singles)
+    return (; singles, slots, inner)
+end
+
+# The set of two to four of the nearest bodies whose masses sum to `rest`, the one whose
+# farthest body is nearest; empty when there is none
+function _nearest_set(bodies::Vector{Tuple{Float64,Float64,Int}}, rest::Float64, tol::Float64)
+    near = partialsort(bodies, 1:min(_N_MEMBER_CANDIDATES, length(bodies)))
+    n = length(near)
+    closes(m) = abs(m - rest) ≤ tol
+    # ordered by distance: the first set found for the smallest index of the farthest body
+    for l in 2:n, i in 1:(l - 1)
+        m2 = near[l][2] + near[i][2]
+        closes(m2) && return [near[i], near[l]]
+        for j in (i + 1):(l - 1)
+            m3 = m2 + near[j][2]
+            closes(m3) && return [near[i], near[j], near[l]]
+            for k in (j + 1):(l - 1)
+                closes(m3 + near[k][2]) && return [near[i], near[j], near[k], near[l]]
+            end
+        end
+    end
+    return Tuple{Float64,Float64,Int}[]
 end
 
 """

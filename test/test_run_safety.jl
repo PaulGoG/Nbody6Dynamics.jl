@@ -229,7 +229,7 @@
             )
             @test_throws ArgumentError check("v2026.07.9", recoil)
             @test_logs check("v2026.07.28", recoil)
-            @test_logs check("v2026.07.31", recoil)
+            @test_logs check("v2026.07.32", recoil)
             # a commit or a branch cannot be placed: said, not refused
             @test_logs (:warn, r"is no tag of the engine fork") check("da6cc04", recoil)
             @test_logs (:warn, r"is no tag of the engine fork") check("", recoil)

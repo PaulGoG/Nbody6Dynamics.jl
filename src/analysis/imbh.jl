@@ -155,35 +155,40 @@ function _imbh_partner_index(snap::Snapshot, i::Int)::Int
 end
 
 """
-Whether column `i` of `snap` belongs to a merged hierarchy. A slot of the pair
-listing with a negative name holds two members, its columns; the second inner
-component, where it stands among the single stars, is found as in the binary
-census (`_bpop_second_inner`; a slot whose first star is massless claims none).
-False when the pair names are unknown, for the stars of an outer pair, which has
-a slot and a name of its own and counts as that pair, and for a single star that
-joined a hierarchy above its first level. A snapshot marks none of the members
-of an active chain.
+Whether column `i` of `snap` belongs to a merged hierarchy: it is in a slot of
+the pair listing with a negative name, or it is another member of such a
+hierarchy. Where the file holds the members these are the single stars and
+the pairs of `_hierarchy_members`, at every level; otherwise the second inner
+component as the binary census finds it (`_bpop_second_inner`). A slot whose first
+star is massless (a hierarchy absorbed by another one) has none. False when the
+pair names are unknown. A snapshot marks none of the members of an active chain.
 """
 function _imbh_in_hierarchy(snap::Snapshot, i::Int)::Bool
     isempty(snap.pair_name) && return false
     n_ks = 2 * snap.npairs
-    i ≤ n_ks && return snap.pair_name[cld(i, 2)] < 0
+    i ≤ n_ks && snap.pair_name[cld(i, 2)] < 0 && return true
     claimed = falses(length(snap.mass))
     for p in 1:(snap.npairs)
-        # a slot whose first star is massless is a ghost (a hierarchy absorbed by another one): it
-        # forms no inner pair and claims no single, as in the census
+        # a slot whose first star is massless is a ghost: it forms no inner pair and claims no
+        # single, as in the census
         (snap.pair_name[p] < 0 && snap.mass[2p - 1] != 0) || continue
-        j = _bpop_second_inner(snap, p, n_ks, claimed)
-        j == 0 && continue
-        j == i && return true
-        claimed[j] = true
+        members = _hierarchy_members(snap, p, claimed)
+        if members === nothing
+            j = i > n_ks ? _bpop_second_inner(snap, p, n_ks, claimed) : 0
+            j == 0 && continue
+            j == i && return true
+            claimed[j] = true
+        else
+            (i in members.singles || (i ≤ n_ks && cld(i, 2) in members.slots)) && return true
+            claimed[members.singles] .= true
+        end
     end
     return false
 end
 
 """
-Column of the KS partner of star `i`, 0 when `i` is no KS component or sits
-in the slot of a merged hierarchy.
+Column of the KS partner of star `i`, 0 when `i` is no KS component or belongs
+to a merged hierarchy.
 """
 function _imbh_ks_partner(snap::Snapshot, i::Int)::Int
     p = _imbh_partner_index(snap, i)
@@ -216,10 +221,10 @@ them that belong to the IMBH's host cluster).
 | `r_half_pc` | half-mass radius of the reference stars about the density centre | pc |
 | `r_core_out_pc` | the same core radius with the reference stars inside the IMBH's influence radius (stellar mass 2 M• about it) left out of the sums: the Bahcall–Wolf cusp there carries the largest densities and otherwise sets `r_core_pc` (Trenti et al. 2007, DOI 10.1111/j.1365-2966.2006.11189.x, place the influence radius near 0.2 r_c); `NaN` with ≤ 6 stars | pc |
 | `in_pair` | the IMBH is in a slot of the pair listing (`index ≤ 2 npairs`), that of a merged hierarchy included (see `in_hierarchy`) | — |
-| `partner_name` | name of its KS partner, 0 otherwise and in a slot of a merged hierarchy | — |
+| `partner_name` | name of its KS partner, 0 otherwise and in a merged hierarchy | — |
 | `v_body_kms` | velocity of the body, the centre of mass of the IMBH and its KS partner (the IMBH alone without one), relative to the mean velocity of the frame stars | km s⁻¹ |
 | `body_mass_msun` | mass of the body | M☉ |
-| `in_hierarchy` | the IMBH belongs to a merged hierarchy: it is in a slot of the pair listing with a negative name (in a triple the slot holds the first inner component and the outer body, which are not a pair), or it is the second inner component, which a snapshot lists among the single stars; a star of the outer pair of a quadruple counts as in that pair | — |
+| `in_hierarchy` | the IMBH belongs to a merged hierarchy: it is in a slot of the pair listing with a negative name (in a triple the slot holds the first inner component and the outer body, which are not a pair), or it is another member, which a snapshot lists among the single stars or in the slot of a pair of its own | — |
 | `n_reference` | number of reference stars | — |
 | `n_frame` | number of frame stars: the reference stars within ten half-mass radii of their density centre that are not the KS partner of an IMBH | — |
 | `reference` | `:cluster` (run of one cluster), `:host` (the IMBH's host, before the coalescence of several clusters), `:remnant` (all clusters, from their coalescence on), `:system` (all clusters before their coalescence, when the host is not known), `:none` (no bound set) | — |
