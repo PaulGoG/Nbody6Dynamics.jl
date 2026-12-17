@@ -6,6 +6,8 @@ entries say so.
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-17
+
 ### Changed
 
 - Engine pin `v2026.07.32` (fork). From this tag on every member of a merged hierarchy is in `conf.3` under its
