@@ -649,6 +649,24 @@ function _span_status(
 end
 
 """
+    _recorded_end_time(stdout_path; offset = 0, stopped = false) -> Float64
+
+The end time a segment record carries, from the part of the stdout capture from byte
+`offset` on: with `stopped` (a stop with a stop dump) the time of the last dump marker,
+else the time the engine reached ([`_segment_reached`](@ref): its `END RUN` line, which
+after a deferred end lies past the last `ADJUST:` line, else that line); `NaN` when the
+capture shows neither. Every place that closes a segment takes it from here.
+"""
+function _recorded_end_time(
+    stdout_path::AbstractString;
+    offset::Integer = 0,
+    stopped::Bool = false,
+)::Float64
+    stopped && return last(_dump_markers(stdout_path; offset = offset)).time_nb
+    return _segment_reached(stdout_path; offset = offset).time
+end
+
+"""
 Half a unit of the last of the six digits in which an `ADJUST:` line prints the time `t`
 (`1P,E15.5`): what the printed time can differ from the engine's by.
 """
@@ -922,11 +940,11 @@ function _segment_end(
     offset = Int(get(segment, "stdout_offset", 0))
     status = _segment_status(stdout_path; offset = offset)
     stop_dump = _stop_dump(stdout_path; offset = offset)
-    t_end = if status == "stopped" && !isempty(stop_dump)
-        last(_dump_markers(stdout_path; offset = offset)).time_nb
-    else
-        _segment_reached(stdout_path; offset = offset).time
-    end
+    t_end = _recorded_end_time(
+        stdout_path;
+        offset = offset,
+        stopped = status == "stopped" && !isempty(stop_dump),
+    )
     index = get(segment, "index", nothing)
     index isa Integer && (
         status = _span_status(
@@ -1310,7 +1328,9 @@ Nothing is deleted.
 
 A run halted by the engine's energy check, terminated by the start-up
 watchdog or stopped by the stall watchdog is refused: the first needs a
-decision on the accuracy parameters, the other two would hang again. A run whose record says `running` is refused
+decision on the accuracy parameters, the other two would hang again. So is a run whose
+engine input sets `KZ(2) ≥ 2` (a hand-written input): `restart_simulation` continues it
+with `kz = Dict(2 => 1)`. A run whose record says `running` is refused
 while its engine is alive on this host (its launch script or the engine itself,
 also when a symbolic link names the run directory), and when the record is that of
 another host, whose engine cannot be looked up from here

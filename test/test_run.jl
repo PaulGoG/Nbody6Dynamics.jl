@@ -868,7 +868,12 @@ Base.CoreLogging.handle_message(::_ClosedPipeLogger, args...; kwargs...) =
     @test_throws r"sets KZ\(2\) = 2" Nbody6Dynamics._refuse_input_kz2(kz2_input, nothing)
     @test Nbody6Dynamics._refuse_input_kz2(kz2_input, Dict(2 => 1)) === nothing
     @test Nbody6Dynamics._refuse_input_kz2(orig, nothing) === nothing
-    @test occursin("KZ(2) = 2", Nbody6Dynamics._restart_refusal(kz2_input))
+    # its form is one the package writes from; the first launch warns about the value itself
+    @test Nbody6Dynamics._restart_refusal(kz2_input) == ""
+    # two entries assign KZ(2): the engine's READ keeps the last
+    kz2_twice = changed(first_line => first_line * "\nKZ(2)=2")
+    @test Nbody6Dynamics._input_kz(kz2_twice, 2) == 2
+    @test_throws r"sets KZ\(2\) = 2" Nbody6Dynamics._refuse_input_kz2(kz2_twice, nothing)
     # An override is an INTEGER of the engine: negative values are options (KZ(27) = -1)
     negative = restart_text(orig, 3.0; kz = Dict(17 => -1, 8 => typemax(Int32)))
     @test occursin(

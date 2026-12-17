@@ -624,8 +624,6 @@ Why a restart input cannot be written from the engine input `inp_path`
 the engine itself may read an input the package refuses to rewrite.
 """
 function _restart_refusal(inp_path::AbstractString)::String
-    kz2 = _input_kz(inp_path, 2)
-    (kz2 !== nothing && kz2 >= 2) && return "the input sets KZ(2) = $kz2; " * _KZ2_RESTART_REASON
     return try
         _restart_inp_text(inp_path, 1.0)
         ""
@@ -638,8 +636,9 @@ end
 """
     _input_kz(inp_path, index) -> Union{Nothing,Int}
 
-`KZ(index)` of the `&ININPUT` group of the engine input `inp_path` when one entry alone
-assigns it and the package reads the groups ([`_restart_blocks`](@ref)); `nothing` otherwise.
+`KZ(index)` of the `&ININPUT` group of the engine input `inp_path` as the engine's READ
+assigns it, the value of the last entry that covers the index; `nothing` when none does or
+the package does not read the groups ([`_restart_blocks`](@ref)).
 """
 function _input_kz(inp_path::AbstractString, index::Integer)::Union{Nothing,Int}
     blocks = try
@@ -653,8 +652,8 @@ function _input_kz(inp_path::AbstractString, index::Integer)::Union{Nothing,Int}
         e -> e.name == "KZ" && e.first <= index <= e.first + length(e.values) - 1,
         blocks[2].entries,
     )
-    length(covering) == 1 || return nothing
-    entry = only(covering)
+    isempty(covering) && return nothing
+    entry = last(covering)
     return tryparse(Int, strip(blocks[2].text[entry.values[index - entry.first + 1]]))
 end
 
@@ -663,7 +662,9 @@ end
 
 Throw an `ArgumentError` when a restart from the engine input `original_inp` would run with
 `KZ(2) ≥ 2`: from the override `kz[2]`, else from the input itself (a hand-written input
-that the loader did not see). See `_KZ2_RESTART_REASON`.
+that the loader did not see). See `_KZ2_RESTART_REASON`. `restart_simulation` and
+`submit_restart` continue such a run with `kz = Dict(2 => 1)`; `resume_run` takes no
+overrides and refuses it.
 """
 function _refuse_input_kz2(original_inp::AbstractString, kz)
     kz !== nothing && haskey(kz, 2) && return nothing     # the override is checked with the others
@@ -672,7 +673,8 @@ function _refuse_input_kz2(original_inp::AbstractString, kz)
         ArgumentError(
             "restart: $(basename(original_inp)) sets KZ(2) = $v; " *
             _KZ2_RESTART_REASON *
-            "; give kz = Dict(2 => 1) to continue the run with periodic dumps",
+            "; restart_simulation and submit_restart continue the run with kz = Dict(2 => 1) " *
+            "(resume_run takes no overrides)",
         ),
     )
     return nothing
@@ -1038,6 +1040,14 @@ function _execute_simulation(
     # whichever segment this is (a restart input carries the &INBSE group of the original);
     # Level '0' with stellar evolution leaves kicktype at 0, a recoil, on any tag
     _check_recoil_input(input_path, cfg.install.ref; src_dir = src_dir)
+    # A hand-written input with KZ(2) >= 2: this segment runs with it
+    kz2 = is_restart ? nothing : _input_kz(input_path, 2)
+    (kz2 !== nothing && kz2 >= 2) &&
+        @warn "The engine input $(basename(input_path)) sets KZ(2) = $kz2, which the package " *
+              "refuses in its own inputs: at an energy error above 5 QE the engine's restart " *
+              "within the run stops at the read of comm.1 with an end-of-file error. " *
+              "restart_simulation and submit_restart continue the run with kz = Dict(2 => 1); " *
+              "resume_run refuses it"
     # Known at the first launch, not when the run is to be continued
     refusal = is_restart ? "" : _restart_refusal(input_path)
     isempty(refusal) ||
@@ -1179,12 +1189,12 @@ function _execute_simulation(
                 out_dir = out_dir,
             )
             int_dump = _stop_dump(stdout_path; offset = stdout_offset)
-            int_t_end = if int_status == "stopped" && !isempty(int_dump)
-                last(_dump_markers(stdout_path; offset = stdout_offset)).time_nb
-            else
-                t_int_reached = _segment_reached(stdout_path; offset = stdout_offset).time
-                isnan(t_int_reached) ? nothing : t_int_reached
-            end
+            t_int_recorded = _recorded_end_time(
+                stdout_path;
+                offset = stdout_offset,
+                stopped = int_status == "stopped" && !isempty(int_dump),
+            )
+            int_t_end = isnan(t_int_recorded) ? nothing : t_int_recorded
             _close_segment(
                 run_dir,
                 segment;
@@ -1455,12 +1465,12 @@ function _execute_simulation(
                 stalled = stalled,
             )
         stop_dump = _stop_dump(stdout_path; offset = stdout_offset)
-        t_reached = _segment_reached(stdout_path; offset = stdout_offset).time
-        t_end = if status in ("stopped", "stalled") && !isempty(stop_dump)
-            last(_dump_markers(stdout_path; offset = stdout_offset)).time_nb
-        else
-            isnan(t_reached) ? t_start_nb : t_reached
-        end
+        t_recorded = _recorded_end_time(
+            stdout_path;
+            offset = stdout_offset,
+            stopped = status in ("stopped", "stalled") && !isempty(stop_dump),
+        )
+        t_end = isnan(t_recorded) ? t_start_nb : t_recorded
         # END RUN of a restart for a span that ends before the run's end time
         status = _span_status(
             status,
@@ -2785,13 +2795,12 @@ function _stop_engines_at_exit()
             status =
                 _segment_status(e.stdout_path; offset = e.stdout_offset, exit_status = codes[e.pid])
             stop_dump = _stop_dump(e.stdout_path; offset = e.stdout_offset)
-            markers = _dump_markers(e.stdout_path; offset = e.stdout_offset)
-            t_reached = _segment_reached(e.stdout_path; offset = e.stdout_offset).time
-            t_end = if status == "stopped" && !isempty(stop_dump)
-                last(markers).time_nb
-            else
-                isnan(t_reached) ? nothing : t_reached
-            end
+            t_recorded = _recorded_end_time(
+                e.stdout_path;
+                offset = e.stdout_offset,
+                stopped = status == "stopped" && !isempty(stop_dump),
+            )
+            t_end = isnan(t_recorded) ? nothing : t_recorded
             status = _span_status(
                 status,
                 e.run_dir,

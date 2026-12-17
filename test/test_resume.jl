@@ -1378,6 +1378,23 @@ end
         caller = "test",
     ) == "completed"
     @test info(deferred_run)["segments"][end]["t_end"] == 12.25
+    # A restart of a run whose input sets KZ(2) ≥ 2 is refused before anything is written,
+    # and named with the override that continues it
+    deferred_inp = joinpath(deferred_run, "output", info(deferred_run)["run"]["input_file"])
+    write(
+        deferred_inp,
+        replace(
+            read(deferred_inp, String),
+            "DTADJ=1," => "KZ(1:10)=1 2 2 0 0 0 3 0 0 0,\nDTADJ=1,",
+        ),
+    )
+    @test Nbody6Dynamics._input_kz(deferred_inp, 2) == 2
+    deferred_record = read(joinpath(deferred_run, "RUN_INFO.toml"), String)
+    @test_throws r"sets KZ\(2\) = 2.*kz = Dict\(2 => 1\)" restart_simulation(
+        deferred_run;
+        tcrit_extra = 1.0,
+    )
+    @test read(joinpath(deferred_run, "RUN_INFO.toml"), String) == deferred_record
 
     # 4c. resume_run reads the end of such a record without writing it. With the output
     # directory away at the call the refusal leaves the record open; the next call
