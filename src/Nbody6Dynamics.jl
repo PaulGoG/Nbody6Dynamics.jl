@@ -621,6 +621,7 @@ function postprocess(
                 escapers = get(results, :escapers, EscaperRecord[]),
                 external_field = mode,
                 ejection_energy_ratio = pp.ejection_energy_ratio,
+                n_zero = _run_nzero(results),
             )
         end
         # Escape directions against the spin axis of the bound set
@@ -634,8 +635,7 @@ function postprocess(
                     results[:angular_momentum];
                     escaped_binaries = _escaped_binaries(sim_dir),
                     external_field = mode,
-                    n_zero = results[:diagnostics].nzero > 0 ? results[:diagnostics].nzero :
-                             nparticles(results[:snapshots][1]),
+                    n_zero = _run_nzero(results),
                 )
                 @info "Escape directions against the spin axis: $(length(esc_rows)) escapers"
                 results[:escape_directions] = esc_rows
@@ -730,6 +730,9 @@ function postprocess(
             ),
             external_field = mode,
         )
+        isempty(pair_rows) &&
+            !haskey(results, :stellar_evo) &&
+            @info "No orbit normals: no bound pairs in the spans"
         @info "Orbit normals of bound pairs against the spin axis: $(length(pair_rows)) rows"
         results[:binary_orientations] = pair_rows
         results[:binary_orientation_summary] =

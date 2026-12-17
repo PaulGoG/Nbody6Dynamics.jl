@@ -188,7 +188,8 @@ bound set.
   `binary_orientations.csv` and `binary_orientation_summary.csv` (directions of
   escapers and orbit normals of black-hole pairs against the spin axis of the bound
   set and, under a linearised tide, against the axis of the Galactic orbit); requires
-  `angular_momentum`, `bound_spans` and `parse_stdout`
+  `angular_momentum`, `bound_spans`, `parse_stdout`, `read_escapers` and
+  `snapshot_integrals`
 - `orientation_max_angle_error`: largest single-precision uncertainty of an orbit
   normal [rad] that enters the pair summary; > 0
 - `ejection_energy_ratio`: excess energy of an escaper over the critical energy, in units

@@ -221,6 +221,16 @@ format = "pdf"
             "postprocess.orientations",
         ),
         (
+            "orientations without the escaper records",
+            "[postprocess]\norientations = true\nbound_spans = true\nread_escapers = false\n",
+            "postprocess.orientations",
+        ),
+        (
+            "orientations without the snapshot integrals",
+            "[postprocess]\norientations = true\nbound_spans = true\nsnapshot_integrals = false\n",
+            "postprocess.orientations",
+        ),
+        (
             "ejection_energy_ratio",
             "[postprocess]\nejection_energy_ratio = 0.0\n",
             "postprocess.ejection_energy_ratio",

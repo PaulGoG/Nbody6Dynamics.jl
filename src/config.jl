@@ -576,11 +576,14 @@ function _validate_estimators(pp::PostprocessConfig)
             ("angular_momentum", pp.angular_momentum),
             ("parse_stdout", pp.parse_stdout),
             ("bound_spans", pp.bound_spans),
+            ("read_escapers", pp.read_escapers),
+            ("snapshot_integrals", pp.snapshot_integrals),
         )
             on || _config_error(
                 "postprocess.orientations",
                 "needs postprocess.$key = true (the spin axis comes from the angular-momentum " *
-                "budget, its units from the stdout capture, the pairs from the bound spans)",
+                "budget of the snapshot integrals, its units from the stdout capture, the " *
+                "directions from esc.11, the pairs from the bound spans)",
             )
         end
     end

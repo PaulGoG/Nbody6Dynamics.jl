@@ -330,6 +330,82 @@ using Statistics: mean, std
         @test only(x for x in escape_direction_summary([row]) if x.class === :all).n_retrograde_orbit ==
               1
 
+        # The class of the field must be that of the budget
+        @test_throws ArgumentError escape_directions(
+            escaper,
+            tide_snaps,
+            tide_sets,
+            in_frame;
+            external_field = :none,
+            n_zero = 900,
+        )
+
+        # A spin that is not along z. The same ring turned to spin about the x-axis of the non-rotating
+        # frame, stored at t = 1 in the frame that has turned by Ω t = 1 about z since t = 0: positions
+        # R(−Ωt) x, velocities R(−Ωt) v − Ω ẑ × x_stored. The budget turns them back onto the axes of t = 0.
+        # An escaper along that axis (direction written on the stored axes) has cos_spin = 1; taken on the
+        # stored axes it would be cos 1 = 0.54
+        t1 = 1.0
+        xin = permutedims(hcat(zeros(n_ring), cos.(β), sin.(β)))
+        vin = 0.7 .* permutedims(hcat(zeros(n_ring), -sin.(β), cos.(β)))       # l along +x
+        turn(a, φ) = vcat(
+            (cos(φ) .* a[1, :] .- sin(φ) .* a[2, :])',
+            (sin(φ) .* a[1, :] .+ cos(φ) .* a[2, :])',
+            a[3, :]',
+        )
+        xs = turn(xin, -Ω * t1)
+        vs = turn(vin, -Ω * t1)
+        vs = vcat((vs[1, :] .+ Ω .* xs[2, :])', (vs[2, :] .- Ω .* xs[1, :])', vs[3, :]')
+        tilted_snap(t) = Snapshot(
+            SnapshotHeader(
+                Int32(n_ring),
+                Int32(1),
+                Int32(1),
+                Int32(20),
+                Float32[t, 0, 1, m_unit, 0, 2Ω, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            Int32.(1:n_ring),
+            Float32.(fill(m_ring, n_ring)),
+            Float32.(xs),
+            Float32.(vs),
+            Float32[],
+            Float32[],
+            0,
+            Int32[],
+        )
+        tilted = [tilted_snap(t1), tilted_snap(t1)]
+        b_tilt = angular_momentum_budget(tilted, tide_sets, units; external_field = :linearised)
+        @test isapprox(b_tilt.axis[:, 1], [1.0, 0.0, 0.0]; atol = 1e-5)
+        # the direction +x of t = 0 is written on the stored axes at the azimuth −Ω t (in degrees)
+        along = EscaperRecord(
+            1.0,
+            0.5,
+            0.1,
+            5.0,
+            1,
+            7,
+            mod(-rad2deg(Ω * t1), 360),
+            0.0,
+            t1,
+            1.0,
+            -1.0,
+            1.0,
+        )
+        row_t = only(
+            escape_directions(
+                [along],
+                tilted,
+                tide_sets,
+                b_tilt;
+                external_field = :linearised,
+                n_zero = 900,
+            ),
+        )
+        @test isapprox(row_t.cos_spin, 1.0; atol = 1e-5) && isapprox(row_t.nx, 1.0; atol = 1e-5)
+        @test isapprox(row_t.cos_orbit, 0.0; atol = 1e-6)
+        # star 7 of the ring turns about +x with the rest; the later of the two equal snapshots is taken
+        @test row_t.k_body == 2 && row_t.prograde == 1
+
         # The sense of an escaper is that of the last snapshot in which it is inside the tidal radius. The
         # body is at x = 3: with a tidal radius of 4 in the first header and 2 in the second the first is
         # taken, where the body moves the other way (v_y = +0.5 in the non-rotating frame)
@@ -466,6 +542,16 @@ using Statistics: mean, std
         none_used = binary_orientation_summary(rows; max_angle_error = 1.0e-5)
         @test none_used[2].n_used == 0 && isnan(none_used[2].mean_cos)
         @test_throws ArgumentError binary_orientation_summary(rows; max_angle_error = 0.0)
+        # an empty list of type epochs is no list of types: every pair is taken
+        @test length(
+            binary_orientations(spans, snaps, budget; type_epochs = Tuple{Float64,Dict{Int,Int}}[]),
+        ) == 6
+        @test_throws ArgumentError binary_orientations(
+            spans,
+            snaps,
+            budget;
+            external_field = :linearised,
+        )
         # the inner pair of a merged hierarchy is left out, and pairs that share a body are counted
         altered(r; kw...) = BinaryOrientationRow(;
             (f => get(kw, f, getfield(r, f)) for f in fieldnames(BinaryOrientationRow))...,
@@ -474,6 +560,9 @@ using Statistics: mean, std
         @test merged[1].n_pairs == 2 && merged[1].n_hierarchy == 1 && merged[1].n_used == 1
         shared = binary_orientation_summary([rows[1], altered(rows[3]; name1 = 202)])
         @test shared[1].n_shared == 2
+        # a missing rotation parameter is left out of the mean, not carried into it
+        nan_rows = [altered(rows[1]; lambda_r = NaN), rows[3]]
+        @test binary_orientation_summary(nan_rows)[1].mean_lambda_r == rows[3].lambda_r
 
         # The uncertainty of a normal against its scatter: an orbit with e = 0.9 near pericentre passage at
         # 10 length units from the origin, rounded to single precision after random shifts of the origin

@@ -18,14 +18,20 @@ entries say so.
   single precision of a snapshot leaves (`binary_orientations`, `binary_orientations.csv`), with a summary over the
   pairs below `postprocess.orientation_max_angle_error` that are no inner pair of a merged hierarchy
   (`binary_orientation_summary`). Under a linearised tide both products refer to the axis of the Galactic orbit as
-  well, and the sense of an escaper is taken inside the tidal radius. Every summary holds the rotation parameter λ_R of
-  the bound set and its floor, which say whether there is an axis.
+  well, and the sense of an escaper is taken inside the tidal radius; every vector is turned onto the non-rotating axes
+  of the budget. Every summary holds the rotation parameter λ_R of the bound set and its floor, which say whether
+  there is an axis.
 - `orientation_statistics`: the mean cosine and the mean second Legendre polynomial of a set of cosines, with the
   standard errors of an isotropic sample, the probability of such a mean in an isotropic sample, and the standard errors
   of the sample itself.
-- `angular_momentum.csv` splits the angular momentum of the departed stars by channel: natal kick and recoil,
-  ejection, evaporation, other (`postprocess.ejection_energy_ratio` separates ejection from evaporation by the energy
-  of the escaper above the critical energy, default 1 in units of the mean specific kinetic energy of the cluster).
+- `angular_momentum.csv` splits the angular momentum of the departed stars by channel: natal kick (a kick event with
+  a velocity, of a star bound before it), ejection, evaporation, other (`postprocess.ejection_energy_ratio` separates
+  ejection from evaporation by the energy of the escaper above the critical energy, default 1 in units of the mean
+  specific kinetic energy of the cluster, fixed on a tidal run of equal masses, where the distribution of that energy
+  has one maximum). In an isolated run the escapers have no such gap (median 3.1 in one run of 10⁴ stars) and most
+  come out as ejection; under a field that is no linearised tide (`KZ(14)` = 3, 4, 5) the critical energy is not
+  known and every escaper is `other`. The recoil of a merger remnant is no event of the engine's log: such a
+  remnant is classed by its energy.
 
 ### Changed
 

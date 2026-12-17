@@ -138,7 +138,7 @@ Direction of one escaper against the spin axis of the bound set, from
 | `mass_msun` | mass | M☉ |
 | `speed_kms` | escape velocity | km/s |
 | `excess_energy` | specific energy at removal above the critical energy ([`escape_excess_energy`](@ref)); `NaN` when not available | mean specific kinetic energy of the cluster |
-| `nx`, `ny`, `nz` | unit vector of the position at removal ([`escape_direction`](@ref)) | — |
+| `nx`, `ny`, `nz` | unit vector of the position at removal ([`escape_direction`](@ref)), on the axes of the budget (under a linearised tide those that do not rotate) | — |
 | `k_axis` | snapshot whose spin axis is used, the last at or before the escape; 0 when none | — |
 | `k_body` | snapshot the sense of the motion is taken from; 0 when none | — |
 | `cos_spin` | cosine between the direction and the spin axis; `NaN` without an axis | — |
@@ -234,6 +234,26 @@ function _relative_state(
     return x, v
 end
 
+# A vector of the stored axes of a snapshot at time t [NB] on the axes of the budget: turned by
+# Ω t about z under a linearised tide (as `angular_momentum_budget` turns its vectors), as it is
+# otherwise
+function _turn(v::NTuple{3,Float64}, Ω::Float64, t::Float64)::NTuple{3,Float64}
+    Ω == 0 && return v
+    sφ, cφ = sincos(Ω * t)
+    return (cφ * v[1] - sφ * v[2], sφ * v[1] + cφ * v[2], v[3])
+end
+
+# The class of the field must be that of the budget: its axes are those of that class
+function _check_field(budget::AngularMomentumBudget, external_field::Symbol, who::AbstractString)
+    budget.external_field === external_field || throw(
+        ArgumentError(
+            "$who: external_field = :$external_field, but the budget was formed for " *
+            ":$(budget.external_field); its axis is on the axes of that class",
+        ),
+    )
+    return nothing
+end
+
 _cross(a, b) = (a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1])
 
 """
@@ -265,10 +285,19 @@ an escaper before it writes the snapshot of the same time, so that this is usual
 which the body is inside the tidal radius of the header: the engine removes a body at twice
 that radius, where the shear of the tide has set its angular momentum.
 
-Under a linearised tide the velocities are those of the non-rotating frame, as the budget forms
-its axis when it is given the same `external_field`; the budget passed in has to be that
-one. `cos_orbit` and `prograde_orbit` refer direction and sense to ẑ, the axis of the Galactic
-orbit, which exists for a cluster without rotation as well.
+Under a linearised tide the snapshots are stored in the frame that rotates with the Galactic
+orbit (`budget.omega_frame`). As the budget does for its axis, every vector is then taken in the
+non-rotating frame and turned onto the axes of the run at t = 0: the velocities `v + Ω ẑ × r`,
+the direction written at the removal by `Ω t_esc`, the angular momentum of snapshot `k` by
+`Ω t_k`; a record without its N-body time takes `t_esc` from its time in Myr and the time
+unit of the snapshots. `external_field` has to be the class the budget was formed for. `cos_orbit` and
+`prograde_orbit` refer direction and sense to ẑ, the axis of the Galactic orbit, which exists
+for a cluster without rotation as well.
+
+Under a linearised tide the escapers leave through the Lagrange points in the orbital plane,
+and the term `Ω r⊥²` of the frame counts for the sense: isotropy and an even split of senses
+are not expected there whatever the rotation, against either axis. A departure from them is
+evidence of alignment with the spin only beside the same statistic of a model without rotation.
 
 A record whose name exceeds `n_zero`, the engine's `NZERO`, is the centre of mass of an
 escaping regularised pair (`n_zero` plus the name of its first component): the stellar types are
@@ -309,6 +338,8 @@ function escape_directions(
     t_axis = budget.time_myr
     issorted(t_axis) ||
         throw(ArgumentError("escape_directions: the snapshots are not in time order"))
+    _check_field(budget, external_field, "escape_directions")
+    Ω = budget.omega_frame
     tide = external_field === :linearised
     f_half = findfirst(≈(0.5), budget.fractions)
     slot_cache = Dict{Int,Dict{Int,Int}}()
@@ -319,7 +350,8 @@ function escape_directions(
     end
     rows = Vector{EscapeDirectionRow}(undef, length(escapers))
     for (q, rec) in enumerate(escapers)
-        n = escape_direction(rec)
+        # the direction is written on the axes of the run at the removal
+        n = _turn(escape_direction(rec), Ω, Ω == 0 ? 0.0 : _escape_time_nb(rec, t_axis, snaps))
         is_pair = rec.name > n_zero
         names = (rec.name, 0)
         kstar1, kstar2 = rec.stellar_type, KSTAR_ABSENT
@@ -346,10 +378,10 @@ function escape_directions(
                 break
             end
             frame = get!(() -> _orientation_frame(snaps[k], stars), frames, k)
-            x, v = _relative_state(snaps[k], cols, frame, _frame_rotation(snaps[k], external_field))
+            x, v = _relative_state(snaps[k], cols, frame, Ω)
             tide && sqrt(sum(abs2, x)) > _header_tidal_radius(snaps[k]) && continue
             k_body = k
-            l = _cross(x, v)
+            l = _turn(_cross(x, v), Ω, time_nb(snaps[k].header))
             sense(axis) = (c = sum(l .* axis); isfinite(c) ? Int(sign(c)) : 0)
             prograde = sense(ntuple(d -> budget.axis[d, k], 3))
             tide && (prograde_orbit = sense((0.0, 0.0, 1.0)))
@@ -380,10 +412,39 @@ function escape_directions(
     return rows
 end
 
+# N-body time of a removal: that of the record, else its time in Myr over the time unit of
+# the series; NaN when no snapshot has a time after zero
+function _escape_time_nb(
+    rec::EscaperRecord,
+    t_axis::Vector{Float64},
+    snaps::AbstractVector{Snapshot},
+)::Float64
+    isfinite(rec.time_nb) && return rec.time_nb
+    for k in eachindex(snaps)
+        τ = time_nb(snaps[k].header)
+        τ > 0 && t_axis[k] > 0 && return rec.time_myr * τ / t_axis[k]
+    end
+    return NaN
+end
+
+"""
+NZERO of a run, the offset of the names of KS centres of mass: from the input echo of the
+stdout capture, else the number of stars of the first snapshot.
+"""
+_run_nzero(results::Dict{Symbol,Any})::Int =
+    haskey(results, :diagnostics) && results[:diagnostics].nzero > 0 ? results[:diagnostics].nzero :
+    nparticles(results[:snapshots][1])
+
 """Records of `escbin.31` in `sim_dir`; none when the run wrote no such file."""
 function _escaped_binaries(sim_dir::AbstractString)::Vector{EscapedBinaryRecord}
     path = joinpath(sim_dir, "escbin.31")
     return isfile(path) ? read_escaped_binary_log(path) : EscapedBinaryRecord[]
+end
+
+"""Mean of the finite entries of `v`, `NaN` without one."""
+function _finite_mean(v::AbstractVector{Float64})::Float64
+    w = filter(isfinite, v)
+    return isempty(w) ? NaN : sum(w) / length(w)
 end
 
 _half_mass_value(m::Matrix{Float64}, f::Union{Nothing,Int}, k::Int)::Float64 =
@@ -433,7 +494,6 @@ function _escape_class_summary(rows::AbstractVector{EscapeDirectionRow}, class::
     n_pro, n_retro, f, se, p = _sense_statistics([x.prograde for x in r])
     o_pro, o_retro, fo, seo, po = _sense_statistics([x.prograde_orbit for x in r])
     used = filter(x -> isfinite(x.cos_spin), r)
-    average(v) = isempty(v) ? NaN : sum(v) / length(v)
     return (
         class = class,
         s...,
@@ -442,8 +502,8 @@ function _escape_class_summary(rows::AbstractVector{EscapeDirectionRow}, class::
         prograde_fraction = f,
         se_prograde = se,
         p_prograde = p,
-        mean_lambda_r = average([x.lambda_r for x in used]),
-        mean_lambda_r_floor = average([x.lambda_r_floor for x in used]),
+        mean_lambda_r = _finite_mean([x.lambda_r for x in used]),
+        mean_lambda_r_floor = _finite_mean([x.lambda_r_floor for x in used]),
         n_orbit = o.n,
         mean_cos_orbit = o.mean_cos,
         p_cos_orbit = o.p_cos,
@@ -470,13 +530,17 @@ of mass of escaping pairs) and `:black_hole_pair` (of two black holes), with the
   (`n_prograde` over their sum `m`), `se_prograde = 0.5/√m`, the error of the fraction for an even
   split, and `p_prograde`, the two-sided binomial probability of a split at least as uneven;
 - `mean_lambda_r`, `mean_lambda_r_floor`: the rotation parameter of the bound set inside its
-  half-mass radius and its floor, averaged over the rows with a `cos_spin`. With the two equal
-  the cluster has no measured rotation, and cosines against its axis say nothing;
+  half-mass radius and its floor, averaged over the rows with a `cos_spin` and a value (a set
+  with too few members inside the radius has none). With the two equal the cluster has no
+  measured rotation, and cosines against its axis say nothing;
 - `n_orbit`, `mean_cos_orbit`, `p_cos_orbit`, `mean_p2_orbit`, `p_p2_orbit`, `n_prograde_orbit`,
   `n_retrograde_orbit`, `prograde_fraction_orbit`, `se_prograde_orbit`, `p_prograde_orbit`: the
   same against the axis of the Galactic orbit, for a linearised tide.
 
-Fields without a row are `NaN`.
+Fields without a row are `NaN`. The classes are nested (`:all` holds the others), and the
+summary gives up to six probabilities per class: the smallest of them overstates the evidence
+by about the number of tests looked at. Under a linearised tide see the caution in
+[`escape_directions`](@ref).
 
 # Example
 ```julia
@@ -502,7 +566,7 @@ from [`binary_orientations`](@ref).
 | `kstar1`, `kstar2` | stellar types of the components (`KSTAR_ABSENT` when unknown) | — |
 | `m1_msun`, `m2_msun` | masses of the components | M☉ |
 | `a_au`, `e` | semi-major axis and eccentricity from the relative state in the snapshot; `NaN` when that is not bound | au, — |
-| `lx`, `ly`, `lz` | unit vector of the relative orbital angular momentum | — |
+| `lx`, `ly`, `lz` | unit vector of the relative orbital angular momentum, on the axes of the budget | — |
 | `cos_spin` | cosine between the normal and the spin axis; `NaN` without an axis | — |
 | `cos_orbit` | cosine between the normal and the axis of the Galactic orbit; `NaN` without a linearised tide | — |
 | `angle_error_rad` | uncertainty of the direction of the normal from the single precision of the snapshot | rad |
@@ -572,8 +636,9 @@ both rows, the same one twice: left out of `:last`, the sample there would be on
 long-lived pairs. `kstar = nothing` or `type_epochs = nothing` takes every pair.
 
 The normal is `l/|l|` with `l = r × v`, `r` and `v` the relative position and velocity of
-`name1` with respect to `name2`, the velocity in the non-rotating frame under a linearised
-tide (`external_field`); exchanging the bodies leaves `l` unchanged. `cos_spin` is its
+`name1` with respect to `name2`; under a linearised tide (`external_field`, the class the budget
+was formed for) the velocity is that of the non-rotating frame and the normal is turned by
+`Ω t_k` onto the axes of the budget. Exchanging the bodies leaves `l` unchanged. `cos_spin` is its
 projection on `budget.axis[:, k]` ([`angular_momentum_budget`](@ref)), `cos_orbit` that on ẑ.
 
 A snapshot stores positions and velocities in single precision, with the spacings `s_x` and `s_v`
@@ -581,8 +646,9 @@ at the largest component of the two bodies. The normal is then uncertain by abou
 
     angle_error_rad = √((s_x |v|)² + (s_v |r|)²) / |r × v| ,
 
-which exceeds `s_x/|r|` by the factor 1/sin ψ between `r` and `v` (2.3 at pericentre passage of
-an orbit with e = 0.9): tight and eccentric pairs far from the origin carry no orientation.
+which exceeds `s_x/|r|` by the factor 1/sin ψ between `r` and `v` (1 at the apsides, at most
+1/√(1 − e²) at r = a, 2.3 for e = 0.9): tight and eccentric pairs far from the origin carry no
+orientation.
 The inner pair of a merged hierarchy is written with the relative state it had when the
 hierarchy formed; `hierarchy` marks it.
 
@@ -622,7 +688,9 @@ function binary_orientations(
         haskey(members, pair) || push!(order, pair)
         append!(get!(members, pair, Int[]), (sp.j_first):(sp.j_last))
     end
-    select = kstar !== nothing && type_epochs !== nothing
+    _check_field(budget, external_field, "binary_orientations")
+    # an empty list of epochs (a run without stellar evolution files) is no list of types
+    select = kstar !== nothing && type_epochs !== nothing && !isempty(type_epochs)
     slot_cache = Dict{Int,Dict{Int,Int}}()
     inner_cache = Dict{Int,Set{Tuple{Int,Int}}}()
     f_half = findfirst(≈(0.5), budget.fractions)
@@ -644,6 +712,7 @@ function binary_orientations(
             slots = _orientation_slots!(slot_cache, snaps, k)
             i1, i2 = slots[pair[1]], slots[pair[2]]
             orbit = _pair_orbit(snap, i1, i2, external_field)
+            normal = _turn(orbit.normal, budget.omega_frame, time_nb(h))
             inner = get!(() -> _merged_inner_pairs(snap), inner_cache, k)
             push!(
                 rows,
@@ -659,11 +728,11 @@ function binary_orientations(
                     m2_msun = Float64(snap.mass[i2]) * zmbar(h),
                     a_au = orbit.a * rbar(h) * _IMBH_AU_PER_PC,
                     e = orbit.e,
-                    lx = orbit.normal[1],
-                    ly = orbit.normal[2],
-                    lz = orbit.normal[3],
-                    cos_spin = sum(orbit.normal .* ntuple(d -> budget.axis[d, k], 3)),
-                    cos_orbit = external_field === :linearised ? orbit.normal[3] : NaN,
+                    lx = normal[1],
+                    ly = normal[2],
+                    lz = normal[3],
+                    cos_spin = sum(normal .* ntuple(d -> budget.axis[d, k], 3)),
+                    cos_orbit = external_field === :linearised ? normal[3] : NaN,
                     angle_error_rad = orbit.angle_error,
                     lambda_r = _half_mass_value(budget.lambda_r_radius, f_half, k),
                     lambda_r_floor = _half_mass_value(budget.lambda_r_radius_floor, f_half, k),
@@ -708,7 +777,6 @@ function _binary_epoch_summary(
     end
     s = orientation_statistics([x.cos_spin for x in used])
     o = orientation_statistics([x.cos_orbit for x in used])
-    average(v) = isempty(v) ? NaN : sum(v) / length(v)
     return (
         epoch = epoch,
         n_pairs = length(r),
@@ -717,8 +785,8 @@ function _binary_epoch_summary(
         n_shared = count(x -> bodies[x.name1] > 1 || bodies[x.name2] > 1, used),
         max_angle_error = max_angle_error,
         s...,
-        mean_lambda_r = average([x.lambda_r for x in used]),
-        mean_lambda_r_floor = average([x.lambda_r_floor for x in used]),
+        mean_lambda_r = _finite_mean([x.lambda_r for x in used]),
+        mean_lambda_r_floor = _finite_mean([x.lambda_r_floor for x in used]),
         n_orbit = o.n,
         mean_cos_orbit = o.mean_cos,
         p_cos_orbit = o.p_cos,

@@ -385,6 +385,8 @@ end
     @test directions[1].prograde == directions[1].prograde_orbit != 0
     # no stellar types, so that every bound pair is taken; the summary has both epochs
     @test [s.epoch for s in oriented[:binary_orientation_summary]] == [:first, :last]
+    @test !isempty(oriented[:binary_orientations]) &&
+          all(s -> s.n_pairs > 0, oriented[:binary_orientation_summary])
     # a log without the options echo: no budget, and a warning that says why
     silent = write_run(mktempdir(); kz14 = nothing)
     unknown = @test_logs (:warn, r"Angular-momentum budget skipped") match_mode = :any stage(silent)

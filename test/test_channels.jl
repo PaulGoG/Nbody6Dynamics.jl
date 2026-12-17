@@ -154,13 +154,7 @@ using StableRNGs: StableRNG
     bsets = [bound(vcat(stay, col(1001), col(1005))), bound(vcat(stay, col(1005))), bound(1:n_c)]
     events = [
         EngineEvent(; time_nb = 0.4, kind = :kick_full, interval = 1, line = 1, name1 = 1001),
-        EngineEvent(;
-            time_nb = 0.2,
-            kind = :remnant_formation,
-            interval = 1,
-            line = 2,
-            name1 = 1005,
-        ),
+        EngineEvent(; time_nb = 0.2, kind = :kick_low, interval = 1, line = 2, name1 = 1005),
     ]
     escapers = [
         rec(1001, 1.5, 9.0),
@@ -212,6 +206,28 @@ using StableRNGs: StableRNG
     high =
         angular_momentum_budget(snaps, bsets, units; events, escapers, ejection_energy_ratio = 6.0)
     @test high.n_removed_channel[:, 3] == [1, 0, 5, 1]
+    # a formation without a kick event and a kick of zero speed are no kick: the remnant goes by its
+    # energy, an excess of 36
+    for kind in (:remnant_formation, :kick_zero)
+        quiet =
+            [EngineEvent(; time_nb = 0.4, kind, interval = 1, line = 1, name1 = 1001), events[2]]
+        @test angular_momentum_budget(snaps, bsets, units; events = quiet, escapers).n_removed_channel[
+            :,
+            3,
+        ] == [0, 4, 2, 1]
+    end
+    # nor is the kick of a star outside the bound set of the snapshot before it
+    outside = [bound(vcat(stay, col(1005))), bsets[2], bsets[3]]
+    @test angular_momentum_budget(snaps, outside, units; events, escapers).n_removed_channel[
+        :,
+        3,
+    ] == [0, 4, 2, 1]
+    # a kick before the first snapshot is taken as one of a bound star
+    early = [EngineEvent(; time_nb = -0.1, kind = :kick_full, interval = 1, line = 1, name1 = 1001)]
+    @test angular_momentum_budget(snaps, outside, units; events = early, escapers).n_removed_channel[
+        :,
+        3,
+    ] == [1, 3, 2, 1]
     # under a linearised tide the critical energy of the record enters: without one on record the
     # excess is undefined and the star is in the last channel. The same bodies as a series of a run
     # in the tide (TIDAL(4) in the headers)

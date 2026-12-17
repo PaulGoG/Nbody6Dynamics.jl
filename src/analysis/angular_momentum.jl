@@ -199,6 +199,22 @@ function _bound_since(
     return false
 end
 
+# Whether star `name` belongs to the bound set of the last snapshot at or before `t_event`;
+# true when no snapshot precedes the event
+function _bound_before(
+    name::Int32,
+    t_event::Float64,
+    t_nb::Vector{Float64},
+    snaps::AbstractVector{Snapshot},
+    bound_sets::AbstractVector{BoundSet},
+    slot_cache::Dict{Int,Dict{Int,Int}},
+)::Bool
+    j = findlast(t -> t ≤ t_event, t_nb)
+    j === nothing && return true
+    c = get(_orientation_slots!(slot_cache, snaps, j), Int(name), 0)
+    return c > 0 && insorted(c, bound_sets[j].stars)
+end
+
 """
     _internal_angular_momentum(pos, vel, idx, m) -> Vector{Float64}
 
@@ -312,9 +328,11 @@ name and the removal time in `(t_{k−1} − tol, t_k + tol]`, `tol = 10⁻⁵ m
 (in Myr for a record without `time_nb`); a KS component of snapshot `k − 1` whose partner
 departed as well and that has no record of its own takes the record of the pair's centre
 of mass, named `n_zero` plus the name of the first component. A star without a record is
-`:other`. A star with a record is `:kick` when a remnant event of `events` names it with
-event time `≤ t_k + tol` and the star belongs to no bound set of a snapshot between the
-last such event and `t_{k−1}`; otherwise its excess energy `ε̂`
+`:other`. A star with a record is `:kick` when a natal-kick event of `events` with a velocity
+(`:kick_full`, `:kick_low`) names it with event time `≤ t_k + tol`, the star belongs to the bound
+set of the last snapshot before that event and to no bound set of a snapshot between the event
+and `t_{k−1}`; the recoil of a merger remnant is no event of the engine's log and leaves its
+remnant to the energy test. Otherwise its excess energy `ε̂`
 ([`escape_excess_energy`](@ref) with `external_field`) makes it `:ejection` for
 `ε̂ ≥ ejection_energy_ratio`, `:evaporation` below and `:other` when `ε̂` is not finite.
 The departed stars are removed from the internal angular momentum of snapshot `k − 1` in
@@ -479,7 +497,9 @@ function angular_momentum_budget(
     end
 
     Ω_frame = 0.0
-    remnant_kinds = (:remnant_formation, :kick_full, :kick_zero, :kick_low)
+    # natal kicks with a velocity; formations without a kick event, zero kicks and recoils of
+    # merger remnants (which the engine's events do not hold) are no kick here
+    remnant_kinds = (:kick_full, :kick_low)
     remnant_events = [e for e in events if e.kind in remnant_kinds && e.name1 != 0]
     # Escaper records and remnant-event times by name, for the departure channels
     escapers_of = Dict{Int,Vector{Int}}()
@@ -637,6 +657,7 @@ function angular_momentum_budget(
                             end
                         end
                         if isfinite(t_event) &&
+                           _bound_before(nm, t_event, t_nb, snaps, bound_sets, slot_cache) &&
                            !_bound_since(nm, t_event, k - 1, i, t_nb, snaps, bound_sets, slot_cache)
                             ch = 1
                         else
