@@ -9,7 +9,7 @@ entries say so.
 ### Added
 
 - Orientations against the spin of the cluster (`postprocess.orientations`, off by default; requires
-  `angular_momentum`, `bound_spans` and `parse_stdout`). For every escaper of `esc.11`: the direction of its
+  `angular_momentum`, `bound_spans`, `parse_stdout`, `read_escapers` and `snapshot_integrals`). For every escaper of `esc.11`: the direction of its
   position at removal, its cosine against the spin axis of the bound set at the last snapshot before, and whether the
   body moved in the sense of the cluster's rotation before it left (`escape_directions`, `escape_directions.csv`),
   with a summary by stellar class (`escape_direction_summary`); escaping pairs are classes of their own, by the types
@@ -33,6 +33,8 @@ entries say so.
   that is no linearised tide (`KZ(14)` = 3, 4, 5) the critical energy is not known and every escaper without a kick
   is `other`. The recoil of a merger remnant is no event of the engine's log: such a
   remnant is classed by its energy.
+
+## [0.17.0] — 2026-12-17
 
 ### Changed
 
