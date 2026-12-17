@@ -174,9 +174,14 @@ function _escaper_in_interval(
     return 0
 end
 
-# Tolerance of a snapshot time equal to an event time: the header holds TTOT in single
-# precision, the event line in nine digits
-_event_time_tol(t_event::Float64)::Float64 = 2 * eps(Float32) * max(1.0, abs(t_event))
+# Tolerance of a snapshot time equal to an event time. The header holds TTOT, a multiple of
+# 2⁻⁹ (the engine's output intervals), exactly in single precision below 2¹⁵, and the
+# rounded value above; the event line holds ten significant digits. Kicks come on the grid
+# of STEPX, of the order of 10⁻⁴ Myr, which the tolerance stays below
+function _event_time_tol(t_event::Float64)::Float64
+    a = abs(t_event)
+    return a < 2.0^15 ? 1e-9 * max(1.0, a) : Float64(eps(Float32(a)))
+end
 
 """
     _bound_since(name, t_event, j_last, i_last, t_nb, snaps, bound_sets, slot_cache) -> Bool
@@ -185,7 +190,7 @@ Whether the star `name` belongs to the bound set of a snapshot `j ≤ j_last` wi
 `t_event ≤ t_nb[j] ≤ t_nb[j_last]` (to `_event_time_tol`); `i_last` is its column in
 snapshot `j_last`. A snapshot that does not hold the star does not count. A snapshot at the
 time of a kick follows the kick: the engine applies mass loss and kicks in the block at
-that time and writes the snapshot after it.
+that time and writes the snapshot after it (between adjustments from fork v2026.07.26 on).
 """
 function _bound_since(
     name::Int32,
@@ -336,11 +341,13 @@ The departed stars of an interval are assigned to the channels `:kick`, `:ejecti
 name and the removal time in `(t_{k−1} − tol, t_k + tol]`, `tol = 10⁻⁵ max(1, |t_k|)`
 (in Myr for a record without `time_nb`); a KS component of snapshot `k − 1` whose partner
 departed as well and that has no record of its own takes the record of the pair's centre
-of mass, named `n_zero` plus the name of the first component. A star without a record is
-`:other`. A star with a record is `:kick` when a natal-kick event of `events` with a velocity
+of mass, named `n_zero` plus the name of either component (the first one at its
+regularisation). A star without a record is `:other`. A star with a record is `:kick` when a natal-kick event of `events` with a velocity
 (`:kick_full`, `:kick_low`) names it with event time `≤ t_k + tol`, the star belongs to the bound
 set of the last snapshot before that event and to no bound set of a snapshot from the event to
-`t_{k−1}` (a snapshot at the time of the kick is written after it); the recoil of a merger
+`t_{k−1}` (a snapshot at the time of the kick is written after it: so the engine writes
+snapshots at adjustments, and from fork v2026.07.26 on between them as well; before, a
+snapshot between adjustments carried the time of the block after it); the recoil of a merger
 remnant is no event of the engine's log and leaves its remnant to the energy test. A pair whose
 components were not a KS pair of snapshot `k − 1` (regularised later) takes no record of its
 centre of mass and is `:other`. Otherwise its excess energy `ε̂`
@@ -648,8 +655,12 @@ function angular_momentum_budget(
                         first_col = 2 * ((i + 1) ÷ 2) - 1
                         partner = isodd(i) ? i + 1 : i - 1
                         if get(slot, name_prev[partner], 0) == 0
-                            cm = get(escapers_of, n_zero + Int(name_prev[first_col]), nothing)
-                            if cm !== nothing
+                            # named after its first component at the regularisation, which
+                            # can be either column of k − 1
+                            for c in (first_col, first_col + 1)
+                                r == 0 || break
+                                cm = get(escapers_of, n_zero + Int(name_prev[c]), nothing)
+                                cm === nothing && continue
                                 r = _escaper_in_interval(
                                     escapers,
                                     cm,

@@ -233,6 +233,70 @@ using StableRNGs: StableRNG
         :,
         3,
     ] == [1, 3, 2, 1]
+    # a kick line holds ten digits, a header the exact time: a kick a rounding after the snapshot of t = 1 is
+    # at that snapshot, which follows it; the star, bound at t = 0 and not at t = 1, is a kick escaper
+    tied = [
+        EngineEvent(;
+            time_nb = 1.0 + 1e-10,
+            kind = :kick_full,
+            interval = 1,
+            line = 1,
+            name1 = 1001,
+        ),
+    ]
+    @test angular_momentum_budget(snaps, bsets, units; events = tied, escapers).n_removed_channel[
+        :,
+        3,
+    ] == [1, 3, 2, 1]
+    # late in a run a kick one step of the mass-loss grid (2⁻¹³) after a snapshot is no tie: the star, bound
+    # in that snapshot, left after the kick
+    late_snaps = [
+        channel_snapshot(2047.0, 1:n; npairs = 1),
+        channel_snapshot(2048.0, 1:n; npairs = 1),
+        channel_snapshot(2049.0, stay),
+    ]
+    late_sets = [bsets[1], bound(vcat(stay, col(1001), col(1005))), bsets[3]]
+    late_records = [
+        EscaperRecord(
+            e.time_myr + 2047,
+            e.mass_solar,
+            e.escape_energy,
+            e.velocity_kms,
+            e.stellar_type,
+            e.name,
+            e.phi_deg,
+            e.theta_deg,
+            e.time_nb + 2047,
+            e.kinetic_energy_nb,
+            e.e_crit_nb,
+            e.cluster_mass_nb,
+        ) for e in escapers
+    ]
+    late_kick = [
+        EngineEvent(;
+            time_nb = 2048.0 + 2.0^-13,
+            kind = :kick_full,
+            interval = 1,
+            line = 1,
+            name1 = 1001,
+        ),
+    ]
+    @test angular_momentum_budget(
+        late_snaps,
+        late_sets,
+        units;
+        events = late_kick,
+        escapers = late_records,
+    ).n_removed_channel[
+        :,
+        3,
+    ] == [1, 3, 2, 1]
+    # the record of a pair under the name of its second component (regularised again the other way round)
+    swapped = [e.name == n + 2001 ? rec(n + 2002, 1.5, 0.75) : e for e in escapers]
+    @test angular_momentum_budget(snaps, bsets, units; events, escapers = swapped).n_removed_channel[
+        :,
+        3,
+    ] == b.n_removed_channel[:, 3]
     # a kick before the first snapshot is taken as one of a bound star
     early = [EngineEvent(; time_nb = -0.1, kind = :kick_full, interval = 1, line = 1, name1 = 1001)]
     @test angular_momentum_budget(snaps, outside, units; events = early, escapers).n_removed_channel[
