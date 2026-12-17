@@ -8,16 +8,24 @@ entries say so.
 
 ### Added
 
-- Orientations against the spin of the cluster (`postprocess.orientations`, off by default). For every
-  escaper of `esc.11`: the direction of its position at removal, its cosine against the spin axis of the bound
-  set at the last snapshot before, and whether the body moved in the sense of the cluster's rotation in that
-  snapshot (`escape_directions`, `escape_directions.csv`), with a summary by stellar class
-  (`escape_direction_summary`). For every bound pair of black holes of `bound_spans`, at the first and at the
-  last snapshot of its span: the orbit normal from the snapshot, its cosine against the spin axis, and the
-  uncertainty of the normal that the single-precision positions of a snapshot leave (`binary_orientations`,
-  `binary_orientations.csv`), with a summary over the pairs below `postprocess.orientation_max_angle_error`
-  (`binary_orientation_summary`). `orientation_statistics` gives the mean cosine and the mean second Legendre
-  polynomial of a set of cosines with the standard errors of an isotropic sample.
+- Orientations against the spin of the cluster (`postprocess.orientations`, off by default; requires
+  `angular_momentum`, `bound_spans` and `parse_stdout`). For every escaper of `esc.11`: the direction of its
+  position at removal, its cosine against the spin axis of the bound set at the last snapshot before, and whether the
+  body moved in the sense of the cluster's rotation before it left (`escape_directions`, `escape_directions.csv`),
+  with a summary by stellar class (`escape_direction_summary`); escaping pairs are classes of their own, by the types
+  of their components. For every distinct bound pair of black holes of `bound_spans`, at the first and at the last
+  snapshot that holds it as such: the orbit normal, its cosine against the spin axis, and the uncertainty that the
+  single precision of a snapshot leaves (`binary_orientations`, `binary_orientations.csv`), with a summary over the
+  pairs below `postprocess.orientation_max_angle_error` that are no inner pair of a merged hierarchy
+  (`binary_orientation_summary`). Under a linearised tide both products refer to the axis of the Galactic orbit as
+  well, and the sense of an escaper is taken inside the tidal radius. Every summary holds the rotation parameter λ_R of
+  the bound set and its floor, which say whether there is an axis.
+- `orientation_statistics`: the mean cosine and the mean second Legendre polynomial of a set of cosines, with the
+  standard errors of an isotropic sample, the probability of such a mean in an isotropic sample, and the standard errors
+  of the sample itself.
+- `angular_momentum.csv` splits the angular momentum of the departed stars by channel: natal kick and recoil,
+  ejection, evaporation, other (`postprocess.ejection_energy_ratio` separates ejection from evaporation by the energy
+  of the escaper above the critical energy, default 1 in units of the mean specific kinetic energy of the cluster).
 
 ### Changed
 

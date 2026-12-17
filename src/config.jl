@@ -571,6 +571,19 @@ function _validate_estimators(pp::PostprocessConfig)
         "postprocess.bound_gamma_max",
         "must be finite and > 0; got $(pp.bound_gamma_max)",
     )
+    if pp.orientations
+        for (key, on) in (
+            ("angular_momentum", pp.angular_momentum),
+            ("parse_stdout", pp.parse_stdout),
+            ("bound_spans", pp.bound_spans),
+        )
+            on || _config_error(
+                "postprocess.orientations",
+                "needs postprocess.$key = true (the spin axis comes from the angular-momentum " *
+                "budget, its units from the stdout capture, the pairs from the bound spans)",
+            )
+        end
+    end
     (isfinite(pp.orientation_max_angle_error) && pp.orientation_max_angle_error > 0) ||
         _config_error(
             "postprocess.orientation_max_angle_error",

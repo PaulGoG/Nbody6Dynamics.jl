@@ -340,7 +340,7 @@ end
         )
         return dir
     end
-    stage(dir) = postprocess(
+    stage(dir; keys...) = postprocess(
         Nbody6Config(
             InstallConfig(; enabled = false),
             BuildConfig(),
@@ -351,6 +351,7 @@ end
                 read_escapers = false,
                 rotation_n_min = 100,
                 rotation_n_null = 5,
+                keys...,
             ),
             VisualizationConfig(; enabled = false),
             MergerPipelineConfig(),
@@ -364,6 +365,26 @@ end
     @test b.external_field === :linearised && b.omega_frame ≈ Ω
     @test b.axis[3, 1] > 0.99 && isapprox(b.axis[:, 2], b.axis[:, 1]; atol = 1e-5)
     @test maximum(abs, b.residual) < 5e-6
+    # The stage of the orientations on the same run, with two escapers: star 5, gone from no snapshot, along
+    # +z, and the centre of mass of a pair of black holes named N₀ + 7, along −z. Columns of esc.11: TTOT …,
+    # T[Myr], M, E, V, K*, NAME, PHI (written a quarter turn off), THETA
+    dir = write_run(mktempdir(); kz14 = 1)
+    esc(name, kstar, θ) =
+        " 1.0 0.001 3.0 0.5 0.01 2.0 1.0 0.1 5.0 $kstar $name 135.0 $θ " * "0.0 "^14
+    write(joinpath(dir, "output", "esc.11"), esc(5, 1, 90.0) * "\n" * esc(N + 7, 14, -90.0) * "\n")
+    oriented = quiet() do
+        return stage(dir; read_escapers = true, orientations = true, bound_spans = true)
+    end
+    directions = oriented[:escape_directions]
+    @test [(r.name, r.pair) for r in directions] == [(5, false), (N + 7, true)]
+    @test [r.k_axis for r in directions] == [2, 2] && [r.k_body for r in directions] == [2, 0]
+    @test directions[1].cos_orbit ≈ 1 && directions[2].cos_orbit ≈ -1
+    @test isapprox(directions[1].cos_spin, oriented[:angular_momentum].axis[3, 2]; rtol = 1e-6)
+    @test length(oriented[:escape_direction_summary]) == 7
+    # the spin of the model is along +z: the sense against the two axes is one
+    @test directions[1].prograde == directions[1].prograde_orbit != 0
+    # no stellar types, so that every bound pair is taken; the summary has both epochs
+    @test [s.epoch for s in oriented[:binary_orientation_summary]] == [:first, :last]
     # a log without the options echo: no budget, and a warning that says why
     silent = write_run(mktempdir(); kz14 = nothing)
     unknown = @test_logs (:warn, r"Angular-momentum budget skipped") match_mode = :any stage(silent)

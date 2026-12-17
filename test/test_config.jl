@@ -211,6 +211,16 @@ format = "pdf"
             "postprocess.orientation_max_angle_error",
         ),
         (
+            "orientations without the bound spans",
+            "[postprocess]\norientations = true\n",
+            "postprocess.orientations",
+        ),
+        (
+            "orientations without the budget",
+            "[postprocess]\norientations = true\nbound_spans = true\nangular_momentum = false\n",
+            "postprocess.orientations",
+        ),
+        (
             "ejection_energy_ratio",
             "[postprocess]\nejection_energy_ratio = 0.0\n",
             "postprocess.ejection_energy_ratio",

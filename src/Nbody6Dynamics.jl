@@ -632,7 +632,10 @@ function postprocess(
                     results[:snapshots],
                     bsets,
                     results[:angular_momentum];
+                    escaped_binaries = _escaped_binaries(sim_dir),
                     external_field = mode,
+                    n_zero = results[:diagnostics].nzero > 0 ? results[:diagnostics].nzero :
+                             nparticles(results[:snapshots][1]),
                 )
                 @info "Escape directions against the spin axis: $(length(esc_rows)) escapers"
                 results[:escape_directions] = esc_rows
