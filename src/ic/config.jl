@@ -632,7 +632,8 @@ decay of compact KS pairs with sequential tides (`KZ(27) = 3`), GW braking of th
 of hierarchies (`KZ(28) = 1`), BSE Roche transfer with tidal synchronisation (`KZ(34) = 2`), the
 hierarchy census (`KZ(18) = 1`), binary records also without primordial pairs (`KZ(8) = 2`), the binary
 event files (`KZ(9) = 3`), the KS formation and termination lines (`KZ(10) = 2`) and no per-binary custom
-output (`KZ(46) = 0`).
+output (`KZ(46) = 0`). The treatment of high-velocity bodies (`KZ(37)`) is left at 0: on fork `v2026.07.32` it
+degraded the energy conservation of planted models with chains (input-file documentation).
 """
 const _FULL_BINARY_KZ = (
     (8, 2),

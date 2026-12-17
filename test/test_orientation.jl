@@ -7,7 +7,9 @@
 
 using StableRNGs: StableRNG
 using LinearAlgebra: norm
-using Statistics: mean, std
+# sample mean and standard deviation (Statistics is no test dependency)
+orientation_test_mean(v) = sum(v) / length(v)
+orientation_test_std(v) = sqrt(sum(abs2, v .- orientation_test_mean(v)) / (length(v) - 1))
 
 @testset "Orientations against the cluster spin" begin
     nd = Nbody6Dynamics
@@ -49,8 +51,16 @@ using Statistics: mean, std
         # The stated errors are the scatter of the means: 400 samples of 500 directions. The standard
         # deviation of 400 values is itself known to 1/√800 = 3.5 %; 12 % is more than three of that
         draws = [orientation_statistics(2 .* rand(rng, 500) .- 1) for _ in 1:400]
-        @test isapprox(std([d.mean_cos for d in draws]), 1 / sqrt(3 * 500); rtol = 0.12)
-        @test isapprox(std([d.mean_p2 for d in draws]), 1 / sqrt(5 * 500); rtol = 0.12)
+        @test isapprox(
+            orientation_test_std([d.mean_cos for d in draws]),
+            1 / sqrt(3 * 500);
+            rtol = 0.12,
+        )
+        @test isapprox(
+            orientation_test_std([d.mean_p2 for d in draws]),
+            1 / sqrt(5 * 500);
+            rtol = 0.12,
+        )
         @test all(d -> d.se_cos == 1 / sqrt(3 * 500) && d.se_p2 == 1 / sqrt(5 * 500), draws)
     end
 
@@ -628,9 +638,9 @@ using Statistics: mean, std
         # rounding errors are uniform within half a spacing (σ = s/√12 each, √(s²/6) for a difference): the
         # tilt has two components; the stated error is an upper scale of it, within a factor of three
         rms = sqrt(sum(abs2, angles) / length(angles))
-        @test 0.3 < rms / mean(errors) < 1.0
+        @test 0.3 < rms / orientation_test_mean(errors) < 1.0
         # the factor 1/sin ψ: without it the estimate would be too small
-        @test mean(errors) > 1.5 * 2.0^-20 / norm(xy)
+        @test orientation_test_mean(errors) > 1.5 * 2.0^-20 / norm(xy)
 
         dir = mktempdir()
         file = joinpath(dir, "binary_orientations.csv")
