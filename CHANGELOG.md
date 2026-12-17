@@ -6,6 +6,8 @@ entries say so.
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-17
+
 ### Added
 
 - Orientations against the spin of the cluster (`postprocess.orientations`, off by default; requires
@@ -33,6 +35,13 @@ entries say so.
   that is no linearised tide (`KZ(14)` = 3, 4, 5) the critical energy is not known and every escaper without a kick
   is `other`. The recoil of a merger remnant is no event of the engine's log: such a
   remnant is classed by its energy.
+
+### Documentation
+
+- The input-file reference says why `binary_physics = "full"` leaves `KZ(37)`, the engine's treatment of high-velocity
+  bodies, at 0 (on fork `v2026.07.32` it halted two of 144 planted models with chains and raised the number of output
+  intervals with an energy change above 0.03 from one to eight), what a star ejected at high speed risks without it,
+  and names `v2026.07.32` as the default pin.
 
 ## [0.17.0] — 2026-12-17
 
