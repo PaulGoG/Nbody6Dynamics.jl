@@ -782,6 +782,11 @@ end
     @test reached.time == 7.0 && reached.tol ≈ 5.0e-6
     @test span_status("completed", run_dir, 2, out) == "span_end"
     @test isnan(Nbody6Dynamics._segment_reached(joinpath(run_dir, "absent")).time)
+    # an end deferred past the last adjustment (a subsystem active at the end time, fork v2026.07.33
+    # on): the END RUN of the first block without one, after the ADJUST line of the end time
+    deferred = "\n         END RUN DEFERRED   TTOT =  4.00000000E+00  NSUB =  1\n"
+    write(out, adjust("4.00000E+00") * deferred * end_run("4.00036621"))
+    @test Nbody6Dynamics._segment_reached(out) == (time = 4.00036621, tol = 1.0e-8)
     # behind an offset the earlier part of the capture does not count: the END RUN of an
     # earlier segment at the run's end, then this segment with its ADJUST line alone
     write(out, end_run("12.00000000") * adjust("7.00000E+00"))

@@ -6,6 +6,23 @@ entries say so.
 
 ## [Unreleased]
 
+### Changed
+
+- Engine pin `v2026.07.33` (fork). When the end time arrives while a triple, quad or chain is active, the engine ends
+  the run at the first block without one, with the usual `END RUN` line and dumps, instead of testing again at every
+  later adjustment: a planted model with a merged black hole of 50 M☉ ran from its end time 4 to 11.75 before and
+  ends at 4.00037 now. Such an end lies between the end time and the next adjustment; outputs keep their grid, and
+  every snapshot up to the end time is the same as with `v2026.07.32`.
+- A segment's `t_end` in `RUN_INFO.toml` is the time of the engine's `END RUN` line when there is one (eight
+  decimals), else that of the last `ADJUST:` line as before, so that it is the time of the final dump also after a
+  deferred end.
+
+### Fixed
+
+- `KZ(2) ≥ 2` is refused in `[merger.nbody6.kz]` and in the overrides of a restart: with it an energy error above
+  5 QE starts the engine's restart within the run, which stops at the read of `comm.1` with an end-of-file error on
+  every fork tag.
+
 ## [0.18.0] — 2026-12-17
 
 ### Added

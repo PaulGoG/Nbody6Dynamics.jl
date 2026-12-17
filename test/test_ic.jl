@@ -1060,6 +1060,9 @@ dtplot = 2.0
             ck_toml("checkpoint = true\n\n[merger.nbody6.kz]\n2 = 2\n"),
         )
         @test load_merger_config(ck_toml("ncomm = 5\n")).nbody6.ncomm == 5
+        # KZ(2) ≥ 2 starts the engine's restart within a run, which stops at its read
+        @test_throws r"KZ\(2\) ≥ 2" load_merger_config(ck_toml("[merger.nbody6.kz]\n2 = 2\n"))
+        @test load_merger_config(ck_toml("[merger.nbody6.kz]\n2 = 0\n")).nbody6.kz[2] == 0
     end
 
     # --- Full pipeline — kepler mode (small N) ---

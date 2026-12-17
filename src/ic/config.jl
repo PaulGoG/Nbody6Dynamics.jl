@@ -618,6 +618,16 @@ end
 """Integration-parameter presets of `[merger.nbody6]` (the `preset` key)."""
 const _NBODY6_PRESETS = ("engine", "baseline")
 
+"""
+Why `KZ(2) ≥ 2` is refused: with it the engine's `CHECK` restarts within the run from `comm.1` at an energy
+error above 5 QE, and that read stops at the end of the file on every fork tag (the unit is left at the end
+of the restart read); without it the same error halts the run cleanly.
+"""
+const _KZ2_RESTART_REASON =
+    "must not set KZ(2) ≥ 2: the engine's restart within a run (CHECK, at an energy error above " *
+    "5 QE) stops at the read of comm.1 with an end-of-file error; KZ(2) = 1 (checkpoint = true) " *
+    "keeps the periodic dumps"
+
 """Binary-physics option sets of `[merger.nbody6]` (the `binary_physics` key)."""
 const _BINARY_PHYSICS = ("inherited", "full")
 
@@ -2300,6 +2310,8 @@ function _validate_nbody6(p::Nbody6ParameterSpec)
             "must not set index 2 with checkpoint = true, which sets KZ(2) = 1; got KZ(2) = $(p.kz[2])",
         )
     end
+    get(p.kz, 2, 0) >= 2 &&
+        _config_error("merger.nbody6.kz", _KZ2_RESTART_REASON * "; got KZ(2) = $(p.kz[2])")
     return nothing
 end
 

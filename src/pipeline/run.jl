@@ -743,6 +743,7 @@ function _restart_inp_text(
                     "value of 32 bits",
                 ),
             )
+            (i == 2 && v >= 2) && throw(ArgumentError("restart: " * _KZ2_RESTART_REASON))
         end
     end
     blocks = _restart_blocks(read(original_inp, String), original_inp)
@@ -1133,8 +1134,8 @@ function _execute_simulation(
             int_t_end = if int_status == "stopped" && !isempty(int_dump)
                 last(_dump_markers(stdout_path; offset = stdout_offset)).time_nb
             else
-                t_adj = _last_adjust_time(stdout_path; offset = stdout_offset)
-                isnan(t_adj) ? nothing : t_adj
+                t_reached = _segment_reached(stdout_path; offset = stdout_offset).time
+                isnan(t_reached) ? nothing : t_reached
             end
             _close_segment(
                 run_dir,
@@ -1406,11 +1407,11 @@ function _execute_simulation(
                 stalled = stalled,
             )
         stop_dump = _stop_dump(stdout_path; offset = stdout_offset)
-        t_adjust = _last_adjust_time(stdout_path; offset = stdout_offset)
+        t_reached = _segment_reached(stdout_path; offset = stdout_offset).time
         t_end = if status in ("stopped", "stalled") && !isempty(stop_dump)
             last(_dump_markers(stdout_path; offset = stdout_offset)).time_nb
         else
-            isnan(t_adjust) ? t_start_nb : t_adjust
+            isnan(t_reached) ? t_start_nb : t_reached
         end
         # END RUN of a restart for a span that ends before the run's end time
         status = _span_status(
@@ -2737,11 +2738,11 @@ function _stop_engines_at_exit()
                 _segment_status(e.stdout_path; offset = e.stdout_offset, exit_status = codes[e.pid])
             stop_dump = _stop_dump(e.stdout_path; offset = e.stdout_offset)
             markers = _dump_markers(e.stdout_path; offset = e.stdout_offset)
-            t_adjust = _last_adjust_time(e.stdout_path; offset = e.stdout_offset)
+            t_reached = _segment_reached(e.stdout_path; offset = e.stdout_offset).time
             t_end = if status == "stopped" && !isempty(stop_dump)
                 last(markers).time_nb
             else
-                isnan(t_adjust) ? nothing : t_adjust
+                isnan(t_reached) ? nothing : t_reached
             end
             status = _span_status(
                 status,
