@@ -718,7 +718,8 @@ Systems of the snapshot stars `sub`: the regularised pairs with both
 components in `sub` reduced to their centres of mass, the components of pairs
 split by `sub` left out (`excluded`, positions in `sub`). The stars of a
 hierarchical merger (negative `pair_name`) stay single: its stars 2k − 1 and 2k
-are an inner component and the outer body, not a pair. Star indices of the
+are an inner component and the outer body or the two inner components, whose
+orbit is not integrated while the merger lasts. Star indices of the
 `SystemSet` are positions in `sub` without the excluded ones re-numbered, i.e.
 `sub[star1[s]]` is a snapshot index.
 """

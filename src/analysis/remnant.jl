@@ -1147,9 +1147,9 @@ const _MSR_THRESHOLD = 2.0
 
 The systems of the stars `sel` of `snap` (`mass`, `pos`, `vel` their values in
 the order of `sel`): a regularised pair whose two components are both in `sel`
-is one body at its centre of mass; the slots of a merged hierarchy (negative
-pair name) are an inner component and the outer body, not a pair, so the inner
-binary of a stable hierarchy stays two systems. Returns the
+is one body at its centre of mass; the two stars in the slot of a merged
+hierarchy (negative pair name) are taken as single bodies, so the inner binary
+of a stable hierarchy stays two systems. Returns the
 [`SystemSet`](@ref) and the system of each member name.
 """
 function _selected_systems(snap::Snapshot, sel::AbstractVector{Int}, mass, pos, vel)

@@ -48,6 +48,20 @@
         # the component is not in the file (its mass is nowhere): none
         s = snapshot(order, inner; pairs = [(-1, m(1, 2, 3))], masses = Dict(3 => 0.0))
         @test second(s, 1) == 0
+        # equal masses: every single has the mass of the component, the nearest one is taken
+        same = Dict(k => 0.01 for k in 1:12)
+        near = merge(inner, Dict(3 => (2e-4, 0.0, 0.0), 7 => (0.0, 5e-6, 0.0)))
+        s = snapshot(order, near; pairs = [(-1, 0.03)], masses = same)
+        @test s.name[second(s, 1)] == 7
+        # a heavy body in the hierarchy: the other members are 8e-6 of its mass and still found
+        heavy = Dict(1 => 1.0, 2 => 8e-6, 3 => 9e-6)
+        s = snapshot(
+            order,
+            merge(inner, Dict(3 => (2e-4, 0.0, 0.0)));
+            pairs = [(-1, 1.0 + 1.7e-5)],
+            masses = heavy,
+        )
+        @test nd._holds_members(s, 1) && s.name[second(s, 1)] == 2
         # equal masses with a star of twice the mass inside and an unrelated pair of that mass far away: the nearer
         # of the two that close the mass, the star
         equal = Dict(k => 0.01 for k in 1:12)
@@ -82,6 +96,24 @@
         )
         @test !nd._holds_members(old, 1)
         @test second(old, 1) == 0 && census(old) == [(3, 4)]
+        # a triple beside it in the same file is read by its masses, whatever the names of the other slots
+        beside = snapshot(
+            [1, n0 + 3, 3, 4, 5, 11, 6, 7, 8, 9, 10, 12],
+            merge(
+                inner,
+                outer,
+                Dict(
+                    n0 + 3 => (3.05e-4, 0.0, 0.0),
+                    5 => (0.5, 0.0, 0.0),
+                    6 => (0.50001, 0.0, 0.0),
+                    11 => (0.5002, 0.0, 0.0),
+                ),
+            );
+            pairs = [(-1, m(1, 2, 3, 4)), (2, m(3, 4)), (-5, m(5, 6, 11))],
+            masses = Dict(2 => m(2)),
+        )
+        @test !nd._holds_members(beside, 1) && nd._holds_members(beside, 3)
+        @test census(beside) == [(3, 4), (5, 6)]
     end
 
     @testset "hierarchies of hierarchies" begin
@@ -96,6 +128,27 @@
         @test [nd._imbh_index(s, k) for k in (1, 2, 3, 4)] == [1, 3, 2, 4]
         @test nd._imbh_in_hierarchy(s, 2) && nd._imbh_in_hierarchy(s, 3)
         @test nd._ghost_hierarchy_members!(s) == (; parked = 0, ghost_pair_stars = 0, slots = 0)
+        # all four belong to the hierarchy, no other star does
+        @test [nd._imbh_in_hierarchy(s, c) for c in 1:12] == [fill(true, 4); fill(false, 8)]
+        # the inner pair at apocentre, the first-level outer star nearer to star 1 than star 2 is (a stable
+        # system: m = 0.1, 1, 0.1, e = 0.9, outer distance 2.9 a): still the pair (1, 2)
+        wide = Dict(
+            1 => (-1.727e-5, 0.0, 0.0),
+            2 => (1.73e-6, 0.0, 0.0),
+            3 => (-2.9e-5, 0.0, 0.0),
+            4 => (4e-3, 0.0, 0.0),
+        )
+        light = Dict(1 => 0.1, 2 => 0.102, 3 => 1.0, 4 => 0.103)           # columns: stars 1, 3, 2, 4
+        s = snapshot(order, wide; pairs = [(-2n0 - 1, 1.305)], masses = light)
+        @test s.name[second(s, 1)] == 2 && census(s) == [(1, 2)]
+        # an unrelated star inside the outer orbit is no member
+        s = snapshot(order, merge(places, Dict(9 => (1e-3, 0.0, 0.0))); pairs = deep_pairs)
+        @test s.name[second(s, 1)] == 2 &&
+              !nd._imbh_in_hierarchy(s, 9) &&
+              nd._imbh_in_hierarchy(s, 4)
+        # no set of bodies has the mass of the entry: no pair is formed, every star keeps its own place
+        s = snapshot(order, places; pairs = [(-2n0 - 1, m(1, 2, 3, 4) + 0.0031)])
+        @test nd._holds_members(s, 1) && second(s, 1) == 0 && nd._imbh_index(s, 3) == 2
         # [[B(1,2),B(3,4)],S5]: the inner pair is the slot, the pair that joined it has its own
         s = snapshot(
             1:12,
@@ -106,6 +159,15 @@
             pairs = [(-2n0 - 1, m(1, 2, 3, 4, 5)), (n0 + 3, m(3, 4))],
         )
         @test second(s, 1) == 2 && census(s) == [(1, 2), (3, 4)]
+        # the outer pair and the star that joined last are members
+        @test [nd._imbh_in_hierarchy(s, c) for c in 1:12] == [fill(true, 5); fill(false, 7)]
+        # [[B(1,2),S3],B(4,5)]: a pair and a star beside the slot as well, but the star is the nearer one
+        s = snapshot(
+            [1, 3, 4, 5, 2, 6, 7, 8, 9, 10, 11, 12],
+            merge(places, Dict(4 => (6e-3, 0.0, 0.0), 5 => (6.01e-3, 0.0, 0.0)));
+            pairs = [(-2n0 - 1, m(1, 2, 3, 4, 5)), (n0 + 4, m(4, 5))],
+        )
+        @test s.name[second(s, 1)] == 2 && census(s) == [(1, 2), (4, 5)]
         # [[B(1,2),S3],[B(4,5),S6]]: the slot of the hierarchy that joined is a triple of its own
         s = snapshot(
             [1, 3, 4, 6, 2, 5, 7, 8, 9, 10, 11, 12],

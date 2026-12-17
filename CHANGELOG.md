@@ -19,13 +19,20 @@ entries say so.
   unnoticed before. The notice of the fork lists the corrections and their evidence.
 - The products read the new layout. In a quadruple of two pairs the second inner component is the slot's second
   star and the outer pair has its own slot; in a hierarchy of a hierarchy every member has a position, so an IMBH
-  there has its row. Which star completes the inner pair is decided by the masses of the pair entries, for triples
-  of earlier engines as well: a triple caught with its outer body nearer than the second inner component now counts
-  as a binary, and an unrelated star inside the orbit no longer takes its place. Files of earlier engines are read
-  as before in every other respect.
+  there has its row. The members of a hierarchy are found by the masses of the pair entries, for triples of earlier
+  engines as well: a triple caught with its outer body nearer than the second inner component now counts as a binary,
+  and an unrelated star of another mass inside the orbit no longer takes the place of that component. With equal
+  masses the nearest star is taken, as before. Hierarchies of four or more bodies in files of earlier engines are
+  read as before.
+- `in_hierarchy` of the IMBH products is set for every member of a merged hierarchy that the file holds: for a star
+  that joined above the first level, and for both stars of an outer pair, which counted as in a pair of their own
+  before. Their rows are then left out of `v2_body_mean_km2s2`, as the manual says.
 
 ### Fixed
 
+- `energy_budget` with `bev.82`: the engine writes no record for the outer pair of a merged hierarchy, and the
+  internal energy of that pair was missing from `e_pairs` while the merger lasted. It is taken from the snapshot now,
+  as is that of any other pair without a record.
 - `[merger.mbh]` together with a seeded IMBH (`[merger.cluster<i>.imbh]`) is refused, in the loader and in
   `generate_merger_ic`. The combination was accepted before, although the fixed black hole does not recoil from
   the IMBH and the engine would have removed the IMBH like a star at the capture radius. `generate_merger_inp`

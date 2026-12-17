@@ -203,8 +203,7 @@ end
 Name pairs `(min, max)` of the KS slots of `snap` that the snapshot reduces to
 their centres of mass: every slot with a positive centre-of-mass name, every
 slot when the snapshot carries no `pair_name`. A slot with a negative name is a
-merged hierarchy, whose stars 2k − 1 and 2k are the first inner component and
-the outer body.
+merged hierarchy, whose two stars enter T + W as single bodies.
 """
 function _budget_reduced_pairs(snap::Snapshot)::Set{Tuple{Int,Int}}
     slots = Set{Tuple{Int,Int}}()
@@ -213,6 +212,25 @@ function _budget_reduced_pairs(snap::Snapshot)::Set{Tuple{Int,Int}}
         push!(slots, minmax(Int(snap.name[2p - 1]), Int(snap.name[2p])))
     end
     return slots
+end
+
+"""
+Sum of the internal energies `½ μ v² − m₁ m₂ / r` [NB] of the KS slots of `snap` whose
+two stars have one of the name pairs `(min, max)` of `pairs` and both a mass.
+"""
+function _pair_energies(snap::Snapshot, pairs::Set{Tuple{Int,Int}})::Float64
+    E = 0.0
+    isempty(pairs) && return E
+    for p in 1:(snap.npairs)
+        i, j = 2p - 1, 2p
+        minmax(Int(snap.name[i]), Int(snap.name[j])) in pairs || continue
+        m1, m2 = Float64(snap.mass[i]), Float64(snap.mass[j])
+        (m1 > 0 && m2 > 0) || continue
+        r2 = sum(d -> (Float64(snap.pos[d, i]) - Float64(snap.pos[d, j]))^2, 1:3)
+        v2 = sum(d -> (Float64(snap.vel[d, i]) - Float64(snap.vel[d, j]))^2, 1:3)
+        E += 0.5 * m1 * m2 / (m1 + m2) * v2 - m1 * m2 / sqrt(r2)
+    end
+    return E
 end
 
 """Upper time bounds of a snapshot at `t` for Myr-stamped records (`tol` relative) and for exact N-body stamps."""
@@ -241,8 +259,9 @@ The energy budget of one snapshot, N-body units, from [`energy_budget`](@ref):
 `e_snapshot` the Jacobi integral of the snapshot, `T_cm + W + e_pairs +
 W_tide`; `e_pairs` the regularised pairs' internal energy inside it, from
 `bev.82` at the snapshot times it covers (`pair_source = :bev`, the engine's
-double-precision elements) and from the single-precision snapshot otherwise
-(`:snapshot`, where the tightest pairs are quantised); `e_escaped` the energy
+double-precision elements; a pair without a record there, the outer pair of a
+merged hierarchy, from the snapshot) and from the single-precision snapshot
+otherwise (`:snapshot`, where the tightest pairs are quantised); `e_escaped` the energy
 the engine subtracted for the escapers removed at or before the snapshot time
 — `ESESC + EBESC + EMESC` of the last `event.35` row (`source = :counters`),
 or ``Σ m\\,E_\\mathrm{esc}`` over the `esc.11` records when there is no
@@ -396,13 +415,17 @@ function energy_budget(
         elseif isempty(snapshots)
             e_bev[j]
         else
-            # Only the pairs the snapshot reduces to their centres of mass
+            # Only the pairs the snapshot reduces to their centres of mass. The engine writes no
+            # record for the outer pair of a merged hierarchy: its energy is that of the snapshot
             slots = _budget_reduced_pairs(snapshots[i])
-            -sum(
-                binding_energy(r) for
-                r in bevs[pb[j]].records if minmax(Int(r.name1), Int(r.name2)) in slots;
-                init = 0.0,
-            ) / e_scale
+            e_rec = 0.0
+            for r in bevs[pb[j]].records
+                pair = minmax(Int(r.name1), Int(r.name2))
+                pair in slots || continue
+                e_rec -= binding_energy(r)
+                delete!(slots, pair)
+            end
+            e_rec / e_scale + _pair_energies(snapshots[i], slots)
         end
         orbit_tide && (e_channels += adj_here ? etide_adj[j_adj] : NaN)
         e_snapshot = s.kinetic + s.potential + e_pairs + s.tidal_potential
