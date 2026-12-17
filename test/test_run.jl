@@ -817,8 +817,8 @@ Base.CoreLogging.handle_message(::_ClosedPipeLogger, args...; kwargs...) =
     for (written, overrides, result) in (
         (
             first_line => "kz(01:10) = 1,-1,2,0,0,0,3,0,0,0,",
-            Dict(2 => 7, 10 => 4),
-            "kz(01:10) = 1,7,2,0,0,0,3,0,0,4,\n",
+            Dict(3 => 7, 10 => 4),
+            "kz(01:10) = 1,-1,7,0,0,0,3,0,0,4,\n",
         ),
         (
             second_line => "KZ(11)=0 1 0 0 0 0 0 0 3 0",
@@ -862,6 +862,13 @@ Base.CoreLogging.handle_message(::_ClosedPipeLogger, args...; kwargs...) =
     )
     @test_throws r"no entry in .* assigns KZ\(45\)" restart_text(orig, 3.0; kz = Dict(45 => 1))
     @test_throws r"restart: must not set KZ\(2\) ≥ 2" restart_text(orig, 3.0; kz = Dict(2 => 2))
+    # ... and from the input itself, when no override replaces it; the first launch says so
+    kz2_input = changed(first_line => "KZ(1:10)=1 2 2 0 0 0 3 0 0 0")
+    @test Nbody6Dynamics._input_kz(kz2_input, 2) == 2 && Nbody6Dynamics._input_kz(orig, 2) == -1
+    @test_throws r"sets KZ\(2\) = 2" Nbody6Dynamics._refuse_input_kz2(kz2_input, nothing)
+    @test Nbody6Dynamics._refuse_input_kz2(kz2_input, Dict(2 => 1)) === nothing
+    @test Nbody6Dynamics._refuse_input_kz2(orig, nothing) === nothing
+    @test occursin("KZ(2) = 2", Nbody6Dynamics._restart_refusal(kz2_input))
     # An override is an INTEGER of the engine: negative values are options (KZ(27) = -1)
     negative = restart_text(orig, 3.0; kz = Dict(17 => -1, 8 => typemax(Int32)))
     @test occursin(

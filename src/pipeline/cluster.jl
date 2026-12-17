@@ -636,6 +636,7 @@ function _submit_restart(
     )
     # The restart input in memory: the span, the overrides and the blocks of the original
     # input are checked before the job script or the request is written
+    _refuse_input_kz2(original_inp, kz)
     _restart_inp_text(original_inp, span; kz = kz)
     request = Dict{String,Any}(
         "status" => "pending",

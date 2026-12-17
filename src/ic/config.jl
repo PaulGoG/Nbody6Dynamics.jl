@@ -2188,6 +2188,8 @@ Refuses the `kz` overrides that only a table of the merger file may set, since t
 reads input lines with them that the table writes: `KZ(24)` = 1 or 3 (a seeded IMBH,
 `[merger.cluster<i>.imbh]`) and `KZ(44) > 0` (the static black hole, `[merger.mbh]`).
 Other values of `KZ(24)` are no IMBH route (2 is read by `instar.F`) and stay admitted.
+`KZ(2) ≥ 2` is refused as well (`_KZ2_RESTART_REASON`): the loader and `generate_merger_inp`
+both pass through here.
 """
 function _validate_table_options(p::Nbody6ParameterSpec)
     get(p.kz, 24, 0) in (1, 3) && _config_error(
@@ -2200,6 +2202,8 @@ function _validate_table_options(p::Nbody6ParameterSpec)
         "KZ(44) is set by [merger.mbh]; remove the override (KZ(44) = $(p.kz[44]) alone leaves the " *
         "engine without the &INMBH namelist it reads)",
     )
+    get(p.kz, 2, 0) >= 2 &&
+        _config_error("merger.nbody6.kz", _KZ2_RESTART_REASON * "; got KZ(2) = $(p.kz[2])")
     return nothing
 end
 
@@ -2310,8 +2314,6 @@ function _validate_nbody6(p::Nbody6ParameterSpec)
             "must not set index 2 with checkpoint = true, which sets KZ(2) = 1; got KZ(2) = $(p.kz[2])",
         )
     end
-    get(p.kz, 2, 0) >= 2 &&
-        _config_error("merger.nbody6.kz", _KZ2_RESTART_REASON * "; got KZ(2) = $(p.kz[2])")
     return nothing
 end
 

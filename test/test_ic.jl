@@ -958,6 +958,17 @@ dtplot = 2.0
             stellar = cfg_nb.stellar,
             mass_bounds = (0.5, 20.0),
         )
+        # KZ(2) ≥ 2 by a direct call as from the loader
+        kz2 = deepcopy(rnb)
+        kz2.kz[2] = 2
+        @test_throws r"KZ\(2\) ≥ 2" generate_merger_inp(
+            joinpath(mktempdir(), "t2b.inp"),
+            220,
+            4.0,
+            0.6;
+            nbody6 = kz2,
+            stellar = cfg_nb.stellar,
+        )
         txt2 = read(inp2, String)
         @test occursin("KSTART=1,TCOMP=7200,TCRTP0=500,isernb=20,iserreg=40,iserks=0 /", txt2)
         @test occursin("N=220,NFIX=1,NCRIT=5,", txt2) &&

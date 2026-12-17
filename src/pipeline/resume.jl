@@ -910,8 +910,9 @@ What the stdout capture shows of the end of the segment record `segment` of
 [`_segment_status`](@ref) reads from the segment's part of the capture
 (`"span_end"` for a restart that reached the end of a span short of the run's end
 time, [`_span_status`](@ref)), its stop dump (`stop_dump`, empty without one) and
-its end time `t_end` (of that dump for a stop, else of the last `ADJUST:` line;
-`NaN` when the capture shows neither). Nothing is written.
+its end time `t_end` (of that dump for a stop, else the time the engine reached,
+[`_segment_reached`](@ref): its `END RUN` line, which after a deferred end lies past the
+last `ADJUST:` line, or that line; `NaN` when the capture shows neither). Nothing is written.
 """
 function _segment_end(
     stdout_path::AbstractString,
@@ -924,7 +925,7 @@ function _segment_end(
     t_end = if status == "stopped" && !isempty(stop_dump)
         last(_dump_markers(stdout_path; offset = offset)).time_nb
     else
-        _last_adjust_time(stdout_path; offset = offset)
+        _segment_reached(stdout_path; offset = offset).time
     end
     index = get(segment, "index", nothing)
     index isa Integer && (
@@ -1186,6 +1187,7 @@ function _restart_preflight(
     engine::Symbol = :run,
     out_dir::AbstractString = dirname(original_inp),
 )
+    _refuse_input_kz2(original_inp, kz)
     restart_text = _restart_inp_text(original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
     src_dir = _resolve_path(base_dir, cfg.install.install_dir)
     binary = _find_binary(src_dir, cfg.simulation.binary_name, cfg.build)
@@ -1239,6 +1241,7 @@ function _launch_restart(
     engine::Symbol = :run,
 )::String
     # Built before anything is written: invalid arguments leave the run as it was.
+    _refuse_input_kz2(original_inp, kz)
     restart_text = _restart_inp_text(original_inp, tcrit_extra; tcrtp0 = tcrtp0, kz = kz)
     # A further segment changes the engine output the completion stamp certified.
     _reopen_pipeline(run_dir)

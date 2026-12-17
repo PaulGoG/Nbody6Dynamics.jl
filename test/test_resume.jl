@@ -905,7 +905,14 @@ end
         sleep 0.1
         t=$((t + 1))
     done
-    printf '\n         END RUN    TIME[Myr] =    1.00  TOFF/TIME/TTOT=      0.00000000      %d.00000000      %d.00000000  CPUTOT =    0.0  ERRTOT = 0.00000D+00  DETOT = 0.00000D+00\n' "$end" "$end"
+    if [ -n "$FAKE_DEFER" ]; then
+        # an end deferred past the last adjustment (a subsystem active at the end time):
+        # END RUN at the first block without one, a quarter of a time unit later
+        printf '\n         END RUN DEFERRED   TTOT =  %d.00000000E+00  NSUB =  1\n' "$end"
+        printf '\n         END RUN    TIME[Myr] =    1.00  TOFF/TIME/TTOT=      0.00000000      %d.25000000      %d.25000000  CPUTOT =    0.0  ERRTOT = 0.00000D+00  DETOT = 0.00000D+00\n' "$end" "$end"
+    else
+        printf '\n         END RUN    TIME[Myr] =    1.00  TOFF/TIME/TTOT=      0.00000000      %d.00000000      %d.00000000  CPUTOT =    0.0  ERRTOT = 0.00000D+00  DETOT = 0.00000D+00\n' "$end" "$end"
+    fi
     dump "comm.1_$end.0" "$end"
     printf '  MYDUMP    %d.0000000000000000      %d.0                         204 comm.1_%d.0                \n' "$end" "$end" "$end"
     printf '  W MYDUMP J,II,NPARTMP=         204\n  NA-NS=          85\n'
@@ -1353,6 +1360,24 @@ end
     @test closed["reconciled"] == true
     @test closed["stop_dump"] == witnessed["stop_dump"]
     @test closed["t_end"] == witnessed["t_end"]
+
+    # 4b'. A deferred end: the driver records the time of the END RUN line, past the last
+    # ADJUST line, and so does the reconciliation of a record left open
+    deferred_run =
+        withenv("FAKE_CHECKPOINT" => nothing, "FAKE_DIE_AT" => nothing, "FAKE_DEFER" => "1") do
+            run_simulation(cfg(); base_dir = base, run_id = "deferred_end")
+        end
+    witnessed_end = info(deferred_run)["segments"][end]
+    @test witnessed_end["status"] == "completed" && witnessed_end["t_end"] == 12.25
+    mark_last!(deferred_run; status = "running", pid = 0, stop_dump = "", t_end = -1.0)
+    @test Nbody6Dynamics._settle_last_segment(
+        deferred_run,
+        joinpath(deferred_run, "output"),
+        joinpath(deferred_run, "output", "out1000"),
+        info(deferred_run)["segments"][end];
+        caller = "test",
+    ) == "completed"
+    @test info(deferred_run)["segments"][end]["t_end"] == 12.25
 
     # 4c. resume_run reads the end of such a record without writing it. With the output
     # directory away at the call the refusal leaves the record open; the next call

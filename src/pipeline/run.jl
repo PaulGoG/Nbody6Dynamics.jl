@@ -624,6 +624,8 @@ Why a restart input cannot be written from the engine input `inp_path`
 the engine itself may read an input the package refuses to rewrite.
 """
 function _restart_refusal(inp_path::AbstractString)::String
+    kz2 = _input_kz(inp_path, 2)
+    (kz2 !== nothing && kz2 >= 2) && return "the input sets KZ(2) = $kz2; " * _KZ2_RESTART_REASON
     return try
         _restart_inp_text(inp_path, 1.0)
         ""
@@ -631,6 +633,49 @@ function _restart_refusal(inp_path::AbstractString)::String
         e isa ErrorException || rethrow()
         e.msg
     end
+end
+
+"""
+    _input_kz(inp_path, index) -> Union{Nothing,Int}
+
+`KZ(index)` of the `&ININPUT` group of the engine input `inp_path` when one entry alone
+assigns it and the package reads the groups ([`_restart_blocks`](@ref)); `nothing` otherwise.
+"""
+function _input_kz(inp_path::AbstractString, index::Integer)::Union{Nothing,Int}
+    blocks = try
+        _restart_blocks(read(inp_path, String), inp_path)
+    catch e
+        e isa ErrorException || rethrow()
+        return nothing
+    end
+    length(blocks) >= 2 || return nothing
+    covering = filter(
+        e -> e.name == "KZ" && e.first <= index <= e.first + length(e.values) - 1,
+        blocks[2].entries,
+    )
+    length(covering) == 1 || return nothing
+    entry = only(covering)
+    return tryparse(Int, strip(blocks[2].text[entry.values[index - entry.first + 1]]))
+end
+
+"""
+    _refuse_input_kz2(original_inp, kz)
+
+Throw an `ArgumentError` when a restart from the engine input `original_inp` would run with
+`KZ(2) ≥ 2`: from the override `kz[2]`, else from the input itself (a hand-written input
+that the loader did not see). See `_KZ2_RESTART_REASON`.
+"""
+function _refuse_input_kz2(original_inp::AbstractString, kz)
+    kz !== nothing && haskey(kz, 2) && return nothing     # the override is checked with the others
+    v = _input_kz(original_inp, 2)
+    (v !== nothing && v >= 2) && throw(
+        ArgumentError(
+            "restart: $(basename(original_inp)) sets KZ(2) = $v; " *
+            _KZ2_RESTART_REASON *
+            "; give kz = Dict(2 => 1) to continue the run with periodic dumps",
+        ),
+    )
+    return nothing
 end
 
 """
@@ -785,7 +830,10 @@ end
                        base_dir = nothing, kz = nothing, engine = :run) -> String
 
 Continue a finished or interrupted run from one of the engine's COMMON
-dumps for `tcrit_extra` further N-body time units. The chosen dump
+dumps for `tcrit_extra` further N-body time units (the engine then ends at the first
+adjustment past the new end time, which from a dump off the adjustment grid, a stop or a
+deferred end, can be up to one adjustment interval later; `resume_run` and
+`submit_restart(t_end = …)` take the span from the dump time instead). The chosen dump
 (default: the last restartable `comm.[12]_<t>` in `output/`, chosen as by
 [`resume_run`](@ref); a `dump` written during triple, quad or chain
 regularization, `NSUB > 0`, is refused with an `ArgumentError`) is copied to
@@ -1134,8 +1182,8 @@ function _execute_simulation(
             int_t_end = if int_status == "stopped" && !isempty(int_dump)
                 last(_dump_markers(stdout_path; offset = stdout_offset)).time_nb
             else
-                t_reached = _segment_reached(stdout_path; offset = stdout_offset).time
-                isnan(t_reached) ? nothing : t_reached
+                t_int_reached = _segment_reached(stdout_path; offset = stdout_offset).time
+                isnan(t_int_reached) ? nothing : t_int_reached
             end
             _close_segment(
                 run_dir,

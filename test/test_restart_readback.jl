@@ -365,7 +365,7 @@ using Printf: @sprintf
             ),
         ]
         verdicts = [
-            judge(replace(template, "<S>" => s); kz = Dict(2 => 9, 4 => -8)) for
+            judge(replace(template, "<S>" => s); kz = Dict(3 => 9, 4 => -8)) for
             (template, commas) in places for s in all_sequences if commas || !occursin(',', s)
         ]
         @test all(v -> v isa Symbol, verdicts)
@@ -651,7 +651,11 @@ using Printf: @sprintf
         misreads = String[]
         for case in 1:cases
             original = compose()
-            kz = Dict(rand(rng, 1:50) => rand(rng, -3:9) for _ in 1:rand(rng, 1:3))
+            # the same draws as before; KZ(2) ≥ 2 is refused as an override and becomes 1
+            kz = Dict(begin
+                i, v = rand(rng, 1:50), rand(rng, -3:9)
+                i == 2 && v >= 2 ? (2 => 1) : (i => v)
+            end for _ in 1:rand(rng, 1:3))
             tcrtp0 =
                 chance(0.5) ? pick((900.0, 1234.5678901, 3.6e3, 0.1 + 0.2, 1.0e-3, 123456789.125)) :
                 nothing

@@ -1304,9 +1304,9 @@ Whether the segment record `seg` starts on the dump the segment `previous` ended
 so that it repeats nothing, for records without the `rerun` flag: `previous` stopped
 or was stopped by the stall watchdog with a stop dump (`stop_dump`) and `seg` starts
 from that dump (`dump`; without that key, at its `t_end`), or `previous` completed
-at the `t_start` of `seg` to the printed precision of its `t_end` (the `TIME` of the
-last `ADJUST:` line, six significant digits). Anything else may have run past the
-dump `seg` starts from.
+at the `t_start` of `seg` to the printed precision of its `t_end` (the `TTOT` of its
+`END RUN` line, or for records written before 0.18.1 the `TIME` of the last `ADJUST:`
+line, six significant digits). Anything else may have run past the dump `seg` starts from.
 """
 function _clean_join(previous::AbstractDict, seg::AbstractDict)::Bool
     t = Float64(seg["t_start"])
