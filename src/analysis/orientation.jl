@@ -143,7 +143,7 @@ Direction of one escaper against the spin axis of the bound set, from
 | `k_body` | snapshot the sense of the motion is taken from; 0 when none | — |
 | `cos_spin` | cosine between the direction and the spin axis; `NaN` without an axis | — |
 | `prograde` | +1 or −1, the sign of the body's angular momentum about the bound set along the spin axis in snapshot `k_body`; 0 when not available | — |
-| `lambda_r`, `lambda_r_floor` | rotation parameter λ_R of the bound set inside its half-mass radius at `k_axis` and its value for a set without rotation: whether there is an axis | — |
+| `lambda_r`, `lambda_r_floor` | rotation parameter `λ_R` of the bound set inside its half-mass radius at `k_axis` and its value for a set without rotation: whether there is an axis | — |
 | `cos_orbit` | cosine between the direction and the axis of the Galactic orbit, ẑ; `NaN` without a linearised tide | — |
 | `prograde_orbit` | as `prograde`, against that axis; 0 without a linearised tide | — |
 """
